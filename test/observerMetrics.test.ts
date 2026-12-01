@@ -65,7 +65,7 @@ describe("項目キー", () => {
     expect(k.aggregate).toBeUndefined();
     expect((await card())["cost.ai"][0]).toBe(50);
     expect(SYSTEM_KEYS.map((x) => [x.key, x.aggregate])).toContainEqual(["p3.request.lead_time_done", "avg"]);
-    expect(SYSTEM_KEYS.filter((x) => x.key.startsWith("p3.task.")).every((x) => x.aggregate === "sum")).toBe(true);
+    expect(SYSTEM_KEYS.filter((x) => x.key.startsWith("p3.task.")).map((x) => x.aggregate)).toEqual(["sum", "sum", "sum", "sum", "avg", "sum"]);
   });
 
   it("望ましい向きを持ち、値があっても向きだけを変えられ、省いた変更では今の向きのまま。一覧は 成果 → 問題 → 参考 のまとまりで今の順", async () => {
@@ -79,11 +79,11 @@ describe("項目キー", () => {
     expect((await s.updateKey("b.up", 2, { name: "B2", type: "number", direction: "lower" }, "h")).direction).toBe("lower");
     expect((await s.updateKey("b.up", 3, { name: "B2", type: "number", direction: "none" }, "h")).direction).toBeUndefined();
     await expect(s.updateKey("b.up", 4, { name: "B2", type: "number", direction: "best" }, "h")).rejects.toMatchObject({ code: "invalid" });
-    // 向きの無い項目（以前からの項目を含む）は参考。システムの到達時間・不足・手戻りは問題、満たした件数は参考
+    // 向きの無い項目（以前からの項目を含む）は参考。システムの満たした割合は成果、到達時間・不足・手戻りは問題
     const groups = groupByDirection((await s.list()).keys).map((g) => [g.direction, g.keys.map((k) => k.key)]);
     const lower = SYSTEM_KEYS.filter((k) => k.direction === "lower").map((k) => k.key);
     expect(lower).toEqual(["p3.request.lead_time_resolved", "p3.request.lead_time_done", "p3.task.criteria.unmet", "p3.task.criteria.unverified", "p3.task.criteria.missing", "p3.task.criteria.stale", "p3.task.rework"]);
-    expect(groups).toEqual([["higher", ["c.up"]], ["lower", lower], ["none", ["p3.task.criteria.met", "a.none", "b.up"]]]);
+    expect(groups).toEqual([["higher", ["p3.task.criteria.met_rate", "c.up"]], ["lower", lower], ["none", ["a.none", "b.up"]]]);
   });
 
   it("値があるあいだは値の形を変えられず、キーを消せない（先に値を消す）", async () => {

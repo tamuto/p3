@@ -8,8 +8,8 @@ import type { P3Context } from "./context.ts";
  * 観測のシステムの項目（docs/architecture.md「p3-observer」）。要望・タスクの状態が変わったその場で、tasks が観測に値を書く
  * （CLI は serve を通さずファイルに直接書くので、取りこぼさずに記録できるのは操作のその場だけ）。比べるのは書く直前に読み直した値と書いた後の値。
  *   要望が初めて対応済・完了済になった → 作成からの時間（それぞれの項目に、要望ごとに1回だけ）
- *   タスクが完了になった（完了で作った・未完了から完了にした）→ 受け入れ基準の状態（未達・未検証・証拠なし・古い証拠・満たした）ごとの数
- *     （それぞれの項目に。基準の無いタスクは記録しない）
+ *   タスクが完了になった（完了で作った・未完了から完了にした）→ 受け入れ基準の不足の状態（未達・未検証・証拠なし・古い証拠）ごとの数と、
+ *     満たした割合（%。満たした ÷ 基準の数）（それぞれの項目に。基準の無いタスクは記録しない）
  *   タスクを完了から戻した → 手戻り 1
  * 記録に失敗しても操作は止めず、記録できなかったこと（項目・対象・理由）を返す（CLI は標準エラーと --json の結果、API は結果の observationSkipped）
  */
@@ -22,7 +22,8 @@ export async function observeTask(ctx: P3Context, before: Task | undefined, afte
   const milestone = ctx.ws.requests.get(after.request)?.milestone;
   if (!now) return record(ctx, [{ key: "p3.task.rework", target: after.ref, milestone, value: () => 1 }], actor);
   const counts = criteriaCounts(after);
-  return record(ctx, CRITERIA_STATES.map((state) => ({ key: `p3.task.criteria.${state}` as const, target: after.ref, milestone, value: () => counts()?.[state] })), actor);
+  const pending: Pending[] = CRITERIA_STATES.map((state) => ({ key: `p3.task.criteria.${state}` as const, target: after.ref, milestone, value: () => counts()?.[state] }));
+  return record(ctx, [...pending, { key: "p3.task.criteria.met_rate", target: after.ref, milestone, value: () => counts()?.rate }], actor);
 }
 
 export async function observeRequest(ctx: P3Context, before: Request, after: Request, actor?: string): Promise<string[]> {
@@ -31,13 +32,14 @@ export async function observeRequest(ctx: P3Context, before: Request, after: Req
   return record(ctx, [...(after.status === "resolved" ? [lead("p3.request.lead_time_resolved")] : []), ...(after.status === "done" ? [lead("p3.request.lead_time_done")] : [])], actor);
 }
 
-/** 基準の状態ごとの数を返す関数。基準が無ければ undefined（記録しない）。読めなければ各項目が失敗する */
-function criteriaCounts(t: Task): () => Record<(typeof CRITERIA_STATES)[number], number> | undefined {
+/** 基準の不足の状態ごとの数と満たした割合（% を小数 2 桁で）を返す関数。基準が無ければ undefined（記録しない）。読めなければ各項目が失敗する */
+function criteriaCounts(t: Task): () => Record<(typeof CRITERIA_STATES)[number] | "rate", number> | undefined {
   return () => {
     if (t.acceptanceProblems?.length) throw new Error(`受け入れ基準・証拠が読めません（${t.acceptanceProblems.join(" / ")}）`);
     const s = acceptanceStatus(t);
     if (!s?.total) return undefined;
-    return Object.fromEntries(CRITERIA_STATES.map((state) => [state, s.items.filter((i) => i.state === state).length])) as Record<(typeof CRITERIA_STATES)[number], number>;
+    const counts = Object.fromEntries(CRITERIA_STATES.map((state) => [state, s.items.filter((i) => i.state === state).length])) as Record<(typeof CRITERIA_STATES)[number], number>;
+    return { ...counts, rate: Math.round((s.met / s.total) * 10000) / 100 };
   };
 }
 

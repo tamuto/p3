@@ -105,12 +105,13 @@ export const SYSTEM_KEYS: readonly MetricKey[] = [
   criteria("unverified", "未検証", "lower"),
   criteria("missing", "証拠なし", "lower"),
   criteria("stale", "古い証拠（基準を変えた後）", "lower"),
-  criteria("met", "満たした"),
+  // 満たした割合（以前の満たした件数 p3.task.criteria.met は記録をやめ、一覧から外した。値のファイルは消さず、割合と混ぜない）
+  { key: "p3.task.criteria.met_rate", name: "完了時の受け入れ基準: 満たした割合", type: "number", unit: "%", description: "タスクが完了になったときの、満たした基準の数 ÷ 基準の数（未達・未検証・証拠なし・古い証拠を含む）。基準の無いタスクは記録しない", aggregate: "avg", direction: "higher", system: true, rev: 0 },
   { key: "p3.task.rework", name: "手戻り", type: "number", unit: "件", description: "タスクを完了から戻したとき 1", aggregate: "sum", direction: "lower", system: true, rev: 0 },
 ];
-/** 完了時の受け入れ基準の状態ごとの項目（acceptanceStatus の状態と同じ名前） */
-export const CRITERIA_STATES = ["unmet", "unverified", "missing", "stale", "met"] as const;
-export type SystemKey = "p3.request.lead_time_resolved" | "p3.request.lead_time_done" | `p3.task.criteria.${(typeof CRITERIA_STATES)[number]}` | "p3.task.rework";
+/** 完了時の受け入れ基準の不足の状態ごとの項目（acceptanceStatus の状態と同じ名前） */
+export const CRITERIA_STATES = ["unmet", "unverified", "missing", "stale"] as const;
+export type SystemKey = "p3.request.lead_time_resolved" | "p3.request.lead_time_done" | `p3.task.criteria.${(typeof CRITERIA_STATES)[number]}` | "p3.task.criteria.met_rate" | "p3.task.rework";
 export const systemKey = (key: string) => SYSTEM_KEYS.find((k) => k.key === key);
 
 export const METRIC_LIMITS = { key: 100, name: 200, description: 2000, unit: 50, expected: 1000, string: 10_000, json: 100_000, target: 200, milestone: 100, note: 2000 } as const;

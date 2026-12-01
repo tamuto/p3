@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MetricStore } from "../packages/observer/src/core/metricStore.ts";
@@ -22,7 +22,7 @@ async function setup() {
 }
 
 describe("タスク", () => {
-  it("完了になるたびに基準の状態ごとの数（未達・未検証・証拠なし・古い証拠・満たした。根拠の無い met は未検証に数える）、完了から戻すたびに手戻り 1", async () => {
+  it("完了になるたびに基準の不足の状態ごとの数（未達・未検証・証拠なし・古い証拠。根拠の無い met は未検証に数える）と満たした割合、完了から戻すたびに手戻り 1", async () => {
     const { ctx, rid, values } = await setup();
     const { task } = await createTask(ctx, rid, { title: "実装", criteria: ["a", "b", "c", "d", "e"] });
     const evidence = [
@@ -36,13 +36,34 @@ describe("タスク", () => {
     await updateTask(ctx, rid, task.id, { status: "done" });
     await updateTask(ctx, rid, task.id, { outputs: ["https://example.test/pr/1"] });
     const counts = async () => Object.fromEntries(await Promise.all(CRITERIA_STATES.map(async (st) => [st, (await values(`p3.task.criteria.${st}`)).map((v) => v.value)])));
-    expect(await counts()).toEqual({ unmet: [1], unverified: [2], missing: [1], stale: [0], met: [1] });
+    expect(await counts()).toEqual({ unmet: [1], unverified: [2], missing: [1], stale: [0] });
+    expect(await values("p3.task.criteria.met_rate")).toEqual([{ value: 20, target: `${rid}/${task.id}`, milestone: "v1", by: "ai:x" }]);
     expect(await values("p3.task.criteria.unmet")).toEqual([{ value: 1, target: `${rid}/${task.id}`, milestone: "v1", by: "ai:x" }]);
     await updateTask(ctx, rid, task.id, { status: "doing" }, { actor: "human:a" });
     // 基準の文を変えると、その証拠は古い証拠になる
     await updateTask(ctx, rid, task.id, { status: "done", acceptance: [{ op: "edit", id: "A1", text: "a2" }] });
-    expect(await counts()).toEqual({ unmet: [1, 1], unverified: [2, 2], missing: [1, 1], stale: [1, 0], met: [0, 1] });
+    expect(await counts()).toEqual({ unmet: [1, 1], unverified: [2, 2], missing: [1, 1], stale: [1, 0] });
+    // 再完了はその時点の別の記録（新しい順）
+    expect((await values("p3.task.criteria.met_rate")).map((v) => v.value)).toEqual([0, 20]);
     expect(await values("p3.task.rework")).toEqual([{ value: 1, target: `${rid}/${task.id}`, milestone: "v1", by: "human:a" }]);
+  });
+
+  it("以前の満たした件数の項目は記録せず一覧から外し、値のファイルは消さずに割合と混ぜない。割合のカードは記録ごとに同じ重みの平均", async () => {
+    const { ctx, rid, dataDir } = await setup();
+    const old = join(dataDir, "observer", "metrics", "values", "p3.task.criteria.met.json");
+    mkdirSync(join(old, ".."), { recursive: true });
+    const raw = JSON.stringify({ format: 1, key: "p3.task.criteria.met", seq: 1, values: [{ id: "V1", at: "2026-11-01T00:00:00.000Z", value: 7, by: "p3", recordedAt: "2026-11-01T00:00:00.000Z" }] });
+    writeFileSync(old, raw);
+    const read = { kind: "read" as const, reference: "r" };
+    await createTask(ctx, rid, { title: "一", status: "done", criteria: ["a"] });
+    const { task } = await createTask(ctx, rid, { title: "三", criteria: ["a", "b", "c"] });
+    await updateTask(ctx, rid, task.id, { status: "done", acceptance: [{ op: "record", id: "A1", result: "met", evidence: "e", basis: read }] });
+    const list = await new MetricStore(dataDir).list();
+    expect(list.keys.some((k) => k.key === "p3.task.criteria.met")).toBe(false);
+    // 0% と 33.33% の平均（基準の数で重み付けしない）。推移は個々の割合
+    expect(list.keys.find((k) => k.key === "p3.task.criteria.met_rate")).toMatchObject({ unit: "%", direction: "higher", card: 16.67, series: [{ value: 0 }, { value: 33.33 }] });
+    expect(readFileSync(old, "utf8")).toBe(raw);
+    await expect(new MetricStore(dataDir).get("p3.task.criteria.met")).rejects.toMatchObject({ code: "not_found" });
   });
 
   it("完了の状態で作ったタスクも記録し、基準の無いタスクは記録しない", async () => {
@@ -52,7 +73,7 @@ describe("タスク", () => {
     const { task } = await createTask(ctx, rid, { title: "基準なし2" });
     await updateTask(ctx, rid, task.id, { status: "done" });
     expect(await values("p3.task.criteria.missing")).toEqual([expect.objectContaining({ value: 1, target: `${rid}/T001` })]);
-    expect(await values("p3.task.criteria.met")).toEqual([expect.objectContaining({ value: 0, target: `${rid}/T001` })]);
+    expect(await values("p3.task.criteria.met_rate")).toEqual([expect.objectContaining({ value: 0, target: `${rid}/T001` })]);
   });
 });
 
