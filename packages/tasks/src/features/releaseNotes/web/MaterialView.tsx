@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import type { ReleaseMaterial, ReleaseWarning } from "../../../shared/types.ts";
 import { RequestStatusBadge } from "../../../web/components/RequestStatus.tsx";
-import { Alert, Badge, Button, cx, Empty } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Alert, Badge, Button, cx, Empty } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * マイルストーンに属する要望（収録 / 対象外と理由・変更の記録の数・警告）。収録する要望は開くとタスクの変更の記録（要約の出典）を見られる。
@@ -14,14 +14,10 @@ export function MaterialView({ material }: { material: ReleaseMaterial }) {
   const records = new Map(material.sources.map((s) => [s.request, s.tasks]));
   return (
     <section className="space-y-3" aria-labelledby="rn-material">
-      <h3 id="rn-material" className="text-lg font-semibold">
-        このマイルストーンの要望 <span className="text-base font-normal text-fg-4">収録 {included} 件 / 全 {material.requests.length} 件</span>
-      </h3>
+      <Heading level={3} id="rn-material">このマイルストーンの要望 <span className="text-base font-normal text-fg-4">収録 {included} 件 / 全 {material.requests.length} 件</span></Heading>
       <Warnings items={material.warnings} />
       {material.requests.some((r) => r.warnings.length) && (
-        <Alert tone="warn" live="off">
-          ⚠ 要望ごとの警告が {material.requests.reduce((n, r) => n + r.warnings.length, 0)} 件あります（未完了は収録せず、変更の記録の無いタスクは要約に入りません）
-        </Alert>
+        <Alert tone="warn" live="off">⚠ 要望ごとの警告が {material.requests.reduce((n, r) => n + r.warnings.length, 0)} 件あります（未完了は収録せず、変更の記録の無いタスクは要約に入りません）</Alert>
       )}
       {!material.requests.length ? (
         <Empty>このマイルストーンの要望はありません</Empty>

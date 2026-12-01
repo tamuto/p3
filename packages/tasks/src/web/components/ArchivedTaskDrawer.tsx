@@ -10,7 +10,7 @@ import { TaskBlockPanel } from "./TaskBlock.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Outputs } from "./Outputs.tsx";
 import { EvidenceFilesPanel } from "../../features/requirements/web/EvidenceFiles.tsx";
-import { Alert, Badge, Button, Empty, Id, Loading, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Alert, Badge, Button, Empty, Id, Loading, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 /** 読めなかった理由。表示は最後に読めた内容のまま（無言で閉じたり空にしたりしない） */
 type Problem = { kind: "missing" | "unreadable" | "failed"; message: string };
@@ -119,7 +119,7 @@ export function ArchivedTaskDrawer({ ctx, rid, id: rawId, onClose }: { ctx: AppC
 function Body({ ctx, task, rid }: { ctx: AppCtx; task: ArchivedTask; rid: string }) {
   return (
     <>
-      <h2 className="text-lg font-semibold break-words">{task.title}</h2>
+      <Heading level={2} className="break-words">{task.title}</Heading>
       <p className="text-base text-fg-4">
         このタスクはアーカイブされています。進捗・対応済の判定・新しいレビューとリリースノートの材料には入りません。下の状態と最終更新はアーカイブする前の最後の値で、アーカイブした日時ではありません。
       </p>
@@ -133,23 +133,23 @@ function Body({ ctx, task, rid }: { ctx: AppCtx; task: ArchivedTask; rid: string
         {task.labels.length > 0 && <Item label="ラベル">{task.labels.join(", ")}</Item>}
         {task.areas.length > 0 && <Item label="影響領域">{task.areas.join(", ")}</Item>}
       </dl>
-      <Section title="本文">{task.body.trim() ? <Markdown text={task.body} /> : <Empty plain>ありません</Empty>}</Section>
-      <Section title="変更の記録">{task.record?.trim() ? <Markdown text={task.record} /> : <Empty plain>ありません</Empty>}</Section>
+      <Section level={3} title="本文">{task.body.trim() ? <Markdown text={task.body} /> : <Empty plain>ありません</Empty>}</Section>
+      <Section level={3} title="変更の記録">{task.record?.trim() ? <Markdown text={task.record} /> : <Empty plain>ありません</Empty>}</Section>
       {(task.block || task.blockHistory?.length || task.blockProblems?.length) && (
-        <Section title="止まっている理由（アーカイブしたときのまま）">
+        <Section level={3} title="止まっている理由（アーカイブしたときのまま）">
           <TaskBlockPanel task={task} readOnly />
         </Section>
       )}
-      <Section title="受け入れ基準と作業した側の証拠">
+      <Section level={3} title="受け入れ基準と作業した側の証拠">
         <AcceptanceView task={task} />
       </Section>
-      <Section title="証拠のファイル">
+      <Section level={3} title="証拠のファイル">
         <EvidenceFilesPanel task={task} readOnly />
       </Section>
-      <Section title="成果物">
+      <Section level={3} title="成果物">
         {task.outputs.length || task.repoOutputs?.length ? <Outputs outputs={task.outputs} repoOutputs={task.repoOutputs} /> : <Empty plain>ありません</Empty>}
       </Section>
-      <Section title="保存された関係（アーカイブしたときのまま）">
+      <Section level={3} title="保存された関係（アーカイブしたときのまま）">
         {task.relations.length === 0 ? (
           <Empty plain>ありません</Empty>
         ) : (

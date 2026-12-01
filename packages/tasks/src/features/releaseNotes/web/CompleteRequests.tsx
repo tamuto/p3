@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import type { RequestCompletionPlan, RequestCompletionResult } from "../../../shared/types.ts";
 import { api, ApiError } from "../../../web/lib/api.ts";
-import { Empty, Alert, Button } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Empty, Alert, Button } from "@infodb/p3-shared/web/ui.tsx";
 
 const REQUEST_ID = /^\d{6}-[a-z0-9]{5}$/;
 
@@ -51,9 +51,7 @@ export function CompleteRequests({ plan, title, onChanged }: { plan: RequestComp
 
   return (
     <section aria-labelledby="rn-complete" className="space-y-3 rounded-lg border border-line p-3">
-      <h4 id="rn-complete" className="font-semibold">
-        要望の一括完了
-      </h4>
+      <Heading level={4} id="rn-complete">要望の一括完了</Heading>
       {!plan.ready ? (
         <Alert tone="warn" live="off" box className="space-y-1">
           <p>一括で完了済にできません。見送り以外の全要望が、全タスク完了の対応済か完了済になっている必要があります。</p>

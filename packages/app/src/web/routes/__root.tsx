@@ -1,6 +1,6 @@
 import { createRootRoute, Link, Outlet, useLocation } from "@tanstack/react-router";
 import { Logo } from "@infodb/p3-tasks/web/components/Logo.tsx";
-import { Button, buttonCls, cx, Empty } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Button, buttonCls, cx, Empty } from "@infodb/p3-shared/web/ui.tsx";
 import { useAppCtx } from "@infodb/p3-tasks/web/lib/appCtx.ts";
 import { useProjectSwitcher } from "../components/ProjectSwitcher.tsx";
 import { clearObservationNotices, useObservationNotices } from "@infodb/p3-tasks/web/lib/observationNotice.ts";
@@ -99,7 +99,7 @@ function Layout() {
       {switcher.notices}
 
       {observationNotices.length > 0 && (
-        <div role="alert" className="flex flex-wrap items-start gap-x-3 gap-y-1 bg-warn-soft px-5 py-2 text-warn-strong">
+        <Alert tone="warn" box className="flex flex-wrap items-start gap-x-3 gap-y-1 rounded-none! px-5!">
           <ul className="min-w-0 flex-1 break-words">
             {observationNotices.map((m, i) => (
               <li key={i}>{m}</li>
@@ -108,25 +108,25 @@ function Layout() {
           <Button variant="link" onClick={clearObservationNotices}>
             閉じる
           </Button>
-        </div>
+        </Alert>
       )}
 
       {ctx.refreshing.error && (
-        <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-danger-soft px-5 py-2 text-danger-strong">
+        <Alert box className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-none! px-5!">
           <span className="min-w-0 break-words">再読み込みできませんでした（表示は前の内容のまま）: {ctx.refreshing.error}</span>
           <Button variant="link" onClick={() => void ctx.refresh()}>
             もう一度
           </Button>
-        </div>
+        </Alert>
       )}
 
       {!ctx.info.project.description && !pathname.startsWith("/settings") && (
-        <div className="flex items-center gap-3 bg-warn-soft px-5 py-2 text-warn-strong">
+        <Alert tone="warn" live="off" box className="flex items-center gap-3 rounded-none! px-5!">
           プロジェクトの説明がまだありません。Preflight の前提になるので設定してください。
           <Link to="/settings" search={{ tab: "project" }} className={buttonCls("link", "underline")}>
             設定を開く
           </Link>
-        </div>
+        </Alert>
       )}
 
       {/* スクロールする枠は relative にする。基準の無い絶対配置（sr-only の入力・見出しなど）は画面の左上を基準にし、

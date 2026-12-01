@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type ChatGptState } from "../lib/api.ts";
 import { CHATGPT_UI, chatgptView, firstNoticeSeen, markFirstNoticeSeen } from "../lib/chatgpt.ts";
-import { Alert, Badge, Button, inputCls, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Alert, Badge, Button, inputCls, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * このマシン・この人の ChatGPT プランの接続（プロジェクトの設定とは別。個人設定の chatgpt.json）。
@@ -59,7 +59,7 @@ export function ChatGptPanel({ tick }: { tick: number }) {
     <Section title="このマシンの接続（個人）">
       <div className="space-y-3 rounded-lg bg-surface p-5 ring-1 ring-line">
         <div className="flex flex-wrap items-center gap-3">
-          <h3 className="text-lg font-semibold">{CHATGPT_UI.heading}</h3>
+          <Heading level={3}>{CHATGPT_UI.heading}</Heading>
           {view === "connected" && <Badge tone="emerald">{CHATGPT_UI.active}</Badge>}
         </div>
         <p className="text-fg-3">
@@ -92,11 +92,7 @@ export function ChatGptPanel({ tick }: { tick: number }) {
           </div>
         )}
 
-        {view === "no_plan" && (
-          <Alert tone="warn" live="off">
-            {s!.email} でサインインしましたが、ChatGPT プランの利用が許可されていません。もう一度サインインして、プランの利用に同意してください。
-          </Alert>
-        )}
+        {view === "no_plan" && <Alert tone="warn" live="off">{s!.email} でサインインしましたが、ChatGPT プランの利用が許可されていません。もう一度サインインして、プランの利用に同意してください。</Alert>}
         {view === "signin_again" && <Alert tone="warn" live="off">接続が切れています。サインインし直してください。</Alert>}
 
         {(view === "disconnected" || view === "no_plan" || view === "signin_again") && (

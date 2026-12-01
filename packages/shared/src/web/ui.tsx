@@ -136,11 +136,24 @@ export const inputCls =
 /** その場で直す入力欄（案の題など）。ふだんは文字に見せ、触れると線、フォーカスで inputCls と同じ枠を出す */
 export const inlineInputCls = "w-full resize-none rounded bg-transparent px-1 leading-snug hover:ring-1 hover:ring-line focus:ring-2 focus:ring-accent-solid focus:outline-none";
 
-export function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
+/** 見出しの見た目（[ページ h1, 区切り h2, 小見出し h3]。h4 は h3 と同じ） */
+const headingCls = ["text-2xl font-bold", "text-lg font-semibold", "font-semibold", "font-semibold"];
+
+/**
+ * 見出し（docs/development.md「画面の共通部品」）。level は階層（h1 ページ / h2 節・引き出しやパネルの題 / h3 その中の小見出し）で、
+ * 見た目も level で決まる（大きさを className で変えない）。階層を飛ばさない
+ */
+export function Heading({ level, className, ...p }: HTMLAttributes<HTMLHeadingElement> & { level: 1 | 2 | 3 | 4 }) {
+  const H = `h${level}` as "h1";
+  return <H {...p} className={cx(headingCls[level - 1], className)} />;
+}
+
+/** 見出しつきの節。level は置く場所の階層（ページの直下は 2、引き出し・パネルの題の下は 3） */
+export function Section({ title, children, aside, level = 2 }: { title: string; children: ReactNode; aside?: ReactNode; level?: 2 | 3 }) {
   return (
     <section className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <h3 className="text-lg font-semibold text-fg">{title}</h3>
+        <Heading level={level} className="text-fg">{title}</Heading>
         {aside}
       </div>
       {children}

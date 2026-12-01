@@ -130,9 +130,7 @@ export function AttachmentsPanel({ requestId, tick }: { requestId: string; tick:
           </Alert>
         )}
         {list?.invalid.map((i) => (
-          <Alert key={i.id} live="off">
-            読めない添付: {i.id}（{i.error}）
-          </Alert>
+          <Alert key={i.id} live="off">読めない添付: {i.id}（{i.error}）</Alert>
         ))}
         <div className="flex flex-wrap items-end gap-2">
           <div className="flex w-full min-w-0 flex-col gap-1 text-base sm:w-auto">

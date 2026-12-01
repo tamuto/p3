@@ -72,11 +72,7 @@ export function TagInput({
           追加
         </Button>
       </div>
-      {hint && (
-        <Alert tone="plain" live="status">
-          {hint}
-        </Alert>
-      )}
+      {hint && <Alert tone="plain" live="status">{hint}</Alert>}
     </div>
   );
 }

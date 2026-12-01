@@ -3,7 +3,7 @@ import { PROJECT_CHANGED_EVENT } from "@infodb/p3-tasks/web/lib/api.ts";
 import { CHOOSER_URL, currentScope, projectPath } from "@infodb/p3-tasks/web/lib/scope.ts";
 import { hasUnsaved, savesInFlight, savesSettled } from "@infodb/p3-tasks/web/lib/unsaved.ts";
 import { fetchProjects, type ProjectListing } from "./ProjectChooser.tsx";
-import { Button, buttonCls } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Button, buttonCls, Heading } from "@infodb/p3-shared/web/ui.tsx";
 
 /** 一覧へ（プロジェクトを選ぶ画面。登録が1つでも一覧を出す） */
 const CHOOSER = CHOOSER_URL;
@@ -96,9 +96,7 @@ export function useProjectSwitcher(): { picker: ReactNode; notices: ReactNode } 
         className="m-auto w-[min(calc(100vw-1rem),480px)] max-w-none rounded-lg bg-surface p-0 text-fg-strong backdrop:bg-black/60"
       >
         <div className="space-y-3 p-4">
-          <h2 id="switch-title" className="font-semibold">
-            保存していない入力があります
-          </h2>
+          <Heading level={2} id="switch-title">保存していない入力があります</Heading>
           <p className="text-base">
             「{target === CHOOSER ? "プロジェクトの一覧" : target}」へ切り替えると、このプロジェクトで保存していない入力は失われます（どこにも送りません）。
             実行中の Preflight・生成は、このプロジェクトで続きます。
@@ -131,14 +129,14 @@ export function useProjectSwitcher(): { picker: ReactNode; notices: ReactNode } 
         </div>
       )}
       {changed && (
-        <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-danger-soft px-5 py-2 text-danger-strong">
+        <Alert box className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-none! px-5!">
           <span className="min-w-0 break-words">
             プロジェクト「{current}」の登録が変わりました（外した・付け直した・データのフォルダを変えた）。この画面からは保存しません（入力は送っていません）。一覧から選び直してください。
           </span>
           <a href={CHOOSER} className={buttonCls("link", "underline")}>
             プロジェクトの一覧へ
           </a>
-        </div>
+        </Alert>
       )}
     </>
   );

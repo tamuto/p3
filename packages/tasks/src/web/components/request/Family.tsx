@@ -87,20 +87,12 @@ export function Family({ ctx, data }: { ctx: AppCtx; data: RequestData }) {
           )}
         </div>
         {error && <Alert>{error}</Alert>}
-        {note && (
-          <Alert tone="warn" live="status">
-            {note}
-          </Alert>
-        )}
+        {note && <Alert tone="warn" live="status">{note}</Alert>}
         {issues.map((i) => (
-          <Alert key={`${i.request}-${i.code}`} tone="warn" live="status" box>
-            親子の問題: {i.message}（request.md の parent を直すか、親を選び直してください）
-          </Alert>
+          <Alert key={`${i.request}-${i.code}`} tone="warn" live="status" box>親子の問題: {i.message}（request.md の parent を直すか、親を選び直してください）</Alert>
         ))}
         {doneAncestors.map((a) => (
-          <Alert key={a.id} tone="warn" live="status" box>
-            祖先の {a.title}（{a.id}）は完了済ですが、この要望はまだ終わっていません。再開するなら、その要望のステータスを「進行中」に戻してください。
-          </Alert>
+          <Alert key={a.id} tone="warn" live="status" box>祖先の {a.title}（{a.id}）は完了済ですが、この要望はまだ終わっていません。再開するなら、その要望のステータスを「進行中」に戻してください。</Alert>
         ))}
 
         {children.length > 0 && <ChildList ctx={ctx} data={data} />}
@@ -121,9 +113,7 @@ export function Family({ ctx, data }: { ctx: AppCtx; data: RequestData }) {
           <p className="text-base text-fg-4">全体の集計では各タスクを1回だけ数えます。子のタスクは親のボードには出ません（子の画面で見ます）。</p>
         )}
         {children.length > 0 && data.completion?.blocker && request.status !== "resolved" && request.status !== "done" && (
-          <Alert tone="warn" live="status" box>
-            対応済にできません: {data.completion.blocker}
-          </Alert>
+          <Alert tone="warn" live="status" box>対応済にできません: {data.completion.blocker}</Alert>
         )}
         {!!data.completion?.excluded.length && (
           <p className="text-base break-words text-fg-3">

@@ -110,9 +110,7 @@ export function EvidenceFilesPanel({ task, readOnly, disabled, onSaved }: { task
         <Empty plain>{readOnly ? "ありません" : "まだありません"}</Empty>
       )}
       {task.evidenceFileProblems?.map((p) => (
-        <Alert key={p} live="off">
-          読めない一覧: {p}（タスクのファイルを直すまで足す・外すはできません）
-        </Alert>
+        <Alert key={p} live="off">読めない一覧: {p}（タスクのファイルを直すまで足す・外すはできません）</Alert>
       ))}
       {!readOnly && (
         <div className="flex flex-wrap items-end gap-2">

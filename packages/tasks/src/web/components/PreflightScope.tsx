@@ -33,11 +33,7 @@ export function PreflightScope({ scope, repos, evidence }: { scope?: RefScope[];
                     )}
                   </div>
                   {s.history && s.history.status !== "ok" && <Alert tone="warn" live="off">{historyLabel(s.history)}</Alert>}
-                  {s.status !== "ok" && (
-                    <Alert live="off">
-                      {s.reason ?? SCOPE_STATUS_LABEL[s.status]}。中身は確かめていないので、関わる判断は推測です
-                    </Alert>
-                  )}
+                  {s.status !== "ok" && <Alert live="off">{s.reason ?? SCOPE_STATUS_LABEL[s.status]}。中身は確かめていないので、関わる判断は推測です</Alert>}
                   {def && def.map.length > 0 && (
                     <details className="text-base">
                       <summary className="cursor-pointer text-fg-4">主なフォルダ（今の設定）</summary>

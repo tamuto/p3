@@ -7,7 +7,7 @@ import { BlockedMark, DoingMark, DoneMark, Flag, TodoMark } from "../components/
 import { TagFilter } from "../components/TagFilter.tsx";
 import { RequestStatusBadge } from "../components/RequestStatus.tsx";
 import { TaskDrawer } from "../components/TaskDrawer.tsx";
-import { Badge, Button, buttonCls, cx, Empty, IconButton, PlainButton, Segmented } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Badge, Button, buttonCls, cx, Empty, IconButton, PlainButton, Segmented } from "@infodb/p3-shared/web/ui.tsx";
 import { useAppCtx } from "../lib/appCtx.ts";
 import { RequestDataProvider, useRequestData } from "../lib/requestData.tsx";
 import { CLOSED_STATUSES, filterRequests, parseShow, parseTagsSearch, SHOW_OPTIONS, type Show } from "../lib/requestFilter.ts";
@@ -195,7 +195,7 @@ function ProgressPage() {
   return (
     <div className="flex h-full flex-col">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line bg-surface px-5 py-2.5">
-        <h1 className="text-lg font-bold">進捗</h1>
+        <Heading level={1}>進捗</Heading>
         <span className="text-base text-fg-4" title="絞り込みに合う要望の数（位置を示すために出す親は数えない）">
           {matched.length} 件
         </span>

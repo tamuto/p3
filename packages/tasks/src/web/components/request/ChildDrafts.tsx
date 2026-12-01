@@ -173,9 +173,7 @@ export function ChildDrafts({
         <p className="text-base text-fg-4">
           {SPLIT_HINT_TASKS} タスク以上は分けるかを検討する目安です。小さい変更ではフロントエンドとバックエンドを一緒に扱います。
         </p>
-        <Alert tone="warn" live="off" box>
-          親の既存のタスク・履歴・添付は親に残ります（重なりは各案に出ます）。子を作っても、子の Preflight はまだ実行されません。
-        </Alert>
+        <Alert tone="warn" live="off" box>親の既存のタスク・履歴・添付は親に残ります（重なりは各案に出ます）。子を作っても、子の Preflight はまだ実行されません。</Alert>
       </div>
 
       <ul className="space-y-3">
@@ -221,11 +219,7 @@ export function ChildDrafts({
                       onChange={(ev) => setEdits({ ...edits, [c.key]: { ...e, description: ev.target.value } })}
                     />
                   </label>
-                  {conflict && (
-                    <Alert tone="warn" live="status" box className="px-2! py-1.5!">
-                      編集中に題が他で変わりました（最新: {c.title}）。入力はそのままです。このままでは保存しません。
-                    </Alert>
-                  )}
+                  {conflict && <Alert tone="warn" live="status" box className="px-2! py-1.5!">編集中に題が他で変わりました（最新: {c.title}）。入力はそのままです。このままでは保存しません。</Alert>}
                   <div className="flex flex-wrap gap-2">
                     <Button variant="primary" disabled={conflict || saving === c.key || !editDirty(e, c)} onClick={() => void saveEdit(c)}>
                       {saving === c.key ? "保存中…" : "変更を保存"}

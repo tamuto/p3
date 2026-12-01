@@ -185,3 +185,27 @@ export function fontProblems(root: Locator, sizes = { body: 16, aux: 14 }): Prom
     return problems;
   }, sizes);
 }
+
+/**
+ * 見出しの階層と見た目（docs/development.md「画面の文字と余白」）: h1 24px 太字・h2 18px・h3 と h4 16px（どれも font-semibold 以上）で、
+ * 文書の順に前の見出しから階層を飛ばさない。本文の Markdown（data-markdown）・閉じた dialog・隠したタブの中は対象外。読み上げ用（sr-only）は階層だけ見る
+ */
+export function headingProblems(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const want: Record<string, [number, number]> = { H1: [24, 700], H2: [18, 600], H3: [16, 600], H4: [16, 600] };
+    const problems: string[] = [];
+    let prev = 0;
+    for (const h of document.querySelectorAll<HTMLElement>("h1, h2, h3, h4")) {
+      if (h.closest("[data-markdown], dialog:not([open]), [hidden]")) continue;
+      const s = getComputedStyle(h);
+      const level = Number(h.tagName[1]);
+      const what = `${h.tagName.toLowerCase()}「${(h.textContent ?? "").trim().slice(0, 24)}」`;
+      const [size, weight] = want[h.tagName];
+      const srOnly = s.position === "absolute" && h.getBoundingClientRect().width <= 1;
+      if (!srOnly && (Math.abs(parseFloat(s.fontSize) - size) > 0.01 || Number(s.fontWeight) !== weight)) problems.push(`${what} が ${s.fontSize} ${s.fontWeight}（${size}px ${weight} にする）`);
+      if (level > prev + 1) problems.push(`${what} が階層を飛ばしている（前は h${prev}）`);
+      prev = level;
+    }
+    return problems;
+  });
+}

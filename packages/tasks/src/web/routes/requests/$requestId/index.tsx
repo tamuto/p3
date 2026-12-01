@@ -329,9 +329,7 @@ function RequestPanel({
           </Alert>
         )}
         {selectedRunning && run?.liveness && (run.liveness.state === "unknown" || run.liveness.state === "dead") && (
-          <Alert tone="plain" live="status" className="w-full">
-            この run を実行しているプロセスを確かめられません（{run.liveness.reason}）
-          </Alert>
+          <Alert tone="plain" live="status" className="w-full">この run を実行しているプロセスを確かめられません（{run.liveness.reason}）</Alert>
         )}
         {runs.length > 0 && (
           <select
@@ -357,21 +355,9 @@ function RequestPanel({
             </Button>
           </Alert>
         )}
-        {blocked && (
-          <Alert tone="warn" live="off" className="w-full">
-            {blocked}
-          </Alert>
-        )}
-        {notesState.blockPlainRun && (
-          <Alert tone="warn" live="off" className="w-full">
-            {PLAIN_RUN_BLOCKED}
-          </Alert>
-        )}
-        {error && (
-          <Alert live="off" className="w-full">
-            {error}
-          </Alert>
-        )}
+        {blocked && <Alert tone="warn" live="off" className="w-full">{blocked}</Alert>}
+        {notesState.blockPlainRun && <Alert tone="warn" live="off" className="w-full">{PLAIN_RUN_BLOCKED}</Alert>}
+        {error && <Alert live="off" className="w-full">{error}</Alert>}
       </Alert>
 
       {notice && <PreflightNotice run={notice.run} fresh={notice.fresh} onOpen={() => setRunId(notice.run.id)} />}

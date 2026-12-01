@@ -122,9 +122,7 @@ export function Notes({
               </ul>
             )}
             {info.invalid.map((i) => (
-              <Alert key={i.file} live="off">
-                読めないメモ（渡しません）: {i.file} — {i.error}
-              </Alert>
+              <Alert key={i.file} live="off">読めないメモ（渡しません）: {i.file} — {i.error}</Alert>
             ))}
             {st.mode === "input" && !closed && <p className="text-base text-fg-3">{nextRunLabel(info)}</p>}
           </>
@@ -152,11 +150,7 @@ export function Notes({
             </div>
           </>
         )}
-        {message && (
-          <Alert tone={message.error ? "danger" : "ok"} live="off">
-            {message.text}
-          </Alert>
-        )}
+        {message && <Alert tone={message.error ? "danger" : "ok"} live="off">{message.text}</Alert>}
       </div>
     </Section>
   );

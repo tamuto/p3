@@ -1,12 +1,12 @@
 // 文字の大きさと拡大表示: 主な画面で、本文・フォームの見出し・主な操作の計算済みの文字が 16px 以上、ID・日時などの補助の情報が
-// 14px 以上（test/ui/layout.ts の fontProblems）。200% の拡大（1280×900 の画面を 640×450 の CSS の幅で描くのと同じ）でも
+// 14px 以上（test/ui/layout.ts の fontProblems）。見出しは h1 24px・h2 18px・h3 16px で階層を飛ばさない（headingProblems）。200% の拡大（1280×900 の画面を 640×450 の CSS の幅で描くのと同じ）でも
 // ページが横にはみ出さず、入力と主な操作にキーボード（Tab）で届く。方針は docs/development.md の「画面の文字と余白」
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { fontProblems, inViewport, pageOverflow } from "./layout.ts";
+import { fontProblems, headingProblems, inViewport, pageOverflow } from "./layout.ts";
 import { openScenario, until, type Scenario } from "./scenario.ts";
 import type { UiEnv } from "./env.ts";
 
@@ -174,6 +174,7 @@ describe.skipIf(!inject("chromium").available)("文字の大きさと拡大表�
           await sc.open(page);
           none(await fontProblems(page.locator("body")), `幅 ${width}・${sc.name}の文字`);
           none(await pageOverflow(page), `幅 ${width}・${sc.name}の横のはみ出し`);
+          none(await headingProblems(page), `幅 ${width}・${sc.name}の見出し`);
         }, page);
       }
       await page.context().close();

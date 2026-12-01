@@ -406,11 +406,7 @@ export function AcceptancePanel({
 
   const notice = editing && (
     <>
-      {external && !conflict && (
-        <Alert tone="warn" live="status">
-          編集中に他で更新されました（rev {task.rev}）。このまま保存すると競合になります。
-        </Alert>
-      )}
+      {external && !conflict && <Alert tone="warn" live="status">編集中に他で更新されました（rev {task.rev}）。このまま保存すると競合になります。</Alert>}
       {error && (
         <Alert className="flex flex-wrap items-center gap-2">
           <span className="min-w-0 break-words">{error}</span>

@@ -25,11 +25,7 @@ export function UiMaterialsPanel({ requestId, run }: { requestId: string; run: P
     <Section title="画面資料" aside={<Badge tone={view.tone}>{view.label}</Badge>}>
       <div className="space-y-3">
         {view.message && <p className="break-words text-base text-fg-3">{view.message}</p>}
-        {run.ui?.verdictAdjusted && (
-          <Alert tone="warn" live="off" box>
-            必要な画面イメージが足りないので、判定を go から clarify にしました
-          </Alert>
-        )}
+        {run.ui?.verdictAdjusted && <Alert tone="warn" live="off" box>必要な画面イメージが足りないので、判定を go から clarify にしました</Alert>}
         {items.length > 0 ? (
           <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {items.map((m) => (

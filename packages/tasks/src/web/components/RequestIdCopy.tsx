@@ -31,9 +31,7 @@ export function RequestIdCopy({ id, clipboard }: { id: string; clipboard?: Clipb
         {notice?.ok ? <CheckIcon /> : <CopyIcon />}
         コピー
       </Button>
-      <Alert tone={notice?.ok ? "ok" : "danger"} live="status" className="min-w-0">
-        {notice?.text ?? ""}
-      </Alert>
+      <Alert tone={notice?.ok ? "ok" : "danger"} live="status" className="min-w-0">{notice?.text ?? ""}</Alert>
     </div>
   );
 }

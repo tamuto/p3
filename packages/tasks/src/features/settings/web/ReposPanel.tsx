@@ -65,9 +65,7 @@ export function ReposPanel({ tick, onChanged, onDirtyChange }: { tick: number; o
       </p>
       {error && <Alert>{error}</Alert>}
       {data && !data.local && <p className="text-base text-fg-4">このマシンのパスは、P3 を動かしているマシンの画面でだけ見られます。</p>}
-      {data && data.local && !data.registered && (
-        <Alert tone="warn" live="off">このプロジェクトは個人設定に登録されていないので、このマシンのパスは登録できません（p3 project add）。</Alert>
-      )}
+      {data && data.local && !data.registered && <Alert tone="warn" live="off">このプロジェクトは個人設定に登録されていないので、このマシンのパスは登録できません（p3 project add）。</Alert>}
       <ul className="space-y-3">
         {data?.repos.map((r) => (
           <RepoCard key={r.name} repo={r} local={data.local && data.registered} act={act} onDirty={markDirty} />

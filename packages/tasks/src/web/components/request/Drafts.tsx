@@ -284,11 +284,7 @@ export function Drafts({
           </div>
         ))}
       </div>
-      {!done && uiShortage(run) && (
-        <Alert tone="warn" live="status" box>
-          {uiShortage(run)}
-        </Alert>
-      )}
+      {!done && uiShortage(run) && <Alert tone="warn" live="status" box>{uiShortage(run)}</Alert>}
       <div className="flex flex-wrap items-center gap-3 pt-2">
         {done ? (
           <p className="flex flex-wrap items-center gap-2 text-ok">

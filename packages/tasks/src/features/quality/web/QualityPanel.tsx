@@ -87,11 +87,7 @@ export function QualityPanel({ tick, repoNames, onDirtyChange }: { tick: number;
       </p>
       {loadError && <Alert>品質基準を読み込めませんでした: {loadError}</Alert>}
       {msg && (msg.ok ? <Alert tone="ok" live="status">{msg.text}</Alert> : <Alert>{msg.text}</Alert>)}
-      {q?.state === "invalid" && (
-        <Alert box>
-          project.yaml の品質基準が読めません。ファイルを直すまで変えられず、タスクも作れません: {q.problems.join(" / ")}
-        </Alert>
-      )}
+      {q?.state === "invalid" && <Alert box>project.yaml の品質基準が読めません。ファイルを直すまで変えられず、タスクも作れません: {q.problems.join(" / ")}</Alert>}
       {q?.state === "set" && (q.warnings ?? []).map((w) => <Alert key={w} tone="warn">{w}</Alert>)}
       {!draft && q && q.state !== "invalid" && (
         <>

@@ -109,9 +109,7 @@ export function TaskBlockPanel({
         </Alert>
       )}
       {warnings.map((w) => (
-        <Alert key={w} box>
-          {w}
-        </Alert>
+        <Alert key={w} box>{w}</Alert>
       ))}
       {!readOnly && !form && (
         <div className="flex flex-wrap items-center gap-2">
@@ -157,11 +155,7 @@ export function TaskBlockPanel({
               <p className="text-base text-fg-4">停止を解除しても状態は作業中のままです。作業は自動で再開しません（AI には再開を頼んでください）。</p>
             </>
           )}
-          {external && !conflict && (
-            <Alert tone="warn" live="status">
-              編集中に他で更新されました（rev {task.rev}）。このまま保存すると競合になります。
-            </Alert>
-          )}
+          {external && !conflict && <Alert tone="warn" live="status">編集中に他で更新されました（rev {task.rev}）。このまま保存すると競合になります。</Alert>}
           {error && (
             <Alert className="flex flex-wrap items-center gap-2">
               <span className="min-w-0 break-words">{error}</span>

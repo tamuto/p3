@@ -133,11 +133,7 @@ function BoardPage() {
 
   return (
     <div className="flex h-full flex-col">
-      {error && (
-        <Alert tone="warn" live="off" box className="rounded-none! px-5!">
-          {error}
-        </Alert>
-      )}
+      {error && <Alert tone="warn" live="off" box className="rounded-none! px-5!">{error}</Alert>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 pt-4">
         <Button ref={addButton} onClick={openAdd} title="Preflight を通さずに、この要望へタスクを直接足す">
           ＋ タスクを追加
@@ -149,11 +145,7 @@ function BoardPage() {
         <span className="text-base text-fg-4">
           全 {tasks.length} 件・作業中 {doingCount} 件（うち停止中 {blockedCount} 件）
         </span>
-        {notice && (
-          <Alert tone="ok" live="status">
-            {notice}
-          </Alert>
-        )}
+        {notice && <Alert tone="ok" live="status">{notice}</Alert>}
       </div>
       {onlyBlocked && blockedCount === 0 && tasks.length > 0 && (
         <Alert tone="plain" live="off" box className="mx-5 mt-3 flex flex-wrap items-center gap-2">

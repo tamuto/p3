@@ -4,7 +4,7 @@ import { type ProjectConfig, type ProposedTask } from "../../../shared/types.ts"
 import { NO_REPO, repoChoices } from "../../../shared/workTarget.ts";
 import { CriteriaRowsEditor, rowsEqual, rowsInvalid, rowsOf, type CriterionRow } from "../../../features/requirements/web/Acceptance.tsx";
 import { Markdown } from "../Markdown.tsx";
-import { Empty, Alert, Badge, Button } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Empty, Alert, Badge, Button } from "@infodb/p3-shared/web/ui.tsx";
 
 /** 案の受け入れ基準の編集中の状態（一覧が持つ。詳細を閉じても入力は残る） */
 export interface CriteriaEdit {
@@ -59,10 +59,10 @@ export function DraftDetail({
       {draft && (
         <div className="flex max-h-[90vh] flex-col">
           <div className="flex items-start gap-3 border-b border-line p-3 sm:p-4">
-            <h2 id="draft-detail-title" className="min-w-0 flex-1 text-xl font-semibold break-words">
+            <Heading level={2} id="draft-detail-title" className="min-w-0 flex-1 break-words">
               <span className="mr-2 font-mono text-fg-4">{draft.key}</span>
               {draft.title}
-            </h2>
+            </Heading>
             <Button autoFocus className="shrink-0" onClick={() => dialog.current?.close()}>
               閉じる
             </Button>
@@ -96,9 +96,7 @@ export function DraftDetail({
           <div className="min-h-0 space-y-6 overflow-y-auto p-3 sm:p-5">
             {draft.description.trim() ? <Markdown text={draft.description} /> : <Empty plain>本文なし</Empty>}
             <section aria-labelledby="draft-criteria-title" className="space-y-2 border-t border-line pt-4">
-              <h3 id="draft-criteria-title" className="font-semibold">
-                受け入れ基準
-              </h3>
+              <Heading level={3} id="draft-criteria-title">受け入れ基準</Heading>
               {!done && <p className="text-base text-fg-4">タスク化する前に直せます。ここでは証拠は入力しません（作業した側が完了するときに残します）。</p>}
               {draft.acceptanceProblems?.length ? (
                 <Alert box>
@@ -130,9 +128,7 @@ export function DraftDetail({
                     </Alert>
                   ) : (
                     criteriaEditDirty(edit) && (
-                      <Alert tone="warn" live="status" box>
-                        保存していない変更があります。保存してから採用内容を確かめてください。
-                      </Alert>
+                      <Alert tone="warn" live="status" box>保存していない変更があります。保存してから採用内容を確かめてください。</Alert>
                     )
                   )}
                   {edit.error && <Alert live="off">{edit.error}</Alert>}

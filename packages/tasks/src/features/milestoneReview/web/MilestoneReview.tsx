@@ -15,7 +15,7 @@ import { useAppData } from "../../../web/lib/appData.tsx";
 import { fmtTime } from "../../../web/lib/format.ts";
 import { latestOnly, STALE } from "../../../web/lib/latest.ts";
 import { useServerEvents } from "../../../web/lib/live.ts";
-import { Empty, Alert, Badge, Button, cx, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Empty, Alert, Badge, Button, cx, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * 1つのマイルストーンのレビュー（リリースノートの画面の「レビュー」タブ）。規則（材料・判定・排他・回復）はサーバ
@@ -149,14 +149,8 @@ export function MilestoneReviewPanel({
       </p>
 
       <section aria-labelledby="rv-target" className="space-y-3">
-        <h3 id="rv-target" className="text-lg font-semibold">
-          評価する内容
-        </h3>
-        {milestonesDirty && (
-          <Alert tone="warn" live="status">
-            ⚠ 「マイルストーン」タブに保存していない変更があります。レビューは保存した目的・予定機能で行います。
-          </Alert>
-        )}
+        <Heading level={2} id="rv-target">評価する内容</Heading>
+        {milestonesDirty && <Alert tone="warn" live="status">⚠ 「マイルストーン」タブに保存していない変更があります。レビューは保存した目的・予定機能で行います。</Alert>}
         {preview ? (
           <>
             <Purpose text={preview.milestone.purpose} />
@@ -208,11 +202,7 @@ export function MilestoneReviewPanel({
             目的・予定機能を書く・直す（「マイルストーン」タブ）
           </Link>
         </p>
-        {noUnits && (
-          <Alert tone="warn" live="status" box className="p-3!">
-            目的も予定機能もまだありません。「マイルストーン」タブで行の「目的・予定機能」を開いて書き、保存してから実行してください。
-          </Alert>
-        )}
+        {noUnits && <Alert tone="warn" live="status" box className="p-3!">目的も予定機能もまだありません。「マイルストーン」タブで行の「目的・予定機能」を開いて書き、保存してから実行してください。</Alert>}
         <div className="flex flex-wrap items-center gap-3">
           {!running && preview && (
             <Button variant="primary" disabled={busy || noUnits} onClick={() => void start()}>
@@ -224,25 +214,19 @@ export function MilestoneReviewPanel({
               取消
             </Button>
           )}
-          {msg && (
-            <Alert tone={msg.ok ? "ok" : "danger"} live={msg.ok ? "status" : "alert"}>
-              {msg.text}
-            </Alert>
-          )}
+          {msg && <Alert tone={msg.ok ? "ok" : "danger"} live={msg.ok ? "status" : "alert"}>{msg.text}</Alert>}
         </div>
       </section>
 
       {newest && newest.run.status !== "completed" && (
         <section aria-labelledby="rv-latest" className="space-y-2 rounded-md border border-line p-3">
-          <h3 id="rv-latest" className="font-semibold">
+          <Heading level={2} id="rv-latest">
             最新の実行: {REVIEW_STATUS_LABELS[newest.run.status]}
             <span data-aux className="ml-2 text-sm font-normal text-fg-4">{fmtTime(newest.run.startedAt)}</span>
-          </h3>
+          </Heading>
           {newest.run.status === "running" && (
             <>
-              <Alert tone="plain" live="status">
-                実行中です（Codex に頼んでいます）。終わると結果がここに出ます。
-              </Alert>
+              <Alert tone="plain" live="status">実行中です（Codex に頼んでいます）。終わると結果がここに出ます。</Alert>
               {ownerUnknown && owner && "reason" in owner && (
                 <Alert tone="warn" live="off" box className="space-y-2 p-3!">
                   <p>実行しているプロセスを確かめられません（{owner.reason}）。止まっていると確かめたら、この実行を中断にできます。</p>
@@ -271,10 +255,10 @@ export function MilestoneReviewPanel({
       )}
 
       <section aria-labelledby="rv-result" className="space-y-3">
-        <h3 id="rv-result" className="text-lg font-semibold">
+        <Heading level={2} id="rv-result">
           {run ? "選んだ記録" : "最後の成功結果"}
           {shownItem && <span data-aux className="ml-2 text-sm font-normal text-fg-4">{fmtTime(shownItem.run.startedAt)}</span>}
-        </h3>
+        </Heading>
         {run && (
           <Button variant="link" onClick={() => onSelectRun(undefined)}>
             最後の成功結果に戻る
@@ -292,9 +276,7 @@ export function MilestoneReviewPanel({
       </section>
 
       <section aria-labelledby="rv-history" className="space-y-2">
-        <h3 id="rv-history" className="text-lg font-semibold">
-          履歴
-        </h3>
+        <Heading level={2} id="rv-history">履歴</Heading>
         {!items.length ? (
           <p className="text-fg-4">まだ実行していません。</p>
         ) : (
@@ -433,9 +415,7 @@ function CodeList({ code, detail = false }: { code?: ReviewCodeRef[]; detail?: b
           ))}
         </ul>
       ) : null}
-      {!ok.length && (
-        <Alert tone="warn" live="off" className="mt-1">読める参照先がありません。実装は確かめられず、記録だけの点検になります（達成とは判定しません）。</Alert>
-      )}
+      {!ok.length && <Alert tone="warn" live="off" className="mt-1">読める参照先がありません。実装は確かめられず、記録だけの点検になります（達成とは判定しません）。</Alert>}
     </div>
   );
 }

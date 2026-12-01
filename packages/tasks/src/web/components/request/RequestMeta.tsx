@@ -128,11 +128,7 @@ export function RequestMeta({ ctx, data, drafts }: { ctx: AppCtx; data: RequestD
           <Button onClick={() => void save({ status: "active" })}>進行中に戻す</Button>
         </Alert>
       )}
-      {request.status === "resolved" && !data.issue && (
-        <Alert tone="info" live="off">
-          作業は全部終わっています。成果物を確かめたら、ステータスを「完了済」にしてください。
-        </Alert>
-      )}
+      {request.status === "resolved" && !data.issue && <Alert tone="info" live="off">作業は全部終わっています。成果物を確かめたら、ステータスを「完了済」にしてください。</Alert>}
       {error && <Alert live="off">{error}</Alert>}
     </section>
   );

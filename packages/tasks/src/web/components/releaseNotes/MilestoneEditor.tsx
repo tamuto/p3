@@ -202,11 +202,7 @@ export function MilestoneEditor({
         })}
       </ul>
       <Button onClick={add}>＋ マイルストーンを追加</Button>
-      {unknownNotes.length > 0 && (
-        <Alert tone="warn" live="off">
-          ⚠ project.yaml に無いマイルストーンのノート: {unknownNotes.join(", ")}（「リリースノート」タブで読めます。同じ ID のマイルストーンを足すと定義に戻ります）
-        </Alert>
-      )}
+      {unknownNotes.length > 0 && <Alert tone="warn" live="off">⚠ project.yaml に無いマイルストーンのノート: {unknownNotes.join(", ")}（「リリースノート」タブで読めます。同じ ID のマイルストーンを足すと定義に戻ります）</Alert>}
       <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4">
         <Button variant="primary" disabled={!dirty || busy} onClick={() => void save()}>
           保存
@@ -214,11 +210,7 @@ export function MilestoneEditor({
         <Button variant="cancel" disabled={!dirty || busy} onClick={() => (reset(), setMsg(null))}>
           元に戻す
         </Button>
-        {msg && (
-          <Alert tone={msg.ok ? "ok" : "danger"} live={msg.ok ? "status" : "alert"}>
-            {msg.ok ? msg.text : `保存できませんでした: ${msg.text}`}
-          </Alert>
-        )}
+        {msg && <Alert tone={msg.ok ? "ok" : "danger"} live={msg.ok ? "status" : "alert"}>{msg.ok ? msg.text : `保存できませんでした: ${msg.text}`}</Alert>}
         {dirty && !msg && !changedElsewhere && <span className="text-fg-4">未保存の変更があります</span>}
       </div>
       {changedElsewhere && (
