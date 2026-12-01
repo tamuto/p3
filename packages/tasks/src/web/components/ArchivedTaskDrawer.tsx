@@ -10,7 +10,7 @@ import { TaskBlockPanel } from "./TaskBlock.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Outputs } from "./Outputs.tsx";
 import { EvidenceFilesPanel } from "../../features/requirements/web/EvidenceFiles.tsx";
-import { Alert, Badge, Button, Empty, Id, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Badge, Button, Empty, Id, Loading, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 /** 読めなかった理由。表示は最後に読めた内容のまま（無言で閉じたり空にしたりしない） */
 type Problem = { kind: "missing" | "unreadable" | "failed"; message: string };
@@ -106,7 +106,7 @@ export function ArchivedTaskDrawer({ ctx, rid, id: rawId, onClose }: { ctx: AppC
         )}
         <div className="flex-1 space-y-6 overflow-y-auto p-5">
           {!task ? (
-            loading ? <p className="text-fg-4">読み込み中…</p> : !problem && <Empty>表示できる内容がありません</Empty>
+            loading ? <Loading /> : !problem && <Empty>表示できる内容がありません</Empty>
           ) : (
             <Body ctx={ctx} task={task} rid={rid} />
           )}
@@ -133,8 +133,8 @@ function Body({ ctx, task, rid }: { ctx: AppCtx; task: ArchivedTask; rid: string
         {task.labels.length > 0 && <Item label="ラベル">{task.labels.join(", ")}</Item>}
         {task.areas.length > 0 && <Item label="影響領域">{task.areas.join(", ")}</Item>}
       </dl>
-      <Section title="本文">{task.body.trim() ? <Markdown text={task.body} /> : <p className="text-base text-fg-4">ありません</p>}</Section>
-      <Section title="変更の記録">{task.record?.trim() ? <Markdown text={task.record} /> : <p className="text-base text-fg-4">ありません</p>}</Section>
+      <Section title="本文">{task.body.trim() ? <Markdown text={task.body} /> : <Empty plain>ありません</Empty>}</Section>
+      <Section title="変更の記録">{task.record?.trim() ? <Markdown text={task.record} /> : <Empty plain>ありません</Empty>}</Section>
       {(task.block || task.blockHistory?.length || task.blockProblems?.length) && (
         <Section title="止まっている理由（アーカイブしたときのまま）">
           <TaskBlockPanel task={task} readOnly />
@@ -147,11 +147,11 @@ function Body({ ctx, task, rid }: { ctx: AppCtx; task: ArchivedTask; rid: string
         <EvidenceFilesPanel task={task} readOnly />
       </Section>
       <Section title="成果物">
-        {task.outputs.length || task.repoOutputs?.length ? <Outputs outputs={task.outputs} repoOutputs={task.repoOutputs} /> : <p className="text-base text-fg-4">ありません</p>}
+        {task.outputs.length || task.repoOutputs?.length ? <Outputs outputs={task.outputs} repoOutputs={task.repoOutputs} /> : <Empty plain>ありません</Empty>}
       </Section>
       <Section title="保存された関係（アーカイブしたときのまま）">
         {task.relations.length === 0 ? (
-          <p className="text-base text-fg-4">ありません</p>
+          <Empty plain>ありません</Empty>
         ) : (
           <ul className="space-y-1">
             {task.relations.map((r) => (

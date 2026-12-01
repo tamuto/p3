@@ -7,7 +7,7 @@ import { BlockedMark, DoingMark, DoneMark, Flag, TodoMark } from "../components/
 import { TagFilter } from "../components/TagFilter.tsx";
 import { RequestStatusBadge } from "../components/RequestStatus.tsx";
 import { TaskDrawer } from "../components/TaskDrawer.tsx";
-import { Button, buttonCls, cx, Empty, IconButton, PlainButton, Segmented } from "@infodb/p3-shared/web/ui.tsx";
+import { Badge, Button, buttonCls, cx, Empty, IconButton, PlainButton, Segmented } from "@infodb/p3-shared/web/ui.tsx";
 import { useAppCtx } from "../lib/appCtx.ts";
 import { RequestDataProvider, useRequestData } from "../lib/requestData.tsx";
 import { CLOSED_STATUSES, filterRequests, parseShow, parseTagsSearch, SHOW_OPTIONS, type Show } from "../lib/requestFilter.ts";
@@ -410,9 +410,9 @@ function RequestCell({ t, top, narrow, onToggle }: { t: TreeRow; top: number; na
             </span>
           )}
           {p.blocked > 0 && (
-            <span className="shrink-0 rounded bg-warn-muted px-1 text-sm whitespace-nowrap text-warn-strong" title="止まっている自分のタスクの数">
+            <Badge tone="amber" className="shrink-0 px-1! py-0!" title="止まっている自分のタスクの数">
               ⏸停止 {p.blocked}
-            </span>
+            </Badge>
           )}
           {p.subtree.blocked > p.blocked && (
             <span className="shrink-0 text-sm whitespace-nowrap text-warn" title="子孫の要望で止まっているタスクの数">
@@ -420,9 +420,9 @@ function RequestCell({ t, top, narrow, onToggle }: { t: TreeRow; top: number; na
             </span>
           )}
           {declarationTasks(p.tasks) > 0 && (
-            <span className="shrink-0 rounded bg-warn-soft px-1 text-sm whitespace-nowrap text-warn-strong ring-1 ring-warn-line" title="満たしたと申告しただけ（確かめた方法の記録なし）の基準があるタスクの数（自分のタスク。印から詳細を開けます）">
+            <Badge tone="amber" className="shrink-0 px-1! py-0!" title="満たしたと申告しただけ（確かめた方法の記録なし）の基準があるタスクの数（自分のタスク。印から詳細を開けます）">
               申告のみ {declarationTasks(p.tasks)}
-            </span>
+            </Badge>
           )}
           {p.hierarchyIssues.length > 0 && (
             <span className="shrink-0 text-sm text-warn" title={p.hierarchyIssues.map((i) => i.message).join("\n")}>

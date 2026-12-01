@@ -5,7 +5,7 @@ import type { Milestone, MilestoneGoal } from "../../../shared/types.ts";
 import { api, saveErrorText } from "../../lib/api.ts";
 import { useAppCtx } from "../../lib/appCtx.ts";
 import { useUnsaved } from "../../lib/unsaved.ts";
-import { Alert, Button, cx, inputCls, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
+import { Empty, Alert, Button, cx, inputCls, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
 
 /** 編集中の1行。orig は取り込んだときの ID（足した行には無い）。使用中・ノートありの判定は orig で見る */
 interface Row {
@@ -269,7 +269,7 @@ function GoalsEditor({ id, m, used, onChange }: { id: string; m: Milestone; used
       </label>
       <div role="group" aria-label="予定している機能・目標">
         <p className="text-base font-medium">予定している機能・目標</p>
-        {!goals.length && <p className="mt-1 text-base text-fg-4">まだありません。</p>}
+        {!goals.length && <Empty plain className="mt-1">まだありません。</Empty>}
         <div className="mt-1 space-y-2">
           {goals.map((g, i) => (
             <div key={g.id} className="flex items-center gap-2">

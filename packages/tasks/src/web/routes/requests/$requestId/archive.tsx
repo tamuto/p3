@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { TASK_STATUS_LABEL, type ArchivedTaskList } from "../../../../shared/types.ts";
-import { Alert, Button, Empty, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Button, Empty, Loading, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
 import { api } from "../../../lib/api.ts";
 import { useAppCtx } from "../../../lib/appCtx.ts";
 import { fmtTime } from "../../../lib/format.ts";
@@ -56,7 +56,7 @@ function ArchivePage() {
         </Alert>
       )}
       {!list ? (
-        !error && <p className="text-fg-4">読み込み中…</p>
+        !error && <Loading />
       ) : (
         <>
           {list.errors.length > 0 && (

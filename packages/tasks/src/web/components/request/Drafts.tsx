@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { type ProposedTask, type Request } from "../../../shared/types.ts";
-import { Alert, Badge, Button, buttonCls, cx, inputCls, Empty, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Badge, Button, buttonCls, cx, inlineInputCls, inputCls, Empty, Section } from "@infodb/p3-shared/web/ui.tsx";
 import { api, ApiError, type RunInfo } from "../../lib/api.ts";
 import { type AppCtx } from "../../lib/appCtx.ts";
 import { draftAnchor, uiShortage } from "../../lib/uiMaterials.ts";
@@ -353,7 +353,7 @@ function TitleField({
         value={done ? title : draft.value}
         onChange={(e) => onEdit(e.target.value)}
         onBlur={onSave}
-        className="w-full resize-none rounded bg-transparent px-1 leading-snug font-medium hover:ring-1 hover:ring-line focus:ring-2 focus:ring-accent-solid focus:outline-none"
+        className={cx(inlineInputCls, "font-medium")}
       />
       {!done && conflict && (
         <Alert tone="warn" live="status" box className="space-y-1 px-2! py-1.5!">

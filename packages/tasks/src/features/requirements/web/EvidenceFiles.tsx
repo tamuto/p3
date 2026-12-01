@@ -3,7 +3,7 @@ import { acceptOf, ATTACHMENT_FILE_LIMITS, EVIDENCE_FILE_FORMAT_LIST, FILE_FORMA
 import { api } from "../../../web/lib/api.ts";
 import { apiBase } from "../../../web/lib/scope.ts";
 import { fmtTime } from "../../../web/lib/format.ts";
-import { Alert, Badge, Button, buttonCls, FilePicker, ImageZoom, inputCls, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
+import { Empty, Alert, Badge, Button, buttonCls, FilePicker, ImageZoom, inputCls, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * タスクの証拠のファイル（スクリーンショット・ログ・PDF など。規則は shared/evidenceFiles.ts）。一覧・原本の取り出し・画像の拡大、
@@ -107,7 +107,7 @@ export function EvidenceFilesPanel({ task, readOnly, disabled, onSaved }: { task
           })}
         </ul>
       ) : (
-        <p className="text-base text-fg-4">{readOnly ? "ありません" : "まだありません"}</p>
+        <Empty plain>{readOnly ? "ありません" : "まだありません"}</Empty>
       )}
       {task.evidenceFileProblems?.map((p) => (
         <Alert key={p} live="off">

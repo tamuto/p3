@@ -71,6 +71,7 @@ const tones = {
   amber: "bg-warn-soft text-warn-strong ring-warn-line",
   rose: "bg-danger-soft text-danger ring-danger-line",
   violet: "bg-special-soft text-special ring-special-line",
+  sky: "bg-info-soft text-info ring-info-line",
 };
 export type Tone = keyof typeof tones;
 
@@ -132,6 +133,9 @@ export function CheckGroup({ label, options, value, onChange, hint, error, empty
 export const inputCls =
   "w-full rounded-md border-0 bg-surface px-2.5 py-1.5 text-base ring-1 ring-line-strong ring-inset focus:ring-2 focus:ring-accent-solid focus:outline-none aria-[invalid=true]:ring-danger-solid disabled:opacity-50";
 
+/** その場で直す入力欄（案の題など）。ふだんは文字に見せ、触れると線、フォーカスで inputCls と同じ枠を出す */
+export const inlineInputCls = "w-full resize-none rounded bg-transparent px-1 leading-snug hover:ring-1 hover:ring-line focus:ring-2 focus:ring-accent-solid focus:outline-none";
+
 export function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
   return (
     <section className="space-y-2">
@@ -155,8 +159,9 @@ export function Meter({ value, tone }: { value: number; tone: "emerald" | "amber
 
 export const scoreTone = (v: number) => (v >= 70 ? "emerald" : v >= 45 ? "amber" : "rose");
 
-export function Empty({ children }: { children: ReactNode }) {
-  return <p className="rounded-md border border-dashed border-line-strong p-4 text-center text-fg-4">{children}</p>;
+/** 空の表示（「ありません」など）。plain は枠なし（節の中・狭い場所） */
+export function Empty({ children, plain, className }: { children: ReactNode; plain?: boolean; className?: string }) {
+  return <p className={cx("text-base text-fg-4", !plain && "rounded-md border border-dashed border-line-strong p-4 text-center", className)}>{children}</p>;
 }
 
 /** 知らせの色の種類（[枠なしの文字, 枠ありの塗り・文字・線]） */

@@ -1,7 +1,7 @@
 import type { RefScope, RepoRef } from "../../shared/repos.ts";
 import { evidenceWhere, historyLabel, SCOPE_STATUS_LABEL } from "../../shared/scopeView.ts";
 import type { Evidence } from "../../shared/types.ts";
-import { Alert, Badge, cx, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Empty, Alert, Badge, cx, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * Preflight の「調べた範囲」（参照先ごとに読んだか。P3 が始めるときに決めた記録）と、
@@ -12,9 +12,9 @@ export function PreflightScope({ scope, repos, evidence }: { scope?: RefScope[];
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
       <Section title="調べた範囲（参照先）">
         {!scope ? (
-          <p className="text-base text-fg-4">記録なし（以前の評価）</p>
+          <Empty plain>記録なし（以前の評価）</Empty>
         ) : !scope.length ? (
-          <p className="text-base text-fg-4">参照先なし</p>
+          <Empty plain>参照先なし</Empty>
         ) : (
           <ul className="space-y-2">
             {scope.map((s) => {
@@ -64,9 +64,9 @@ export function PreflightScope({ scope, repos, evidence }: { scope?: RefScope[];
       {evidence !== null && (
         <Section title="判断の根拠">
           {evidence === undefined ? (
-            <p className="text-base text-fg-4">記録なし（以前の評価）</p>
+            <Empty plain>記録なし（以前の評価）</Empty>
           ) : !evidence.length ? (
-            <p className="text-base text-fg-4">なし</p>
+            <Empty plain>なし</Empty>
           ) : (
             <ul className="space-y-1.5">
               {evidence.map((e, i) => (

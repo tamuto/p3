@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { QUALITY_LIMITS, type QualityStandard } from "../shared/quality.ts";
 import { api, ApiError, saveErrorText, type QualityViewData } from "../../../web/lib/api.ts";
 import { latestOnly, STALE } from "../../../web/lib/latest.ts";
-import { Alert, Badge, Button, CheckGroup, Field, inputCls, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Empty, Alert, Badge, Button, CheckGroup, Field, inputCls, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * 設定の「品質基準」（project.yaml の quality。CLI の p3 quality と同じ core の操作）。
@@ -109,7 +109,7 @@ export function QualityPanel({ tick, repoNames, onDirtyChange }: { tick: number;
               ))}
             </ul>
           ) : (
-            <p className="text-base text-fg-4">品質基準はありません（無くても作業は続けられます）。</p>
+            <Empty plain>品質基準はありません（無くても作業は続けられます）。</Empty>
           )}
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => startEdit(!saved.length)}>{saved.length ? "品質基準を編集" : "基準を足す"}</Button>

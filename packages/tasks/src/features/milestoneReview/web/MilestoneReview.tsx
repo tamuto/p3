@@ -15,7 +15,7 @@ import { useAppData } from "../../../web/lib/appData.tsx";
 import { fmtTime } from "../../../web/lib/format.ts";
 import { latestOnly, STALE } from "../../../web/lib/latest.ts";
 import { useServerEvents } from "../../../web/lib/live.ts";
-import { Alert, Badge, Button, cx, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
+import { Empty, Alert, Badge, Button, cx, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * 1つのマイルストーンのレビュー（リリースノートの画面の「レビュー」タブ）。規則（材料・判定・排他・回復）はサーバ
@@ -172,7 +172,7 @@ export function MilestoneReviewPanel({
                   ))}
                 </ul>
               ) : (
-                <p className="mt-1 text-base text-fg-4">（なし{preview.milestone.purpose ? "。目的そのものを評価します" : ""}）</p>
+                <Empty plain className="mt-1">（なし{preview.milestone.purpose ? "。目的そのものを評価します" : ""}）</Empty>
               )}
             </div>
             <p className="text-base text-fg-3">
@@ -281,7 +281,7 @@ export function MilestoneReviewPanel({
           </Button>
         )}
         {!shownId ? (
-          <p className="text-fg-4">まだ成功した記録はありません。</p>
+          <Empty plain>まだ成功した記録はありません。</Empty>
         ) : !shown ? (
           <p className="text-fg-4">Loading…</p>
         ) : "error" in shown ? (
@@ -392,7 +392,7 @@ function Purpose({ text }: { text?: string }) {
   return (
     <div>
       <p className="text-base font-medium">目的</p>
-      {text ? <p className="mt-1 text-base whitespace-pre-wrap break-words">{text}</p> : <p className="mt-1 text-base text-fg-4">（なし）</p>}
+      {text ? <p className="mt-1 text-base whitespace-pre-wrap break-words">{text}</p> : <Empty plain className="mt-1">（なし）</Empty>}
     </div>
   );
 }
@@ -459,7 +459,7 @@ function RefLink({ r }: { r: string }) {
 
 function ReviewResultView({ detail, changed, canRerun, onRerun, busy }: { detail: Extract<ReviewDetailView, { run: ReviewRun }>; changed: boolean; canRerun: boolean; onRerun: () => void; busy: boolean }) {
   const { input, result } = detail;
-  if (!result) return <p className="text-fg-4">結果がありません（{REVIEW_STATUS_LABELS[detail.run.status]}）。</p>;
+  if (!result) return <Empty plain>結果がありません（{REVIEW_STATUS_LABELS[detail.run.status]}）。</Empty>;
   const text = new Map(input?.units.map((u) => [u.id, u.text]));
   return (
     <div className="space-y-4">

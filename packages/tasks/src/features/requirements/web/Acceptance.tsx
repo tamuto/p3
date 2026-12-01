@@ -25,7 +25,7 @@ import type { Task } from "../../../shared/types.ts";
 import { api, failureOf } from "../../../web/lib/api.ts";
 import { fmtTime } from "../../../web/lib/format.ts";
 import { Markdown } from "../../../web/components/Markdown.tsx";
-import { Alert, Badge, Button, cx, Field, inputCls, type Tone } from "@infodb/p3-shared/web/ui.tsx";
+import { Empty, Alert, Badge, Button, cx, Field, inputCls, type Tone } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * 受け入れ基準と証拠の部品（shared/acceptance.ts の規則を使う）。
@@ -66,7 +66,7 @@ export function CriteriaRowsEditor({ rows, onChange, disabled, idPrefix = "crite
   };
   return (
     <div className="space-y-3">
-      {rows.length === 0 && <p className="text-base text-fg-4">受け入れ基準なし</p>}
+      {rows.length === 0 && <Empty plain>受け入れ基準なし</Empty>}
       <ol className="space-y-3">
         {rows.map((r, i) => (
           <li key={r.key} className="space-y-1">
@@ -189,7 +189,7 @@ function EvidenceBody({ e }: { e: AcceptanceEvidence }) {
           <Markdown text={e.evidence} />
         </div>
       ) : (
-        <p className="text-base text-fg-4">（本文なし）</p>
+        <Empty plain>（本文なし）</Empty>
       )}
       <p className="text-base text-fg-4">
         {fmtTime(e.recordedAt)}
@@ -213,7 +213,7 @@ function CriterionItem({ id, text, state, evidence, staleFrom, children }: { id:
           <Badge tone={STATE[state].tone}>{STATE[state].label}</Badge>
         </p>
         {staleFrom !== undefined && <Alert tone="warn" live="off">記録したときの基準: {staleFrom}</Alert>}
-        {evidence ? <EvidenceBody e={evidence} /> : <p className="text-base text-fg-4">確認の材料がありません</p>}
+        {evidence ? <EvidenceBody e={evidence} /> : <Empty plain>確認の材料がありません</Empty>}
         {children}
       </div>
     </li>
@@ -223,7 +223,7 @@ function CriterionItem({ id, text, state, evidence, staleFrom, children }: { id:
 /** 基準と証拠・不足を読むだけ（アーカイブの詳細） */
 export function AcceptanceView({ task }: { task: Task }) {
   const acc = acceptanceStatus(task);
-  if (!acc) return <p className="text-base text-fg-4">受け入れ基準なし</p>;
+  if (!acc) return <Empty plain>受け入れ基準なし</Empty>;
   return (
     <div className="space-y-2">
       <p className="text-base text-fg-4">証拠は作業した側の申告です（{metSummary(acc)}）</p>
@@ -500,7 +500,7 @@ export function AcceptancePanel({
       {acc ? (
         <p className="text-base text-fg-4">証拠と根拠は作業した側の申告です。人は要望を完了済にするときに内容を確かめます（{metSummary(acc)}）</p>
       ) : (
-        <p className="text-base text-fg-4">受け入れ基準なし</p>
+        <Empty plain>受け入れ基準なし</Empty>
       )}
       {acc && <Problems acc={acc} />}
       {acc && (

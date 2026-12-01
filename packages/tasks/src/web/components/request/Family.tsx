@@ -5,7 +5,7 @@ import { type AppCtx } from "../../lib/appCtx.ts";
 import { parentChoices } from "../../lib/progressTree.ts";
 import { type RequestData } from "../../lib/requestData.tsx";
 import { RequestStatusBadge } from "../RequestStatus.tsx";
-import { Alert, Button, buttonCls, Field, inputCls, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Empty, Alert, Button, buttonCls, Field, inputCls, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * 要望の親子（docs/architecture.md の「大きい要望の分割」）: 親の指定・付け替え・外す、子の一覧と移動、自分の値と配下の集計、
@@ -135,7 +135,7 @@ export function Family({ ctx, data }: { ctx: AppCtx; data: RequestData }) {
             自分のタスクが無い親です。リリースノートでは「構造の要望」として収録の判定に入り、変更の記録は各子の要望から入ります。
           </p>
         )}
-        {!children.length && !ancestors.length && !issues.length && <p className="text-base text-fg-4">親も子もありません。大きい要望は Preflight の分割の案から子に分けられます。</p>}
+        {!children.length && !ancestors.length && !issues.length && <Empty plain>親も子もありません。大きい要望は Preflight の分割の案から子に分けられます。</Empty>}
       </div>
     </Section>
   );

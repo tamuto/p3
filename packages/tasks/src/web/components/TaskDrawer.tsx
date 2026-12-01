@@ -259,7 +259,7 @@ export function TaskDrawer({ ctx, data, id: rawId, onClose }: { ctx: AppCtx; dat
                   受け入れ基準: {metSummary(acc)}。{shortfallSummary(acc)}
                 </p>
               ) : (
-                <p className="text-base text-fg-4">受け入れ基準なし</p>
+                <Empty plain>受け入れ基準なし</Empty>
               )}
             </Alert>
           )}
@@ -286,7 +286,7 @@ export function TaskDrawer({ ctx, data, id: rawId, onClose }: { ctx: AppCtx; dat
               // 保存済みのもの（URL はリンク。編集中の内容は下の欄で、保存するとここに出る）
               <Outputs outputs={task.outputs} repoOutputs={task.repoOutputs} />
             ) : (
-              <p className="text-base text-fg-4">まだありません</p>
+              <Empty plain>まだありません</Empty>
             )}
             {multi && <RepoOutputsEditor ctx={ctx} task={task} disabled={gone} onSaved={() => (void load(false, true), data.reload())} onError={setMsg} />}
           </Section>

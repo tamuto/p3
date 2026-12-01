@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import type { RequestCompletionPlan, RequestCompletionResult } from "../../../shared/types.ts";
 import { api, ApiError } from "../../../web/lib/api.ts";
-import { Alert, Button } from "@infodb/p3-shared/web/ui.tsx";
+import { Empty, Alert, Button } from "@infodb/p3-shared/web/ui.tsx";
 
 const REQUEST_ID = /^\d{6}-[a-z0-9]{5}$/;
 
@@ -71,7 +71,7 @@ export function CompleteRequests({ plan, title, onChanged }: { plan: RequestComp
           </ul>
         </Alert>
       ) : n === 0 ? (
-        <p className="text-base text-fg-4">完了済にする要望はありません</p>
+        <Empty plain>完了済にする要望はありません</Empty>
       ) : (
         <p className="text-base text-fg-3">対応済の要望 {n} 件を完了済にできます（タスクは変えません）。</p>
       )}

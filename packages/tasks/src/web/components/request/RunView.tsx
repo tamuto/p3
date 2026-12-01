@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { type PreflightLogEntry, type Request } from "../../../shared/types.ts";
-import { Alert, Button, Badge, cx, Meter, scoreTone, Section, type Tone } from "@infodb/p3-shared/web/ui.tsx";
+import { Empty, Alert, Button, Badge, cx, Meter, scoreTone, Section, type Tone } from "@infodb/p3-shared/web/ui.tsx";
 import { type RunInfo } from "../../lib/api.ts";
 import { type AppCtx } from "../../lib/appCtx.ts";
 import { preflightSteps } from "../../lib/preflightSteps.ts";
@@ -222,7 +222,7 @@ function ListBlock({ title, items, tone, action }: { title: string; items: strin
         {action}
       </div>
       {items.length === 0 ? (
-        <p className="text-fg-4">なし</p>
+        <Empty plain>なし</Empty>
       ) : (
         <ul className="mt-1 space-y-1">
           {items.map((r) => (

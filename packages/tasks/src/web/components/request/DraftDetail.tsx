@@ -4,7 +4,7 @@ import { type ProjectConfig, type ProposedTask } from "../../../shared/types.ts"
 import { NO_REPO, repoChoices } from "../../../shared/workTarget.ts";
 import { CriteriaRowsEditor, rowsEqual, rowsInvalid, rowsOf, type CriterionRow } from "../../../features/requirements/web/Acceptance.tsx";
 import { Markdown } from "../Markdown.tsx";
-import { Alert, Badge, Button } from "@infodb/p3-shared/web/ui.tsx";
+import { Empty, Alert, Badge, Button } from "@infodb/p3-shared/web/ui.tsx";
 
 /** 案の受け入れ基準の編集中の状態（一覧が持つ。詳細を閉じても入力は残る） */
 export interface CriteriaEdit {
@@ -94,7 +94,7 @@ export function DraftDetail({
             )}
           </dl>
           <div className="min-h-0 space-y-6 overflow-y-auto p-3 sm:p-5">
-            {draft.description.trim() ? <Markdown text={draft.description} /> : <p className="text-fg-4">本文なし</p>}
+            {draft.description.trim() ? <Markdown text={draft.description} /> : <Empty plain>本文なし</Empty>}
             <section aria-labelledby="draft-criteria-title" className="space-y-2 border-t border-line pt-4">
               <h3 id="draft-criteria-title" className="font-semibold">
                 受け入れ基準
@@ -157,7 +157,7 @@ export function DraftDetail({
                       ))}
                     </ol>
                   ) : (
-                    <p className="text-base text-fg-4">受け入れ基準なし</p>
+                    <Empty plain>受け入れ基準なし</Empty>
                   )}
                   {!done && onEdit && (
                     <Button className="text-base" onClick={onEdit.start}>

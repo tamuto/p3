@@ -77,7 +77,7 @@ function KeyCard({ k, m }: { k: KeySummary; m?: string }) {
         </div>
       </div>
       {k.card === undefined ? (
-        <p className="text-fg-4">値なし</p>
+        <Empty plain>値なし</Empty>
       ) : (
         <p className="min-w-0 break-all">
           <span className="text-fg-3">{METRIC_AGGREGATE_LABEL[k.aggregate ?? "last"]} </span>
