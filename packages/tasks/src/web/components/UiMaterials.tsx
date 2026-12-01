@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { FILE_FORMATS, type PreflightRun, type UiMaterial } from "../../shared/types.ts";
 import {
   draftAnchor,
@@ -10,7 +10,7 @@ import {
   sortMaterials,
   uiStatusView,
 } from "../lib/uiMaterials.ts";
-import { Badge, Button, buttonCls, Empty, PlainButton, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Badge, Button, buttonCls, Empty, ImageZoom, PlainButton, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * 画面資料（その run の ui/）。提案・現状（添付）・仕様書から を分けて見せ、対象のタスク案へ移れる。
@@ -20,11 +20,7 @@ export function UiMaterialsPanel({ requestId, run }: { requestId: string; run: P
   const view = uiStatusView(run);
   const items = sortMaterials(run.ui?.items ?? []);
   const [open, setOpen] = useState<UiMaterial | null>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const show = (m: UiMaterial) => {
-    setOpen(m);
-    dialog.current?.showModal();
-  };
+  const show = (m: UiMaterial) => setOpen(m);
   return (
     <Section title="画面資料" aside={<Badge tone={view.tone}>{view.label}</Badge>}>
       <div className="space-y-3">
@@ -95,30 +91,11 @@ export function UiMaterialsPanel({ requestId, run }: { requestId: string; run: P
         )}
         <FixedAttachments requestId={requestId} run={run} />
       </div>
-      <dialog
-        ref={dialog}
+      <ImageZoom
+        image={open && { src: materialUrl(requestId, run.id, open.id), title: open.title }}
         onClose={() => setOpen(null)}
-        className="m-auto max-h-[95vh] w-[min(96vw,1400px)] max-w-none rounded-lg bg-surface p-0 text-fg-strong backdrop:bg-black/60"
-        aria-label={open?.title ?? "画像"}
-      >
-        {open && (
-          <div className="flex max-h-[95vh] flex-col">
-            <div className="flex items-center gap-2 border-b border-line p-3">
-              <Badge tone={KIND_TONE[open.kind]}>{kindLabel(open.kind)}</Badge>
-              <span className="min-w-0 flex-1 truncate font-medium">{open.title}</span>
-              <a href={materialUrl(requestId, run.id, open.id)} target="_blank" rel="noreferrer" className={buttonCls("secondary")}>
-                画像を開く
-              </a>
-              <Button autoFocus onClick={() => dialog.current?.close()}>
-                閉じる
-              </Button>
-            </div>
-            <div className="overflow-auto bg-page p-3">
-              <img src={materialUrl(requestId, run.id, open.id)} alt={open.title} className="mx-auto max-w-full" />
-            </div>
-          </div>
-        )}
-      </dialog>
+        aside={open && <Badge tone={KIND_TONE[open.kind]}>{kindLabel(open.kind)}</Badge>}
+      />
     </Section>
   );
 }

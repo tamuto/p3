@@ -1,6 +1,9 @@
 // 文字の大きさと拡大表示: 主な画面で、本文・フォームの見出し・主な操作の計算済みの文字が 16px 以上、ID・日時などの補助の情報が
 // 14px 以上（test/ui/layout.ts の fontProblems）。200% の拡大（1280×900 の画面を 640×450 の CSS の幅で描くのと同じ）でも
 // ページが横にはみ出さず、入力と主な操作にキーボード（Tab）で届く。方針は docs/development.md の「画面の文字と余白」
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { fontProblems, inViewport, pageOverflow } from "./layout.ts";
@@ -9,6 +12,7 @@ import type { UiEnv } from "./env.ts";
 
 const LONG_TITLE = "経費精算の申請と承認の画面で、領収書の画像の添付・差し戻し・再申請・承認の履歴をまとめて扱えるようにし、月末の締めの作業を短くする";
 const ids = { board: "", drafts: "" };
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 
 async function prepare(env: UiEnv) {
   const j = async (args: string[], input?: string) => JSON.parse(await env.p3([...args, "--json"], input)) as { id: string };
@@ -19,6 +23,11 @@ async function prepare(env: UiEnv) {
   ids.board = (await j(["request", "new", LONG_TITLE, "--milestone", "v1.1", "--due", "2026-11-20", "--body", "-"], body)).id;
   await env.p3(["preflight", ids.board, "--engine", "mock"]);
   await env.p3(["accept", ids.board]);
+  // タスクの詳細の証拠のファイル（長い名前・説明の画像とテキスト）
+  const dir = await mkdtemp(join(tmpdir(), "p3-ui-readability-"));
+  await writeFile(join(dir, `${LONG_TITLE.slice(0, 40)}.png`), PNG);
+  await writeFile(join(dir, "test.log"), "ok\n");
+  await env.p3(["evidence-file", `${ids.board}/T001`, "add", join(dir, `${LONG_TITLE.slice(0, 40)}.png`), join(dir, "test.log"), "--description", LONG_TITLE]);
   ids.drafts = (await j(["request", "new", `案を見る要望（${LONG_TITLE}）`, "--body", "-"], body)).id;
   await env.p3(["preflight", ids.drafts, "--engine", "mock"]);
   // 観測: 長い名前・単位・説明・目安の項目に、長い対象とメモの値（カードに推移の図が出る3件）と、長い構造化データの項目

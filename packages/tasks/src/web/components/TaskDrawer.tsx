@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { acceptanceStatus } from "../../features/requirements/shared/acceptance.ts";
 import { AcceptancePanel, metSummary, shortfallSummary } from "../../features/requirements/web/Acceptance.tsx";
+import { EvidenceFilesPanel } from "../../features/requirements/web/EvidenceFiles.tsx";
 import { TaskBlockPanel } from "./TaskBlock.tsx";
 import { normalizeTaskId } from "../../shared/refs.ts";
 import { relationRole, type RepoOutput, type Task, TASK_STATUSES, TASK_STATUS_LABEL, type TaskStatus } from "../../shared/types.ts";
@@ -269,6 +270,10 @@ export function TaskDrawer({ ctx, data, id: rawId, onClose }: { ctx: AppCtx; dat
                 ctx.reload();
               }}
             />
+          </Section>
+
+          <Section title={`証拠のファイル${task.evidenceFiles?.length ? ` ${task.evidenceFiles.length}` : ""}`}>
+            <EvidenceFilesPanel task={task} disabled={gone} onSaved={() => (void load(false, true), data.reload())} />
           </Section>
 
           {multi && <WorkTarget ctx={ctx} data={data} task={task} disabled={gone} onSaved={() => (void load(false, true), data.reload())} onError={setMsg} />}

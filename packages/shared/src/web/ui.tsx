@@ -1,4 +1,4 @@
-import { useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
@@ -266,5 +266,39 @@ export function TabPanel<T extends string>({ id, tab, prefix, className, childre
     <div role="tabpanel" id={`${prefix}-panel-${id}`} aria-labelledby={`${prefix}-tab-${id}`} hidden={id !== tab} className={className}>
       {children}
     </div>
+  );
+}
+
+/**
+ * 画像の拡大（モーダルの dialog）。image が無ければ閉じる。Esc・「閉じる」で閉じ、開いたときは「閉じる」にフォーカスする（閉じるとブラウザが開く前の要素に戻す）。
+ * aside: 見出しの前に添えるもの（種類のバッジなど）
+ */
+export function ImageZoom({ image, onClose, aside }: { image: { src: string; title: string } | null; onClose: () => void; aside?: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (image && !ref.current?.open) ref.current?.showModal();
+    if (!image && ref.current?.open) ref.current.close();
+  }, [image]);
+  return (
+    // Esc は拡大だけを閉じる（開いている詳細の Esc で閉じる処理に届かせない）
+    <dialog ref={ref} onClose={onClose} onKeyDown={(e) => e.key === "Escape" && e.stopPropagation()} className="m-auto max-h-[95vh] w-[min(96vw,1400px)] max-w-none rounded-lg bg-surface p-0 text-fg-strong backdrop:bg-black/60" aria-label={image?.title ?? "画像"}>
+      {image && (
+        <div className="flex max-h-[95vh] flex-col">
+          <div className="flex items-center gap-2 border-b border-line p-3">
+            {aside}
+            <span className="min-w-0 flex-1 truncate font-medium">{image.title}</span>
+            <a href={image.src} target="_blank" rel="noreferrer" className={buttonCls("secondary")}>
+              画像を開く
+            </a>
+            <Button autoFocus onClick={() => ref.current?.close()}>
+              閉じる
+            </Button>
+          </div>
+          <div className="overflow-auto bg-page p-3">
+            <img src={image.src} alt={image.title} className="mx-auto max-w-full" />
+          </div>
+        </div>
+      )}
+    </dialog>
   );
 }

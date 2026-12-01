@@ -109,6 +109,19 @@ export const AI_MANIFEST = {
         "アーカイブしたタスク（読むだけ。各タスクに archived: true）。一覧は {request, tasks, errors}（ID の数値順。壊れたファイルは errors）、" +
         "1件は {task}。無い → 404、読めない → 500 code: archive_unreadable。通常の tasks・進捗・対応済の判定には入らない。DELETE /tasks/:tid がアーカイブする",
     },
+    {
+      method: "POST",
+      path: "/api/requests/:rid/tasks/:tid/files",
+      desc:
+        "タスクの証拠のファイルを足す。multipart {file, description?, criterionId?}（基準 ID は今の基準だけ。付けた時点の基準の文も残る）。" +
+        "PNG / JPEG / xlsx / テキスト（.txt .log .json .csv .md）/ PDF を中身で確かめ、タスクごとに件数・合計に上限。規則に合わなければ 400 evidence_file_invalid（何も保存しない）。" +
+        "状態は変えない（完了の後も足せる）。返すのはタスク（一覧は evidenceFiles）。Preflight には渡さない",
+    },
+    {
+      method: "GET|DELETE",
+      path: "/api/requests/:rid/tasks/:tid/files/:fid",
+      desc: "証拠のファイルの原本（一覧にある ID だけ。画像のほかはダウンロード）・外す（返すのはタスク）。GET /api/requests/:rid/archived-tasks/:tid/files/:fid はアーカイブしたタスクの原本（読むだけ）",
+    },
     { method: "POST", path: "/api/requests/:rid/preflight", desc: "Preflight の実行 {engine?: codex|mock, note?: メモ}。前回の結果とまだ渡していないメモを引き継ぐ。タスク化した後の要望は 409 code: preflight_closed（メモも残さない。変えたいことは新しい要望に）" },
     { method: "GET|POST", path: "/api/requests/:rid/notes", desc: "Preflight へのメモ（GET は渡し済みか・次に引き継ぐ前回の run も返す。POST {body}）" },
     {

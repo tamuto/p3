@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { evidenceFileContent } from "../packages/tasks/src/core/ops.ts";
+import { apiRoutes } from "../packages/tasks/src/server/api/routes.ts";
 import { archiveTask, createTask, updateTask } from "../packages/tasks/src/core/requestOps.ts";
 import { inspectAttachment } from "../packages/tasks/src/core/store/attachments.ts";
 import { NotFoundError } from "../packages/tasks/src/core/store/collection.ts";
@@ -210,5 +211,38 @@ describe("CLI（evidence-file と move --attach-evidence）", () => {
     expect(p3(dataDir, ["evidence-file", `${rid}/${tid}`, "get", f.id, "--archived"], dir).code).toBe(0);
     expect(await readFile(join(dir, "a.pdf"))).toEqual(pdf);
     expect(p3(dataDir, ["evidence-file", `${rid}/${tid}`, "rm", f.id, "--archived"], dir).err).toContain("読むだけ");
+  });
+});
+
+describe("API", () => {
+  it("足す（multipart）・原本（画像は表示、ほかはダウンロード）・外す・アーカイブの原本。別のタスクの ID や規則外は断る", async () => {
+    const { ctx, rid, tid } = await setup();
+    const app = apiRoutes(ctx);
+    const other = (await createTask(ctx, rid, { title: "別" }, actor)).task.id;
+    const post = (file: File, fields: Record<string, string> = {}, t = tid) => {
+      const form = new FormData();
+      form.append("file", file);
+      for (const [k, v] of Object.entries(fields)) form.append(k, v);
+      return app.request(`/requests/${rid}/tasks/${t}/files`, { method: "POST", body: form, headers: { "x-p3-actor": "human:web" } });
+    };
+    const res = await post(new File([new Uint8Array(png())], "画面.png"), { criterionId: "A1", description: "一覧" });
+    expect(res.status).toBe(201);
+    const img = ((await res.json()) as { evidenceFiles: { id: string; createdBy: string }[] }).evidenceFiles[0];
+    expect(img.createdBy).toBe("human:web");
+    const log = ((await (await post(new File(["ok"], "a.log"))).json()) as { evidenceFiles: { id: string }[] }).evidenceFiles[1];
+    const got = await app.request(`/requests/${rid}/tasks/${tid}/files/${img.id}`);
+    expect([got.status, got.headers.get("content-type"), got.headers.get("content-disposition")?.startsWith("inline")]).toEqual([200, "image/png", true]);
+    const txt = await app.request(`/requests/${rid}/tasks/${tid}/files/${log.id}`);
+    expect([txt.headers.get("content-disposition")?.startsWith("attachment"), await txt.text()]).toEqual([true, "ok"]);
+    // 別のタスクの一覧には無い ID・規則外のファイル・無い基準
+    expect((await app.request(`/requests/${rid}/tasks/${other}/files/${img.id}`)).status).toBe(404);
+    const bad = await post(new File(["x"], "a.exe"));
+    expect([bad.status, ((await bad.json()) as { code: string }).code]).toEqual([400, "evidence_file_invalid"]);
+    expect((await post(new File(["x"], "a.txt"), { criterionId: "A9" })).status).toBe(400);
+    const del = await app.request(`/requests/${rid}/tasks/${tid}/files/${log.id}`, { method: "DELETE" });
+    expect(((await del.json()) as { evidenceFiles: unknown[] }).evidenceFiles).toHaveLength(1);
+    await archiveTask(ctx, rid, tid);
+    expect((await app.request(`/requests/${rid}/archived-tasks/${tid}/files/${img.id}`)).status).toBe(200);
+    expect((await app.request(`/requests/${rid}/tasks/${tid}/files/${img.id}`)).status).toBe(404);
   });
 });
