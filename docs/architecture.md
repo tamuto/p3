@@ -945,8 +945,15 @@ frontmatter は tasks だけが使うので tasks（`core/store/frontmatter.ts`�
 - 状態の変化は、書く直前に読み直した値（更新の関数の中の `fresh`）と書いた後の値で見る。同じ状態の再送・成果物の追記は変化ではない
   - 要望が初めて対応済・完了済になった → `p3.request.lead_time_resolved`・`p3.request.lead_time_done`（作成からの時間。時間・小数 2 桁）。「初めて」は観測にその要望（対象）の値が
     まだ無いことで決め、確かめと追加は観測のロックの中で行う（`recordSystem` の `once`）。対応済を経ない完了済は完了済の項目だけ
-  - タスクが完了になった（完了で作った・未完了から完了にした）→ `p3.task.criteria.<状態>`（`acceptanceStatus` の状態 unmet・unverified・missing・stale・met ごとの数を、
-    それぞれの項目に1回ずつ。根拠の種類は問わない。基準が無ければ記録しない、読めなければ各項目が失敗）。以前の版の `p3.task.criteria_unmet` は読まない
+  - 要望の直下のタスクが初めて作業中になった → 要望に `workStartedAt`（そのタスクを保存した日時。要望ごとに1回で、未着手に戻しても変えない）を書き、
+    `p3.request.wait_to_start`（作成から。once）。要望が対応済・完了済から進行中に戻ると、どの経路の書き込みでも `reworkStartedAt` を書く
+    （要望のストアの書き込みの直前。`core/store/workspace.ts` の `stampRequest`）。要望が対応済になるたびに `p3.request.ai_work`（`reworkStartedAt` か
+    `workStartedAt` から対応済まで。値の日時は対応済の日時）。完了済では記録しない。起点が無ければ記録しない（導入前を推し量らない）。
+    作業中は p3 上の状態なので AI 作業は上限の目安で、停止やタスクの間の待ちも引かない
+  - タスクが完了になった（完了で作った・未完了から完了にした）→ `p3.task.criteria.<状態>`（`acceptanceStatus` の不足の状態 unmet・unverified・missing・stale ごとの数）と
+    `p3.task.criteria.met_rate`（満たした ÷ 基準の数の %。満たしたは根拠が read・machine の met だけ）を、それぞれの項目に1回ずつ（基準が無ければ記録しない、読めなければ各項目が失敗）。
+    件数と割合を同じキーに混ぜないため、以前の満たした件数 `p3.task.criteria.met` は記録をやめて `SYSTEM_KEYS` から外した（値のファイルは消さず、一覧・項目の画面に出さない）。
+    割合のカードは記録ごとに同じ重みの平均で、基準の数での重み付けはしない。以前の版の `p3.task.criteria_unmet` は読まない
   - タスクを完了から戻した → `p3.task.rework`（1）
 - 対象は要望 ID かタスクの参照（`<要望ID>/T001`）、マイルストーンは記録したときの要望のもの、登録した人は操作の変更者（無ければ `p3`）
 - 記録に失敗しても操作は止めない（状態の保存は先に済んでいる）。失敗は文の並び `observationSkipped` で返し、CLI は標準エラーと `--json` の結果、API は結果
@@ -955,7 +962,7 @@ frontmatter は tasks だけが使うので tasks（`core/store/frontmatter.ts`�
 
 **保存**（`core/metricStore.ts`。型・検証は `shared/metric.ts` の1か所で、CLI・API・画面が同じ検証を使い、誤りは項目の場所 `path` ごとに返す）
 
-- 場所: 入口・アプリが解決したプロジェクトのデータのフォルダの `observer/metrics/`。`keys/<キー>.json`（利用者の項目キー。`{ format: 1, key, rev, name, description?, type, unit?, guide?, aggregate?, createdAt, createdBy, updatedAt, updatedBy }`）と
+- 場所: 入口・アプリが解決したプロジェクトのデータのフォルダの `observer/metrics/`。`keys/<キー>.json`（利用者の項目キー。`{ format: 1, key, rev, name, description?, type, unit?, guide?, aggregate?, direction?, createdAt, createdBy, updatedAt, updatedBy }`）と
   `values/<キー>.json`（その項目の値の全部。`{ format: 1, key, seq, values: [{ id: V1…, at, value, by, recordedAt, target?, milestone?, note? }] }`。`seq` は振った最後の番号で、消した番号は使い直さない）
 - キーは英小文字・数字・`.`・`_`・`-` だけで、英小文字か数字で始める（ファイル名にするので `.` で始めない。100 文字まで）
 - 書き込みは `observer/metrics/.lock`（shared の `withFileLock`）の中で読み直した値に当て、置き換えで書く（shared の `writeFileAtomic`。作成は `createExclusive`）。
@@ -963,6 +970,9 @@ frontmatter は tasks だけが使うので tasks（`core/store/frontmatter.ts`�
 - 読めない・形の版が違うファイルは一覧に理由を出し、上書きしない
 - カードに出す数（`aggregate`: `sum`・`avg`・`last`。無ければ最後の値。合計・平均は数値の項目だけ）は項目キーが持ち、一覧（`list`）が値から計算して
   `card` と推移 `series`（数値だけ。古い順に最後の 30 点。合計の項目は累計）を添える（`shared/metric.ts` の `cardOf`。平均は小数 2 桁）。集計は見せ方で、判定ではない
+- 望ましい向き（`direction`: `higher` 多いほど良い・`lower` 少ないほど良い。無いのは「なし」で、入力の `none` は保存しない）は項目の説明として項目キーが持つ。
+  システムの項目の向きは `SYSTEM_KEYS` が決める。画面の一覧は向きで 成果 → 問題 → 参考 のまとまりに分け、まとまりの中は今の順（`groupByDirection`）。
+  向きや目安と値を比べた判定・良し悪しの色はしない。変更（PUT・`key set`）で向きを省くと今の向きのまま
 
 **入口**
 

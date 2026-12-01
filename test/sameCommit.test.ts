@@ -44,7 +44,8 @@ describe("完了の記録を実装と同じコミットに入れる", () => {
     git(root, "add", "notify.ts", dir);
     git(root, "commit", "-q", "-m", "送る");
     const first = git(root, "rev-parse", "HEAD");
-    expect(git(root, "status", "--porcelain"), "コミットの後に残る変更は無い").toBe("");
+    // 観測の値（.p3/observer/。着手待ちなど）は要望のフォルダの外で、このコミットには入れない
+    expect(git(root, "status", "--porcelain", "--", ".", ":!.p3/observer"), "コミットの後に残る変更は無い").toBe("");
     const t1 = at(root, first, `${dir}/tasks/T001.md`);
     expect(t1).toMatchObject({ status: "done", outputs: ["notify.ts（送る処理）"], record: "- 通知を送る処理を足した\n- 決まり: 失敗は投げない" });
     expect(t1.doneAt).toBeTruthy();

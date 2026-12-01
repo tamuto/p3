@@ -226,6 +226,7 @@ async function main(argv: string[]): Promise<number> {
       max: o.max,
       expected: o.expected,
       aggregate: o.aggregate,
+      direction: o.direction,
       rev: o.rev,
       at: o.at,
       valueTarget: o.target,

@@ -88,13 +88,13 @@ export class MetricStore {
     });
   }
 
-  /** 変える（rev は読んだときの版。違えば競合で今の定義を返す）。値があるあいだは値の形を変えられない */
+  /** 変える（rev は読んだときの版。違えば競合で今の定義を返す）。値があるあいだは値の形を変えられない。direction を省くと今の向きのまま */
   async updateKey(key: string, rev: number, input: Record<string, unknown>, actor: string): Promise<MetricKey> {
     this.checkUserKey(key, "変えられません");
     return this.lock(async () => {
       const cur = await this.requireKey(key);
       if (cur.rev !== rev) throw new MetricError("conflict", `項目キー ${key} はほかで変わりました（今の版 ${cur.rev}）。読み直してやり直してください`, [], cur);
-      const { value, problems } = checkKeyInput({ ...input, key }, false);
+      const { value, problems } = checkKeyInput({ direction: cur.direction, ...input, key }, false);
       if (!value) throw new MetricError("invalid", "項目キーを変えられません", problems);
       if (value.type !== cur.type && (await this.readValues(key)).values.length) {
         throw new MetricError("in_use", `項目キー ${key} には値があるので、値の形を変えられません（先に値を消す）`, [{ path: "type", message: "値があるあいだは変えられません" }]);
@@ -144,12 +144,12 @@ export class MetricStore {
    * システムの値を記録する（tasks の操作のその場で呼ぶ）。once のときは、同じ対象の値が既にあれば記録しない（重なりの確かめと追加を同じロックの中で行う）。
    * 記録しなかったら undefined
    */
-  async recordSystem(key: SystemKey, v: { value: number; target: string; milestone?: string; by?: string }, opts: { once?: boolean } = {}): Promise<MetricValue | undefined> {
+  async recordSystem(key: SystemKey, v: { value: number; target: string; milestone?: string; by?: string; at?: string }, opts: { once?: boolean } = {}): Promise<MetricValue | undefined> {
     const k = systemKey(key);
     if (!k) throw new MetricError("not_found", `システムの項目 ${key} はありません`);
     return this.lock(async () => {
       if (opts.once && (await this.readValues(key)).values.some((x) => x.target === v.target)) return undefined;
-      const at = nowIso();
+      const at = v.at ?? nowIso();
       return this.append(key, { at, value: v.value, target: v.target, ...(v.milestone ? { milestone: v.milestone } : {}) }, v.by ?? "p3");
     });
   }

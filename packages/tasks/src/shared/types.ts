@@ -205,6 +205,12 @@ export interface Request {
   clarifyAnswers?: ClarifyAnswer[];
   /** 直接編集で読めなかった回答の理由（ファイルには書かない。あれば操作で変えない） */
   requirementProblems?: string[];
+  /**
+   * 状態の変わった日時（p3 が書く。観測の着手待ち・AI 作業の起点）。workStartedAt は直下のタスクを初めて作業中にしたとき（1回だけ）、
+   * reworkStartedAt は対応済・完了済から進行中に戻った最後のとき（core/store/workspace.ts の stampRequest）
+   */
+  workStartedAt?: string;
+  reworkStartedAt?: string;
   rev: number;
   createdAt: string;
   updatedAt: string;

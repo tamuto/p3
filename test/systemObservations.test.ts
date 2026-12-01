@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MetricStore } from "../packages/observer/src/core/metricStore.ts";
@@ -7,6 +7,8 @@ import { createTask, updateRequest, updateTask } from "../packages/tasks/src/cor
 import { completeMilestoneRequests, completionPlan } from "../packages/tasks/src/features/releaseNotes/core/completeRequests.ts";
 import { apiRoutes } from "../packages/tasks/src/server/api/routes.ts";
 import { makeProject, newRequest } from "./helpers.ts";
+import { stampRequest } from "../packages/tasks/src/core/store/workspace.ts";
+import type { Request } from "../packages/tasks/src/shared/types.ts";
 import { initialized, p3 } from "./cliHelpers.ts";
 
 /**
@@ -22,7 +24,7 @@ async function setup() {
 }
 
 describe("タスク", () => {
-  it("完了になるたびに基準の状態ごとの数（未達・未検証・証拠なし・古い証拠・満たした。根拠の無い met は未検証に数える）、完了から戻すたびに手戻り 1", async () => {
+  it("完了になるたびに基準の不足の状態ごとの数（未達・未検証・証拠なし・古い証拠。根拠の無い met は未検証に数える）と満たした割合、完了から戻すたびに手戻り 1", async () => {
     const { ctx, rid, values } = await setup();
     const { task } = await createTask(ctx, rid, { title: "実装", criteria: ["a", "b", "c", "d", "e"] });
     const evidence = [
@@ -36,13 +38,34 @@ describe("タスク", () => {
     await updateTask(ctx, rid, task.id, { status: "done" });
     await updateTask(ctx, rid, task.id, { outputs: ["https://example.test/pr/1"] });
     const counts = async () => Object.fromEntries(await Promise.all(CRITERIA_STATES.map(async (st) => [st, (await values(`p3.task.criteria.${st}`)).map((v) => v.value)])));
-    expect(await counts()).toEqual({ unmet: [1], unverified: [2], missing: [1], stale: [0], met: [1] });
+    expect(await counts()).toEqual({ unmet: [1], unverified: [2], missing: [1], stale: [0] });
+    expect(await values("p3.task.criteria.met_rate")).toEqual([{ value: 20, target: `${rid}/${task.id}`, milestone: "v1", by: "ai:x" }]);
     expect(await values("p3.task.criteria.unmet")).toEqual([{ value: 1, target: `${rid}/${task.id}`, milestone: "v1", by: "ai:x" }]);
     await updateTask(ctx, rid, task.id, { status: "doing" }, { actor: "human:a" });
     // 基準の文を変えると、その証拠は古い証拠になる
     await updateTask(ctx, rid, task.id, { status: "done", acceptance: [{ op: "edit", id: "A1", text: "a2" }] });
-    expect(await counts()).toEqual({ unmet: [1, 1], unverified: [2, 2], missing: [1, 1], stale: [1, 0], met: [0, 1] });
+    expect(await counts()).toEqual({ unmet: [1, 1], unverified: [2, 2], missing: [1, 1], stale: [1, 0] });
+    // 再完了はその時点の別の記録（新しい順）
+    expect((await values("p3.task.criteria.met_rate")).map((v) => v.value)).toEqual([0, 20]);
     expect(await values("p3.task.rework")).toEqual([{ value: 1, target: `${rid}/${task.id}`, milestone: "v1", by: "human:a" }]);
+  });
+
+  it("以前の満たした件数の項目は記録せず一覧から外し、値のファイルは消さずに割合と混ぜない。割合のカードは記録ごとに同じ重みの平均", async () => {
+    const { ctx, rid, dataDir } = await setup();
+    const old = join(dataDir, "observer", "metrics", "values", "p3.task.criteria.met.json");
+    mkdirSync(join(old, ".."), { recursive: true });
+    const raw = JSON.stringify({ format: 1, key: "p3.task.criteria.met", seq: 1, values: [{ id: "V1", at: "2026-11-01T00:00:00.000Z", value: 7, by: "p3", recordedAt: "2026-11-01T00:00:00.000Z" }] });
+    writeFileSync(old, raw);
+    const read = { kind: "read" as const, reference: "r" };
+    await createTask(ctx, rid, { title: "一", status: "done", criteria: ["a"] });
+    const { task } = await createTask(ctx, rid, { title: "三", criteria: ["a", "b", "c"] });
+    await updateTask(ctx, rid, task.id, { status: "done", acceptance: [{ op: "record", id: "A1", result: "met", evidence: "e", basis: read }] });
+    const list = await new MetricStore(dataDir).list();
+    expect(list.keys.some((k) => k.key === "p3.task.criteria.met")).toBe(false);
+    // 0% と 33.33% の平均（基準の数で重み付けしない）。推移は個々の割合
+    expect(list.keys.find((k) => k.key === "p3.task.criteria.met_rate")).toMatchObject({ unit: "%", direction: "higher", card: 16.67, series: [{ value: 0 }, { value: 33.33 }] });
+    expect(readFileSync(old, "utf8")).toBe(raw);
+    await expect(new MetricStore(dataDir).get("p3.task.criteria.met")).rejects.toMatchObject({ code: "not_found" });
   });
 
   it("完了の状態で作ったタスクも記録し、基準の無いタスクは記録しない", async () => {
@@ -52,7 +75,7 @@ describe("タスク", () => {
     const { task } = await createTask(ctx, rid, { title: "基準なし2" });
     await updateTask(ctx, rid, task.id, { status: "done" });
     expect(await values("p3.task.criteria.missing")).toEqual([expect.objectContaining({ value: 1, target: `${rid}/T001` })]);
-    expect(await values("p3.task.criteria.met")).toEqual([expect.objectContaining({ value: 0, target: `${rid}/T001` })]);
+    expect(await values("p3.task.criteria.met_rate")).toEqual([expect.objectContaining({ value: 0, target: `${rid}/T001` })]);
   });
 });
 
@@ -69,6 +92,69 @@ describe("要望", () => {
     expect(resolved).toEqual([{ value: expect.any(Number), target: rid, milestone: "v1", by: "p3" }]);
     expect(resolved[0].value).toBeGreaterThanOrEqual(0);
     expect(await values("p3.request.lead_time_done")).toEqual([expect.objectContaining({ target: rid, by: "human:a" })]);
+  });
+
+  it("着手待ちは直下のタスクが初めて作業中になったとき1回。AI 作業は対応済になるたびに期間ごと（手戻りは進行中に戻ってから）で、完了済では足さない", async () => {
+    const { ctx, rid, dataDir } = await setup();
+    const got = async (key: SystemKey) => (await new MetricStore(dataDir).get(key)).values.slice().reverse().map((v) => ({ at: v.at, value: v.value }));
+    const req = () => ctx.ws.requests.require(rid);
+    const h = (from: string, to: string) => Math.round(((Date.parse(to) - Date.parse(from)) / 3_600_000) * 100) / 100;
+    // 完了に直接したタスクは着手にしない
+    await createTask(ctx, rid, { title: "済んでいた", status: "done" });
+    expect(req().workStartedAt).toBeUndefined();
+    const { task } = await createTask(ctx, rid, { title: "作業" });
+    const doing = (await updateTask(ctx, rid, task.id, { status: "doing" })).task;
+    const started = req().workStartedAt!;
+    expect(started).toBe(doing.updatedAt);
+    // 未着手に戻して作業中にし直しても、起点と着手待ちは1回のまま
+    await updateTask(ctx, rid, task.id, { status: "todo" });
+    await updateTask(ctx, rid, task.id, { status: "doing" });
+    expect(req().workStartedAt).toBe(started);
+    expect(await got("p3.request.wait_to_start")).toEqual([{ at: started, value: h(req().createdAt, started) }]);
+
+    await updateTask(ctx, rid, task.id, { status: "done" });
+    const first = (await updateRequest(ctx, rid, { status: "resolved" })).updatedAt;
+    // 手戻り1: 未完了のタスクを足すと進行中に戻り、その時点が次の期間の起点
+    const { task: more } = await createTask(ctx, rid, { title: "指摘の対応" });
+    const reopen1 = req().reworkStartedAt!;
+    expect(req().status).toBe("active");
+    await updateTask(ctx, rid, more.id, { status: "done" });
+    const second = (await updateRequest(ctx, rid, { status: "resolved" })).updatedAt;
+    // 手戻り2: 完了を取り消す
+    await updateTask(ctx, rid, task.id, { status: "doing" });
+    const reopen2 = req().reworkStartedAt!;
+    expect(reopen2 > reopen1).toBe(true);
+    await updateTask(ctx, rid, task.id, { status: "done" });
+    const third = (await updateRequest(ctx, rid, { status: "resolved" })).updatedAt;
+    await updateRequest(ctx, rid, { status: "done" });
+    expect(await got("p3.request.ai_work")).toEqual([
+      { at: first, value: h(started, first) },
+      { at: second, value: h(reopen1, second) },
+      { at: third, value: h(reopen2, third) },
+    ]);
+    expect(await got("p3.request.wait_to_start")).toHaveLength(1);
+    // 再読み込みしても起点は残る
+    await ctx.ws.reloadAll();
+    expect([req().workStartedAt, req().reworkStartedAt]).toEqual([started, reopen2]);
+  });
+
+  it("進行中に戻った日時は要望のどの書き込みでも付く（明示の操作・タスクの追加・完了の取り消し・タスク化・祖先の自動再開が通るストアの処理）", () => {
+    const r = { id: "x", status: "resolved", updatedAt: "2026-12-02T01:00:00.000Z" } as Request;
+    const at = "2026-12-02T02:00:00.000Z";
+    expect(stampRequest(r, { ...r, status: "active", updatedAt: at }).reworkStartedAt).toBe(at);
+    expect(stampRequest({ ...r, status: "done" }, { ...r, status: "active", updatedAt: at }).reworkStartedAt).toBe(at);
+    for (const prev of ["draft", "reviewed", "active"] as const) expect(stampRequest({ ...r, status: prev }, { ...r, status: "active", updatedAt: at }).reworkStartedAt).toBeUndefined();
+    expect(stampRequest(undefined, { ...r, status: "active" }).reworkStartedAt).toBeUndefined();
+  });
+
+  it("起点の分からない要望（作業中を経ずに対応済にした）は AI 作業を推し量って記録しない", async () => {
+    const { ctx, rid, values } = await setup();
+    const { task } = await createTask(ctx, rid, { title: "作業" });
+    await updateTask(ctx, rid, task.id, { status: "done" });
+    await updateRequest(ctx, rid, { status: "resolved" });
+    expect(await values("p3.request.ai_work")).toEqual([]);
+    expect(await values("p3.request.wait_to_start")).toEqual([]);
+    expect(await values("p3.request.lead_time_resolved")).toHaveLength(1);
   });
 
   it("対応済を経ずに完了済にしたら完了済の項目だけ。マイルストーンの一括完了でも記録する", async () => {

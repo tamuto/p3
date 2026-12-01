@@ -1,7 +1,7 @@
 import { Heading, Alert, Badge, Button, Empty, Field, inputCls, Loading, linkCls, Section } from "@infodb/p3-shared/web/ui.tsx";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { formatGuide, formatValue, METRIC_AGGREGATE_LABEL, METRIC_TYPE_LABEL, parseValueText, type MetricKey, type MetricValue } from "../../../shared/metric.ts";
+import { directionOf, formatGuide, formatValue, METRIC_AGGREGATE_LABEL, METRIC_DIRECTION_LABEL, METRIC_TYPE_LABEL, parseValueText, type MetricKey, type MetricValue } from "../../../shared/metric.ts";
 import { KeyForm } from "../../components/KeyForm.tsx";
 import { fieldErrors, observerApi } from "../../lib/api.ts";
 import { useLoad } from "../../lib/useLoad.ts";
@@ -89,6 +89,8 @@ function KeyInfo({ k, count, onEdit, onDelete }: { k: MetricKey; count: number; 
         )}
         <dt className="text-fg-3">カードに出す数</dt>
         <dd>{METRIC_AGGREGATE_LABEL[k.aggregate ?? "last"]}</dd>
+        <dt className="text-fg-3">望ましい向き</dt>
+        <dd>{METRIC_DIRECTION_LABEL[directionOf(k)]}（項目の説明で、判定はしません）</dd>
         {guide && (
           <>
             <dt className="text-fg-3">目安</dt>

@@ -21,6 +21,19 @@ export const METRIC_AGGREGATES = ["sum", "avg", "last"] as const;
 export type MetricAggregate = (typeof METRIC_AGGREGATES)[number];
 export const METRIC_AGGREGATE_LABEL: Record<MetricAggregate, string> = { sum: "合計", avg: "平均", last: "最後の値" };
 
+/**
+ * 望ましい向き（項目の説明として持つだけで、値を良い・悪いと判定しない）。保存するのは higher・lower だけで、無いのは「なし」。
+ * 一覧は向きで 成果 → 問題 → 参考 のまとまりに分ける（同じまとまりの中は今の順）
+ */
+export const METRIC_DIRECTIONS = ["higher", "lower", "none"] as const;
+export type MetricDirection = (typeof METRIC_DIRECTIONS)[number];
+export const METRIC_DIRECTION_LABEL: Record<MetricDirection, string> = { higher: "多いほど良い", lower: "少ないほど良い", none: "向きなし" };
+export const DIRECTION_GROUP: Record<MetricDirection, string> = { higher: "成果", lower: "問題", none: "参考" };
+export const directionOf = (k: Pick<MetricKey, "direction">): MetricDirection => k.direction ?? "none";
+/** 向きのまとまりに分ける（空のまとまりは省き、まとまりの中は渡した順） */
+export const groupByDirection = <T extends Pick<MetricKey, "direction">>(keys: readonly T[]) =>
+  METRIC_DIRECTIONS.map((d) => ({ direction: d, keys: keys.filter((k) => directionOf(k) === d) })).filter((g) => g.keys.length);
+
 /** 項目キーの定義（利用者が登録したもの。システムの項目は SYSTEM_KEYS で、system が付く） */
 export interface MetricKey {
   key: string;
@@ -30,6 +43,8 @@ export interface MetricKey {
   unit?: string;
   guide?: MetricGuide;
   aggregate?: MetricAggregate;
+  /** 望ましい向き（無いのは「なし」） */
+  direction?: Exclude<MetricDirection, "none">;
   system?: true;
   rev: number;
   createdAt?: string;
@@ -72,29 +87,33 @@ export interface Problem {
 
 /** システムの項目（p3 が tasks の操作のその場で記録する。利用者は作れず、値を足す・消すこともできない） */
 export const SYSTEM_PREFIX = "p3.";
-const criteria = (state: string, label: string): MetricKey => ({
+const criteria = (state: string, label: string, direction?: "lower"): MetricKey => ({
   key: `p3.task.criteria.${state}`,
   name: `完了時の受け入れ基準: ${label}`,
   type: "number",
   unit: "件",
   description: `タスクが完了になったときの、${label}の受け入れ基準の数。基準の無いタスクは記録しない`,
   aggregate: "sum",
+  ...(direction ? { direction } : {}),
   system: true,
   rev: 0,
 });
 export const SYSTEM_KEYS: readonly MetricKey[] = [
-  { key: "p3.request.lead_time_resolved", name: "要望の到達時間（対応済まで）", type: "number", unit: "時間", description: "要望が初めて対応済になったときの、作成からの時間", aggregate: "avg", system: true, rev: 0 },
-  { key: "p3.request.lead_time_done", name: "要望の到達時間（完了済まで）", type: "number", unit: "時間", description: "要望が初めて完了済になったときの、作成からの時間", aggregate: "avg", system: true, rev: 0 },
-  criteria("unmet", "未達"),
-  criteria("unverified", "未検証"),
-  criteria("missing", "証拠なし"),
-  criteria("stale", "古い証拠（基準を変えた後）"),
-  criteria("met", "満たした"),
-  { key: "p3.task.rework", name: "手戻り", type: "number", unit: "件", description: "タスクを完了から戻したとき 1", aggregate: "sum", system: true, rev: 0 },
+  { key: "p3.request.lead_time_resolved", name: "要望の到達時間（対応済まで）", type: "number", unit: "時間", description: "要望が初めて対応済になったときの、作成からの時間", aggregate: "avg", direction: "lower", system: true, rev: 0 },
+  { key: "p3.request.wait_to_start", name: "要望の着手待ち", type: "number", unit: "時間", description: "要望のタスクが初めて作業中になったときの、作成からの時間（要望ごとに1回）", aggregate: "avg", direction: "lower", system: true, rev: 0 },
+  { key: "p3.request.ai_work", name: "要望の AI 作業", type: "number", unit: "時間", description: "要望が対応済になるたびの、作業の期間（初回は最初の着手から、手戻りは進行中に戻ってから）。作業中は p3 上の状態で、AI が動き続けた時間ではない（上限の目安）。停止やタスクの間の待ちも含む", aggregate: "avg", direction: "lower", system: true, rev: 0 },
+  { key: "p3.request.lead_time_done", name: "要望の到達時間（完了済まで）", type: "number", unit: "時間", description: "要望が初めて完了済になったときの、作成からの時間", aggregate: "avg", direction: "lower", system: true, rev: 0 },
+  criteria("unmet", "未達", "lower"),
+  criteria("unverified", "未検証", "lower"),
+  criteria("missing", "証拠なし", "lower"),
+  criteria("stale", "古い証拠（基準を変えた後）", "lower"),
+  // 満たした割合（以前の満たした件数 p3.task.criteria.met は記録をやめ、一覧から外した。値のファイルは消さず、割合と混ぜない）
+  { key: "p3.task.criteria.met_rate", name: "完了時の受け入れ基準: 満たした割合", type: "number", unit: "%", description: "タスクが完了になったときの、満たした基準の数 ÷ 基準の数（未達・未検証・証拠なし・古い証拠を含む）。基準の無いタスクは記録しない", aggregate: "avg", direction: "higher", system: true, rev: 0 },
+  { key: "p3.task.rework", name: "手戻り", type: "number", unit: "件", description: "タスクを完了から戻したとき 1", aggregate: "sum", direction: "lower", system: true, rev: 0 },
 ];
-/** 完了時の受け入れ基準の状態ごとの項目（acceptanceStatus の状態と同じ名前） */
-export const CRITERIA_STATES = ["unmet", "unverified", "missing", "stale", "met"] as const;
-export type SystemKey = "p3.request.lead_time_resolved" | "p3.request.lead_time_done" | `p3.task.criteria.${(typeof CRITERIA_STATES)[number]}` | "p3.task.rework";
+/** 完了時の受け入れ基準の不足の状態ごとの項目（acceptanceStatus の状態と同じ名前） */
+export const CRITERIA_STATES = ["unmet", "unverified", "missing", "stale"] as const;
+export type SystemKey = "p3.request.lead_time_resolved" | "p3.request.lead_time_done" | "p3.request.wait_to_start" | "p3.request.ai_work" | `p3.task.criteria.${(typeof CRITERIA_STATES)[number]}` | "p3.task.criteria.met_rate" | "p3.task.rework";
 export const systemKey = (key: string) => SYSTEM_KEYS.find((k) => k.key === key);
 
 export const METRIC_LIMITS = { key: 100, name: 200, description: 2000, unit: 50, expected: 1000, string: 10_000, json: 100_000, target: 200, milestone: 100, note: 2000 } as const;
@@ -134,9 +153,12 @@ export function checkKeyInput(input: Record<string, unknown>, creating: boolean)
   const aggregate = input.aggregate === undefined || input.aggregate === null || input.aggregate === "" ? undefined : input.aggregate;
   if (aggregate !== undefined && !(METRIC_AGGREGATES as readonly unknown[]).includes(aggregate)) push("aggregate", "カードに出す数は sum（合計）・avg（平均）・last（最後の値）のどれか");
   else if (aggregate !== undefined && aggregate !== "last" && type !== "number") push("aggregate", "合計・平均は数値の項目だけに選べます");
+  const direction = input.direction === undefined || input.direction === null || input.direction === "" ? "none" : input.direction;
+  if (!(METRIC_DIRECTIONS as readonly unknown[]).includes(direction)) push("direction", "望ましい向きは higher（多いほど良い）・lower（少ないほど良い）・none（なし）のどれか");
   if (problems.length || !isMetricType(type)) return { problems };
   const agg = aggregate && aggregate !== "last" ? (aggregate as MetricAggregate) : undefined;
-  return { value: { key, name, ...(description ? { description } : {}), type, ...(unit ? { unit } : {}), ...(guide ? { guide } : {}), ...(agg ? { aggregate: agg } : {}) }, problems };
+  const dir = direction === "higher" ? { direction: "higher" as const } : direction === "lower" ? { direction: "lower" as const } : {};
+  return { value: { key, name, ...(description ? { description } : {}), type, ...(unit ? { unit } : {}), ...(guide ? { guide } : {}), ...(agg ? { aggregate: agg } : {}), ...dir }, problems };
 }
 
 function checkGuide(raw: unknown, type: MetricType, push: (path: string, message: string) => void): MetricGuide | undefined {
