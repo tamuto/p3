@@ -134,6 +134,8 @@ Preflight は、人が `p3 preflight` か画面から実行する（Codex が評
    未達・未検証を残して完了にしたら、そのことと理由をユーザーに伝える（不足があっても完了は拒まれず、人が要望を完了済にするときに確かめる）。
    後から証拠を足す・直すなら `evidence <T> <ID> <結果> --file 本文.md --basis machine --command … --check-result … --target …`
    （読んで確かめたなら `--basis read --reference …`）か、`evidence <T> --evidence-json evidence.json`。
+   スクリーンショット・ログ・PDF などのファイルを証拠に残すなら、`move ... done --attach-evidence [<基準ID>=]<ファイル>` か、後から
+   `evidence-file <T> add <ファイル> [--criterion A1] [--description 説明]`（完了のままで足せる）。文の証拠（`--evidence-json`）の代わりにはしない。
    品質基準の検査は作業する側（あなた）が実行し、証拠には実行したコマンド・参照先とコミット（未コミットならそう書く）・結果・確かめた
    範囲・省いたならその理由を書く。P3 が実行して確かめたとは書かない（P3 はコマンドを実行しない）。
    **`--json` で完了・再開したら、返った JSON の `reworkSkipped` を見る**: あれば、状態は変わったが

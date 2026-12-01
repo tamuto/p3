@@ -585,6 +585,8 @@ export function formatOfName(name: string): FileFormat | undefined {
   const ext = name.toLowerCase().split(".").pop() ?? "";
   return (Object.keys(FILE_EXTENSIONS) as FileFormat[]).find((f) => FILE_EXTENSIONS[f].includes(ext));
 }
+/** 大きさの表示（KB / MB） */
+export const formatBytes = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.ceil(n / 1024))}KB`);
 /** ファイルを選ぶ欄の accept（拡張子の並び） */
 export const acceptOf = (formats: readonly FileFormat[]) => formats.flatMap((f) => FILE_EXTENSIONS[f].map((e) => `.${e}`)).join(",");
 /**

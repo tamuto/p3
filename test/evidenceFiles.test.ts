@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { evidenceFileContent } from "../packages/tasks/src/core/ops.ts";
@@ -7,7 +9,7 @@ import { inspectAttachment } from "../packages/tasks/src/core/store/attachments.
 import { NotFoundError } from "../packages/tasks/src/core/store/collection.ts";
 import { EvidenceFileError } from "../packages/tasks/src/features/requirements/shared/evidenceFiles.ts";
 import { ATTACHMENT_FILE_LIMITS, EVIDENCE_FILE_FORMAT_LIST } from "../packages/tasks/src/shared/types.ts";
-import { makeProject, newRequest } from "./helpers.ts";
+import { makeProject, newRequest, tempDir } from "./helpers.ts";
 import { png } from "./imageFixture.ts";
 
 /**
@@ -145,5 +147,68 @@ describe("要望の添付との分離", () => {
     const { tempDir } = await import("./helpers.ts");
     const fixed = await ctx.ws.attachments.snapshot(rid, tempDir());
     expect(fixed.map((f) => [f.id, f.format, f.path])).toEqual([[a.id, "png", `ui/current/${a.id}.png`]]);
+  });
+});
+
+describe("CLI（evidence-file と move --attach-evidence）", () => {
+  const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+  const p3 = (dataDir: string, args: string[], cwd: string) => {
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("P3_"))), XDG_CONFIG_HOME: tempDir("p3-config-"), P3_ACTOR: "ai:test" };
+    const r = spawnSync(process.execPath, [BIN, "--dir", dataDir, ...args], { encoding: "utf8", env, cwd });
+    return { code: r.status, out: r.stdout, err: r.stderr, json: () => JSON.parse(r.stdout) };
+  };
+
+  it("足す（基準あり・なし）・一覧・書き出し・外す。完了の後に足しても状態と完了日時は変わらない", async () => {
+    const { dataDir, rid, tid } = await setup();
+    const dir = tempDir();
+    await writeFile(join(dir, "画面.png"), png());
+    await writeFile(join(dir, "run.log"), "ok\n");
+    expect(p3(dataDir, ["move", tid, "done", "--req", rid, "--record", "記録", "--json"], dir).code).toBe(0);
+    const doneAt = p3(dataDir, ["show", `${rid}/${tid}`, "--json"], dir).json().item.doneAt;
+    const add = p3(dataDir, ["evidence-file", `${rid}/${tid}`, "add", "画面.png", "--criterion", "A1", "--description", "一覧", "--json"], dir);
+    expect(add.code, add.err).toBe(0);
+    const [f] = add.json().added;
+    expect(f).toMatchObject({ name: "画面.png", criterionId: "A1", criterionText: "一覧に出る", description: "一覧", createdBy: "ai:test" });
+    expect(p3(dataDir, ["evidence-file", `${rid}/${tid}`, "add", "run.log", "--json"], dir).json().added[0].criterionId).toBeUndefined();
+    const ls = p3(dataDir, ["evidence-file", `${rid}/${tid}`, "--json"], dir).json();
+    expect(ls.items.map((x: { name: string }) => x.name)).toEqual(["画面.png", "run.log"]);
+    const show = p3(dataDir, ["show", `${rid}/${tid}`, "--json"], dir).json().item;
+    expect([show.status, show.doneAt]).toEqual(["done", doneAt]);
+    expect(p3(dataDir, ["evidence-file", `${rid}/${tid}`, "get", f.id, "--out", "out.png"], dir).code).toBe(0);
+    expect(await readFile(join(dir, "out.png"))).toEqual(png());
+    expect(p3(dataDir, ["evidence-file", `${rid}/${tid}`, "get", f.id, "--out", "out.png"], dir).err).toContain("既にあります");
+    expect(p3(dataDir, ["evidence-file", `${rid}/${tid}`, "rm", f.id], dir).code).toBe(0);
+    expect(p3(dataDir, ["evidence-file", `${rid}/${tid}`, "get", f.id], dir).code).toBe(2);
+  });
+
+  it("move done と一緒に付け、文の証拠と併用できる。だめなファイルがあれば状態も証拠も保存しない。形式・上限の誤りは理由と使える種類を出す", async () => {
+    const { dataDir, rid, tid, files } = await setup();
+    const dir = tempDir();
+    await writeFile(join(dir, "a.pdf"), pdf);
+    await writeFile(join(dir, "a.exe"), "x");
+    const bad = p3(dataDir, ["move", tid, "done", "--req", rid, "--record", "記録", "--evidence", "A1=met:見た", "--attach-evidence", "A1=a.pdf", "--attach-evidence", "a.exe"], dir);
+    expect(bad.code).toBe(1);
+    expect(bad.err).toContain("テキスト（txt / log / json / csv / md）");
+    const t = p3(dataDir, ["show", `${rid}/${tid}`, "--json"], dir).json().item;
+    expect([t.status, t.acceptanceEvidence, t.evidenceFiles]).toEqual(["todo", undefined, undefined]);
+    expect((await files()).filter((n) => !n.startsWith("."))).toEqual([]);
+    const ok = p3(dataDir, ["move", tid, "done", "--req", rid, "--record", "記録", "--evidence", "A1=met:見た", "--attach-evidence", "A1=a.pdf", "--json"], dir);
+    expect(ok.code, ok.err).toBe(0);
+    expect(ok.json()).toMatchObject({ status: "done", acceptanceEvidence: [{ criterionId: "A1" }], evidenceFiles: [{ name: "a.pdf", criterionId: "A1" }] });
+    await writeFile(join(dir, "big.txt"), Buffer.alloc(ATTACHMENT_FILE_LIMITS.textBytes + 1, 0x61));
+    const big = p3(dataDir, ["evidence-file", `${rid}/${tid}`, "add", "big.txt"], dir);
+    expect([big.code, big.err.includes(`上限 ${ATTACHMENT_FILE_LIMITS.textBytes} バイト`)]).toEqual([1, true]);
+  });
+
+  it("アーカイブしたタスクは --archived で一覧と書き出しだけができる", async () => {
+    const { ctx, dataDir, rid, tid } = await setup();
+    const f = (await updateTask(ctx, rid, tid, { files: { add: [{ data: pdf, name: "a.pdf" }] } }, { actor })).task.evidenceFiles![0];
+    await archiveTask(ctx, rid, tid);
+    const dir = tempDir();
+    expect(p3(dataDir, ["evidence-file", `${rid}/${tid}`, "get", f.id], dir).code).toBe(2);
+    expect(p3(dataDir, ["evidence-file", `${rid}/${tid}`, "--archived", "--json"], dir).json().items).toHaveLength(1);
+    expect(p3(dataDir, ["evidence-file", `${rid}/${tid}`, "get", f.id, "--archived"], dir).code).toBe(0);
+    expect(await readFile(join(dir, "a.pdf"))).toEqual(pdf);
+    expect(p3(dataDir, ["evidence-file", `${rid}/${tid}`, "rm", f.id, "--archived"], dir).err).toContain("読むだけ");
   });
 });

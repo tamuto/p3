@@ -613,6 +613,27 @@ p3 move T004 done --record - --evidence-json evidence.json < record.md   # 根�
   `acceptance.shortfalls`、`move ... done` の stderr に出る
 - ファイルを直接編集して読めない値になったら、`show` に「読めない」と出て、直すまで基準・証拠の操作はできない（ほかの更新では元の値が残る）
 - 証拠は作業した側の申告で、レビューの判定ではない。変更の記録（`--record`）は何を変えたか・なぜ、証拠は基準ごとの確かめた材料
+
+#### 証拠のファイル
+
+スクリーンショット・ログ・テスト結果・PDF などのファイルを、タスクに **証拠のファイル** として置ける。基準 ID を付けるかは任意で、
+基準の無いタスクにも置ける。状態に関係なく、完了の後にも足せる（完了と完了日時は変わらない）。
+
+```bash
+p3 evidence-file T004 add 画面.png --criterion A2 --description "幅 375 の一覧"   # 足す（複数のファイルも可）
+p3 evidence-file T004                    # 一覧（ID・種類・大きさ・名前・基準・説明・付けた人と日時）
+p3 evidence-file T004 get E-20261201-101500-ab12 --out 画面.png   # 原本を書き出す（既にあるファイルは上書きしない）
+p3 evidence-file T004 rm E-20261201-101500-ab12
+p3 move T004 done --record - --attach-evidence A1=test.log --attach-evidence 画面.png < record.md   # 完了と一緒に（基準 ID= は任意）
+p3 evidence-file T004 --archived         # アーカイブしたタスク（ls と get だけ）
+```
+
+- 置けるのは PNG / JPEG（5MB まで）・xlsx（20MB まで）・テキスト（`.txt .log .json .csv .md`。UTF-8、10MB まで）・PDF（10MB まで）。
+  1つのタスクに 20 件・合計 100MB まで。形式は中身でも確かめる。1つでも置けないファイルがあれば何も保存しない（`move` なら状態も証拠も）
+- 基準 ID を付けると、付けた時点の基準の文も残る（後で基準を直す・消しても、どの基準の証拠だったかが分かる）
+- 画面ではタスクの詳細の「証拠のファイル」から足す・外す・取り出す。画像はその場で表示する
+- Preflight には渡さない（Preflight に渡す資料は要望の添付）
+- データのフォルダを git で管理しているなら、置いたファイルもリポジトリに入る
 - AI エージェントは、着手する前に基準を読み、完了と同時に基準ごとの証拠を残し、未達・未検証を残して完了したら人に伝える
   （CLI が返す手順 `p3 guide`）
 - 規則の詳細: [architecture.md の受け入れ基準と証拠](architecture.md#受け入れ基準と証拠)
@@ -1091,6 +1112,7 @@ DB は無く、1タスク = 1 Markdown ファイル。人・AI・Codex が直接
     261009-k7m3x/                       要望のフォルダ（作成日 + 乱数5文字。タイトルが変わっても変わらない）
       request.md                        要望
       tasks/T001.md, T002.md ...        タスク（要望の中の連番）
+      tasks/T001.files/E-.../           タスクの証拠のファイル（原本。一覧はタスクの evidenceFiles）
       tasks/.archive/                   アーカイブしたタスク（その ID は再利用しない）
       notes/N-....md                    Preflight へのメモ
       attachments/A-.../                添付
@@ -1242,6 +1264,7 @@ CLI が返す手順（下の `p3 guide`）にある。CLI が新しくなれば�
 | `p3 quality` | 品質基準（追加・変更・削除。[品質基準](#品質基準)） |
 | `p3 block <T>` / `p3 unblock <T>` | 作業中のタスクに止まっている理由を付ける・直す / 解除する（[止まっている理由](#止まっている理由)） |
 | `p3 criteria <T>` / `p3 evidence <T>` | 受け入れ基準を見る・足す・直す・消す・並べ替える / 基準ごとの証拠を残す・消す（[受け入れ基準と証拠](#受け入れ基準と証拠)） |
+| `p3 evidence-file <T>` | 証拠のファイルを足す・一覧・書き出す・外す（[証拠のファイル](#証拠のファイル)） |
 | `p3 clarify` / `p3 answer` | 評価の確認事項と回答の状態 / 確認事項に回答する（[確認事項に答えて再評価する](#4-確認事項に答えて再評価する)） |
 | `p3 preflight` / `p3 notes` / `p3 drafts` / `p3 accept` | Preflight の実行（`--note`。手元のエージェントなら `--prepare` / `--complete`。中断は `--cancel --run`）/ メモ / 評価とタスク案 / タスク化 |
 | `p3 attach` / `p3 render` | 添付 / 画面イメージの描画 |
