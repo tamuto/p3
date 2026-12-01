@@ -45,7 +45,7 @@ Claude Code などの AI エージェントや人が行い、p3 はその前後�
 P3 を Docker のコンテナで動かすこともできる（[導入ガイド: Docker で動かす](docs/installation.md#docker-で動かすプロジェクトを跨ぐ-serve)）。
 
 観測 **p3-observer** も同じ `p3` に入っている。観測は項目キーごとに値（メトリクス）を貯めて見せるだけで、値を何を実行して得たかは扱わず、判定もしない
-（目安は並べて見せるだけ）。項目キーを先に登録し、CI・スクリプト・人が CLI（`p3 observer key add`・`value add`）・API・画面でそのキーに値を足す。
+（目安と望ましい向きは並べて見せるだけで、一覧は向きで 成果・問題・参考 に分ける）。項目キーを先に登録し、CI・スクリプト・人が CLI（`p3 observer key add`・`value add`）・API・画面でそのキーに値を足す。
 要望の到達時間・完了時に満たしていない受け入れ基準・手戻りは、要望・タスクの操作のときに p3 がシステムの項目として記録する（開発の指標）。
 `p3 serve` は常に tasks と observer の両方を起動し、画面のナビゲーションで行き来する（[使い方: 製品](docs/how-to-use.md#製品tasks-と-observer)・[設計: p3-observer](docs/architecture.md#p3-observer)）。
 

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MetricStore } from "../packages/observer/src/core/metricStore.ts";
 import { observerRoutes } from "../packages/observer/src/server/api/routes.ts";
-import { SYSTEM_KEYS } from "../packages/observer/src/shared/metric.ts";
+import { groupByDirection, SYSTEM_KEYS } from "../packages/observer/src/shared/metric.ts";
 import { tempDir } from "./helpers.ts";
 import { initialized, p3, snapshot } from "./cliHelpers.ts";
 
@@ -66,6 +66,24 @@ describe("項目キー", () => {
     expect((await card())["cost.ai"][0]).toBe(50);
     expect(SYSTEM_KEYS.map((x) => [x.key, x.aggregate])).toContainEqual(["p3.request.lead_time_done", "avg"]);
     expect(SYSTEM_KEYS.filter((x) => x.key.startsWith("p3.task.")).every((x) => x.aggregate === "sum")).toBe(true);
+  });
+
+  it("望ましい向きを持ち、値があっても向きだけを変えられ、省いた変更では今の向きのまま。一覧は 成果 → 問題 → 参考 のまとまりで今の順", async () => {
+    const s = store();
+    await s.createKey({ key: "a.none", name: "A", type: "number" }, "h");
+    expect((await s.createKey({ key: "b.up", name: "B", type: "number", direction: "higher" }, "h")).direction).toBe("higher");
+    await s.createKey({ key: "c.up", name: "C", type: "string", direction: "higher" }, "h");
+    await expect(s.createKey({ key: "bad", name: "x", type: "number", direction: "up" }, "h")).rejects.toMatchObject({ problems: [expect.objectContaining({ path: "direction" })] });
+    await s.addValue("b.up", { value: 1 }, "h");
+    expect((await s.updateKey("b.up", 1, { name: "B2", type: "number" }, "h")).direction).toBe("higher");
+    expect((await s.updateKey("b.up", 2, { name: "B2", type: "number", direction: "lower" }, "h")).direction).toBe("lower");
+    expect((await s.updateKey("b.up", 3, { name: "B2", type: "number", direction: "none" }, "h")).direction).toBeUndefined();
+    await expect(s.updateKey("b.up", 4, { name: "B2", type: "number", direction: "best" }, "h")).rejects.toMatchObject({ code: "invalid" });
+    // 向きの無い項目（以前からの項目を含む）は参考。システムの到達時間・不足・手戻りは問題、満たした件数は参考
+    const groups = groupByDirection((await s.list()).keys).map((g) => [g.direction, g.keys.map((k) => k.key)]);
+    const lower = SYSTEM_KEYS.filter((k) => k.direction === "lower").map((k) => k.key);
+    expect(lower).toEqual(["p3.request.lead_time_resolved", "p3.request.lead_time_done", "p3.task.criteria.unmet", "p3.task.criteria.unverified", "p3.task.criteria.missing", "p3.task.criteria.stale", "p3.task.rework"]);
+    expect(groups).toEqual([["higher", ["c.up"]], ["lower", lower], ["none", ["p3.task.criteria.met", "a.none", "b.up"]]]);
   });
 
   it("値があるあいだは値の形を変えられず、キーを消せない（先に値を消す）", async () => {
@@ -153,11 +171,14 @@ describe("API と CLI", () => {
     expect((await send("POST", "/keys/x/values", { value: 1 })).status).toBe(201);
     expect((await send("POST", "/keys/p3.task.rework/values", { value: 1 })).status).toBe(403);
     expect((await send("PUT", "/keys/x", { rev: 9, name: "Y", type: "number" })).status).toBe(409);
+    expect((await send("POST", "/keys", { key: "y", name: "Y", type: "number", direction: "up" })).status).toBe(400);
+    expect((await send("PUT", "/keys/x", { rev: 1, name: "X", type: "number", direction: "lower" })).status).toBe(200);
+    expect(((await (await send("PUT", "/keys/x", { rev: 2, name: "X2", type: "number" })).json()) as { direction?: string }).direction).toBe("lower");
     expect((await send("DELETE", "/keys/x?rev=1")).status).toBe(409);
     const got = (await (await send("GET", "/keys/x")).json()) as { values: unknown[] };
     expect(got.values).toHaveLength(1);
     expect((await send("DELETE", "/keys/x/values/V1")).status).toBe(200);
-    expect((await send("DELETE", "/keys/x?rev=1")).status).toBe(200);
+    expect((await send("DELETE", "/keys/x?rev=3")).status).toBe(200);
   });
 
   it("CLI で項目キーを登録して値を足し、show・list で見え、observer/metrics/ だけを書く", async () => {
@@ -176,6 +197,10 @@ describe("API と CLI", () => {
     expect(p3(root, ["observer", "list", "--milestone", "0.18.0", "--json"]).json().keys.find((k: { key: string }) => k.key === "cost.ai").count).toBe(1);
     expect(p3(root, ["observer", "key", "set", "cost.ai", "--rev", "1", "--aggregate", "sum"]).code).toBe(0);
     expect(p3(root, ["observer", "key", "set", "cost.ai", "--rev", "2", "--aggregate", "max"]).code).toBe(1);
+    expect(p3(root, ["observer", "key", "set", "cost.ai", "--rev", "2", "--direction", "up"]).code).toBe(1);
+    expect(p3(root, ["observer", "key", "set", "cost.ai", "--rev", "2", "--direction", "lower"]).code).toBe(0);
+    expect(p3(root, ["observer", "key", "set", "cost.ai", "--rev", "3", "--name", "AI の費用"]).code).toBe(0);
+    expect(p3(root, ["observer", "show", "cost.ai"]).out).toContain("向き    少ないほど良い（項目の説明で、判定はしません）");
     expect(p3(root, ["observer", "list"]).out).toContain("AI の費用  合計 12000 円");
     // tasks のデータは変えない（増えたのは observer/metrics/ だけ）
     const after = snapshot(`${root}/.p3`);

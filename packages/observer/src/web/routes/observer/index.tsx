@@ -1,6 +1,6 @@
 import { Heading, Alert, Badge, buttonCls, Empty, inputCls, Loading, linkCls } from "@infodb/p3-shared/web/ui.tsx";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { formatGuide, formatValue, METRIC_AGGREGATE_LABEL, type KeySummary } from "../../../shared/metric.ts";
+import { DIRECTION_GROUP, directionOf, formatGuide, formatValue, groupByDirection, METRIC_AGGREGATE_LABEL, METRIC_DIRECTION_LABEL, type KeySummary } from "../../../shared/metric.ts";
 import { Sparkline } from "../../components/Sparkline.tsx";
 import { observerApi } from "../../lib/api.ts";
 import { useLoad } from "../../lib/useLoad.ts";
@@ -23,7 +23,7 @@ function KeyList() {
           ＋ 新しい項目
         </Link>
       </div>
-      <p className="text-fg-3">項目キーごとに値を貯めて見せます。値を何で得たかは扱わず、目安と比べた判定もしません。システムの項目は、要望・タスクの操作のときに p3 が記録します。</p>
+      <p className="text-fg-3">項目キーごとに値を貯めて見せます。望ましい向きで 成果・問題・参考 に分けて並べます。値を何で得たかは扱わず、目安や向きと比べた判定もしません。システムの項目は、要望・タスクの操作のときに p3 が記録します。</p>
       {load.kind === "loading" && <Loading />}
       {load.kind === "error" && <Alert>観測の項目を読めませんでした: {load.message}</Alert>}
       {load.kind === "ok" && (
@@ -47,11 +47,18 @@ function KeyList() {
           {load.value.keys.length === 0 ? (
             <Empty>観測の項目がありません。</Empty>
           ) : (
-            <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {load.value.keys.map((k) => (
-                <KeyCard key={k.key} k={k} m={m} />
-              ))}
-            </ul>
+            groupByDirection(load.value.keys).map((g) => (
+              <section key={g.direction} aria-labelledby={`group-${g.direction}`} className="space-y-2">
+                <Heading level={2} id={`group-${g.direction}`}>
+                  {DIRECTION_GROUP[g.direction]}（{METRIC_DIRECTION_LABEL[g.direction]}）
+                </Heading>
+                <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {g.keys.map((k) => (
+                    <KeyCard key={k.key} k={k} m={m} />
+                  ))}
+                </ul>
+              </section>
+            ))
           )}
         </>
       )}
@@ -73,6 +80,7 @@ function KeyCard({ k, m }: { k: KeySummary; m?: string }) {
           {k.key}
           {k.system && <Badge>システム</Badge>}
         </div>
+        <p className="text-fg-3">{METRIC_DIRECTION_LABEL[directionOf(k)]}</p>
       </div>
       {k.card === undefined ? (
         <Empty plain>値なし</Empty>

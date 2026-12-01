@@ -955,7 +955,7 @@ frontmatter は tasks だけが使うので tasks（`core/store/frontmatter.ts`�
 
 **保存**（`core/metricStore.ts`。型・検証は `shared/metric.ts` の1か所で、CLI・API・画面が同じ検証を使い、誤りは項目の場所 `path` ごとに返す）
 
-- 場所: 入口・アプリが解決したプロジェクトのデータのフォルダの `observer/metrics/`。`keys/<キー>.json`（利用者の項目キー。`{ format: 1, key, rev, name, description?, type, unit?, guide?, aggregate?, createdAt, createdBy, updatedAt, updatedBy }`）と
+- 場所: 入口・アプリが解決したプロジェクトのデータのフォルダの `observer/metrics/`。`keys/<キー>.json`（利用者の項目キー。`{ format: 1, key, rev, name, description?, type, unit?, guide?, aggregate?, direction?, createdAt, createdBy, updatedAt, updatedBy }`）と
   `values/<キー>.json`（その項目の値の全部。`{ format: 1, key, seq, values: [{ id: V1…, at, value, by, recordedAt, target?, milestone?, note? }] }`。`seq` は振った最後の番号で、消した番号は使い直さない）
 - キーは英小文字・数字・`.`・`_`・`-` だけで、英小文字か数字で始める（ファイル名にするので `.` で始めない。100 文字まで）
 - 書き込みは `observer/metrics/.lock`（shared の `withFileLock`）の中で読み直した値に当て、置き換えで書く（shared の `writeFileAtomic`。作成は `createExclusive`）。
@@ -963,6 +963,9 @@ frontmatter は tasks だけが使うので tasks（`core/store/frontmatter.ts`�
 - 読めない・形の版が違うファイルは一覧に理由を出し、上書きしない
 - カードに出す数（`aggregate`: `sum`・`avg`・`last`。無ければ最後の値。合計・平均は数値の項目だけ）は項目キーが持ち、一覧（`list`）が値から計算して
   `card` と推移 `series`（数値だけ。古い順に最後の 30 点。合計の項目は累計）を添える（`shared/metric.ts` の `cardOf`。平均は小数 2 桁）。集計は見せ方で、判定ではない
+- 望ましい向き（`direction`: `higher` 多いほど良い・`lower` 少ないほど良い。無いのは「なし」で、入力の `none` は保存しない）は項目の説明として項目キーが持つ。
+  システムの項目の向きは `SYSTEM_KEYS` が決める。画面の一覧は向きで 成果 → 問題 → 参考 のまとまりに分け、まとまりの中は今の順（`groupByDirection`）。
+  向きや目安と値を比べた判定・良し悪しの色はしない。変更（PUT・`key set`）で向きを省くと今の向きのまま
 
 **入口**
 

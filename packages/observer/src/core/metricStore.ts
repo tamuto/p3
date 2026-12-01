@@ -88,13 +88,13 @@ export class MetricStore {
     });
   }
 
-  /** 変える（rev は読んだときの版。違えば競合で今の定義を返す）。値があるあいだは値の形を変えられない */
+  /** 変える（rev は読んだときの版。違えば競合で今の定義を返す）。値があるあいだは値の形を変えられない。direction を省くと今の向きのまま */
   async updateKey(key: string, rev: number, input: Record<string, unknown>, actor: string): Promise<MetricKey> {
     this.checkUserKey(key, "変えられません");
     return this.lock(async () => {
       const cur = await this.requireKey(key);
       if (cur.rev !== rev) throw new MetricError("conflict", `項目キー ${key} はほかで変わりました（今の版 ${cur.rev}）。読み直してやり直してください`, [], cur);
-      const { value, problems } = checkKeyInput({ ...input, key }, false);
+      const { value, problems } = checkKeyInput({ direction: cur.direction, ...input, key }, false);
       if (!value) throw new MetricError("invalid", "項目キーを変えられません", problems);
       if (value.type !== cur.type && (await this.readValues(key)).values.length) {
         throw new MetricError("in_use", `項目キー ${key} には値があるので、値の形を変えられません（先に値を消す）`, [{ path: "type", message: "値があるあいだは変えられません" }]);

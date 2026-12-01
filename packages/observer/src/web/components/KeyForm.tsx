@@ -1,6 +1,6 @@
 import { Alert, Button, Field, inputCls } from "@infodb/p3-shared/web/ui.tsx";
 import { useState } from "react";
-import { METRIC_AGGREGATE_LABEL, METRIC_AGGREGATES, METRIC_TYPE_LABEL, METRIC_TYPES, type MetricAggregate, type MetricKey, type MetricType } from "../../shared/metric.ts";
+import { directionOf, METRIC_AGGREGATE_LABEL, METRIC_AGGREGATES, METRIC_DIRECTION_LABEL, METRIC_DIRECTIONS, METRIC_TYPE_LABEL, METRIC_TYPES, type MetricAggregate, type MetricDirection, type MetricKey, type MetricType } from "../../shared/metric.ts";
 import { fieldErrors } from "../lib/api.ts";
 
 interface Draft {
@@ -13,6 +13,7 @@ interface Draft {
   max: string;
   expected: string;
   aggregate: MetricAggregate;
+  direction: MetricDirection;
 }
 
 const draftOf = (k?: MetricKey): Draft => ({
@@ -25,6 +26,7 @@ const draftOf = (k?: MetricKey): Draft => ({
   max: k?.guide?.max === undefined ? "" : String(k.guide.max),
   expected: k?.guide?.expected === undefined ? "" : String(k.guide.expected),
   aggregate: k?.aggregate ?? "last",
+  direction: k ? directionOf(k) : "none",
 });
 
 /** 項目キーの登録・変更の入力（検証は API。誤りは項目の下に出す）。current を渡すと変更（キーは変えられない） */
@@ -42,7 +44,7 @@ export function KeyForm({ current, submitLabel, onSubmit, onCancel }: { current?
     setBusy(true);
     try {
       const guide = d.type === "number" ? { min: d.min, max: d.max } : d.type === "json" ? undefined : { expected: d.expected };
-      await onSubmit({ ...(current ? { rev: current.rev } : { key: d.key.trim() }), name: d.name, type: d.type, unit: d.unit, description: d.description, guide, aggregate: d.type === "number" ? d.aggregate : "last" });
+      await onSubmit({ ...(current ? { rev: current.rev } : { key: d.key.trim() }), name: d.name, type: d.type, unit: d.unit, description: d.description, guide, aggregate: d.type === "number" ? d.aggregate : "last", direction: d.direction });
     } catch (e) {
       setError({ message: (e as Error).message, fields: fieldErrors(e) });
     } finally {
@@ -84,6 +86,15 @@ export function KeyForm({ current, submitLabel, onSubmit, onCancel }: { current?
           </select>
         </Field>
       )}
+      <Field label="望ましい向き" hint="一覧を 成果（多いほど良い）→ 問題（少ないほど良い）→ 参考（なし）に分けて並べるための説明です" error={error?.fields.direction}>
+        <select className={inputCls} value={d.direction} onChange={(e) => set({ direction: e.target.value as MetricDirection })}>
+          {METRIC_DIRECTIONS.map((x) => (
+            <option key={x} value={x}>
+              {METRIC_DIRECTION_LABEL[x]}
+            </option>
+          ))}
+        </select>
+      </Field>
       {d.type === "number" && (
         <div className="grid gap-4 sm:grid-cols-2">
           {text("min", "目安の下限（任意）", undefined, "guide.min")}
@@ -101,7 +112,7 @@ export function KeyForm({ current, submitLabel, onSubmit, onCancel }: { current?
         </Field>
       )}
       {error?.fields.guide && <Alert live="off">{error.fields.guide}</Alert>}
-      <p className="text-fg-3">目安は値と並べて見せるだけです。p3 は値を目安と比べた判定をしません。</p>
+      <p className="text-fg-3">目安と向きは値と並べて見せるだけです。p3 は値を目安や向きと比べた判定をしません。</p>
       <div className="flex flex-wrap gap-3">
         <Button type="submit" variant="primary" disabled={busy}>
           {submitLabel}

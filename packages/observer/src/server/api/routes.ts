@@ -9,9 +9,9 @@ const STATUS: Record<MetricErrorCode, 400 | 403 | 404 | 409 | 422> = { invalid: 
  * observer の API。アプリの serve が /api/observer（プロジェクトを跨ぐ serve は /api/projects/<名前>/observer）の下に付ける。
  *   GET    /status                     起動状態（ObserverStatus）。プロジェクトを決めなくても使える
  *   GET    /keys?milestone=<ID>        項目キーの一覧（システムの項目を含む）と最後の値・値の数・値に付いたマイルストーン { keys, milestones, unreadable }
- *   POST   /keys                       項目キーを登録する（{ key, name, description?, type, unit?, guide? }）。201
+ *   POST   /keys                       項目キーを登録する（{ key, name, description?, type, unit?, guide?, aggregate?, direction?: higher|lower|none }）。201
  *   GET    /keys/:key?milestone=<ID>   項目キーと値（新しい順）{ key, values }
- *   PUT    /keys/:key                  変える（{ rev, name, description?, type, unit?, guide? }）。版が違えば 409（current に今の定義）
+ *   PUT    /keys/:key                  変える（{ rev, name, description?, type, unit?, guide?, aggregate?, direction? }。direction を省くと今のまま）。版が違えば 409（current に今の定義）
  *   DELETE /keys/:key?rev=<版>         消す（値があれば 409 の in_use）
  *   POST   /keys/:key/values           値を足す（{ value, at?, target?, milestone?, note? }）。201
  *   DELETE /keys/:key/values/:id       値を消す
