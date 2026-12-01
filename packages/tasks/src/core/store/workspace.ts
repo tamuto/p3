@@ -58,6 +58,11 @@ export function stampStatus(prev: Task | undefined, next: Task): Task {
   };
 }
 
+/** 要望が対応済・完了済から進行中に戻った日時を記録する（どの経路の書き込みでも。観測の AI 作業の再開の起点） */
+export function stampRequest(prev: Request | undefined, next: Request): Request {
+  return prev && (prev.status === "resolved" || prev.status === "done") && next.status === "active" ? { ...next, reworkStartedAt: next.updatedAt } : next;
+}
+
 /**
  * 1リポジトリ = 1プロジェクト。データディレクトリ配下がすべての状態で、要望ごとにフォルダを分ける。
  *
@@ -133,6 +138,7 @@ export class Workspace {
       keyOrder: REQUEST_KEY_ORDER,
       derived: REQUEST_DERIVED,
       keepRaw: requestKeepRaw,
+      beforeWrite: stampRequest,
       // 要望ごとのロック（タスクと同じ。要望のフォルダの外に置くので、アーカイブで一緒に動かない）
       lock: (id) => (id ? this.requestLock(id) : undefined),
     });

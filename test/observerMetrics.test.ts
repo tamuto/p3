@@ -82,7 +82,7 @@ describe("項目キー", () => {
     // 向きの無い項目（以前からの項目を含む）は参考。システムの満たした割合は成果、到達時間・不足・手戻りは問題
     const groups = groupByDirection((await s.list()).keys).map((g) => [g.direction, g.keys.map((k) => k.key)]);
     const lower = SYSTEM_KEYS.filter((k) => k.direction === "lower").map((k) => k.key);
-    expect(lower).toEqual(["p3.request.lead_time_resolved", "p3.request.lead_time_done", "p3.task.criteria.unmet", "p3.task.criteria.unverified", "p3.task.criteria.missing", "p3.task.criteria.stale", "p3.task.rework"]);
+    expect(lower).toEqual(["p3.request.lead_time_resolved", "p3.request.wait_to_start", "p3.request.ai_work", "p3.request.lead_time_done", "p3.task.criteria.unmet", "p3.task.criteria.unverified", "p3.task.criteria.missing", "p3.task.criteria.stale", "p3.task.rework"]);
     expect(groups).toEqual([["higher", ["p3.task.criteria.met_rate", "c.up"]], ["lower", lower], ["none", ["a.none", "b.up"]]]);
   });
 

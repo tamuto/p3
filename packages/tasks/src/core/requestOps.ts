@@ -10,7 +10,7 @@ import type { P3Context } from "./context.ts";
 import { withArchiveCheck, withChildOrder, withNewChild, withParentChange } from "./hierarchy.ts";
 import { type AncestorWarning, checkStatusChange, reopenAncestors, reopenIfNeeded } from "./requestStatus.ts";
 import { checkRepoTarget, ensureWorkstreams } from "./workTargets.ts";
-import { observeRequest, observeTask } from "./systemObservations.ts";
+import { observeRequest, observeTask, observeWorkStart } from "./systemObservations.ts";
 import { applyEvidenceFileOps, type EvidenceFileOp } from "../features/requirements/shared/evidenceFiles.ts";
 import type { EvidenceFileInput } from "./store/evidenceFiles.ts";
 import { NotFoundError } from "./store/collection.ts";
@@ -140,7 +140,7 @@ export async function createTask(
   const acceptance = ops.length ? applyAcceptanceOps({}, ops, { now: new Date().toISOString(), actor }) : {};
   const status = input.status ?? "todo";
   const task = await ctx.ws.tasksOf(rid).create({ ...plain, ...acceptance, repo, status }, actor);
-  const observationSkipped = await observeTask(ctx, undefined, task, actor);
+  const observationSkipped = [...(await observeTask(ctx, undefined, task, actor)), ...(await markWorkStart(ctx, rid, undefined, task, actor))];
   const { ancestorWarnings, ...after } = await afterTaskWrite(ctx, rid, task, repo, actor);
   return { task, warnings: ancestorWarnings, ...after, ...(observationSkipped.length ? { observationSkipped } : {}) };
 }
@@ -219,9 +219,22 @@ export async function updateTask(
   });
   if (files?.rm?.length) await store.discard(rid, tid, files.rm);
   if (unchanged && task === unchanged) return { task, warnings: [] };
-  const observationSkipped = before ? await observeTask(ctx, before, task, opts.actor) : [];
+  const observationSkipped = before ? [...(await observeTask(ctx, before, task, opts.actor)), ...(await markWorkStart(ctx, rid, before, task, opts.actor))] : [];
   const { ancestorWarnings, ...after } = await afterTaskWrite(ctx, rid, task, patch.repo, opts.actor);
   return { task, warnings: ancestorWarnings, ...after, ...(reworkSkipped ? { reworkSkipped } : {}), ...(observationSkipped.length ? { observationSkipped } : {}) };
+}
+
+/**
+ * 直下のタスクが初めて作業中になったら、要望に最初の着手の日時（タスクを保存した日時）を残し、着手待ちを記録する。要望ごとに1回で、
+ * 未着手に戻して作業中にし直しても変えない。完了に直接した（作業中を経ない）ときは着手にしない
+ */
+async function markWorkStart(ctx: P3Context, rid: string, before: Task | undefined, task: Task, actor?: string): Promise<string[]> {
+  if (task.status !== "doing" || before?.status === "doing" || ctx.ws.requests.get(rid)?.workStartedAt) return [];
+  let first = false;
+  const r = await ctx.ws.requests.update(rid, (cur) => (cur.workStartedAt ? {} : ((first = true), { workStartedAt: task.updatedAt })), { actor });
+  if (!first) return [];
+  changed(ctx, "request", rid);
+  return observeWorkStart(ctx, r, actor);
 }
 
 /** タスクをアーカイブする（.archive/ へ移す。消さない） */

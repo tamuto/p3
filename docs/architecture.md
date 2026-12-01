@@ -945,6 +945,11 @@ frontmatter は tasks だけが使うので tasks（`core/store/frontmatter.ts`�
 - 状態の変化は、書く直前に読み直した値（更新の関数の中の `fresh`）と書いた後の値で見る。同じ状態の再送・成果物の追記は変化ではない
   - 要望が初めて対応済・完了済になった → `p3.request.lead_time_resolved`・`p3.request.lead_time_done`（作成からの時間。時間・小数 2 桁）。「初めて」は観測にその要望（対象）の値が
     まだ無いことで決め、確かめと追加は観測のロックの中で行う（`recordSystem` の `once`）。対応済を経ない完了済は完了済の項目だけ
+  - 要望の直下のタスクが初めて作業中になった → 要望に `workStartedAt`（そのタスクを保存した日時。要望ごとに1回で、未着手に戻しても変えない）を書き、
+    `p3.request.wait_to_start`（作成から。once）。要望が対応済・完了済から進行中に戻ると、どの経路の書き込みでも `reworkStartedAt` を書く
+    （要望のストアの書き込みの直前。`core/store/workspace.ts` の `stampRequest`）。要望が対応済になるたびに `p3.request.ai_work`（`reworkStartedAt` か
+    `workStartedAt` から対応済まで。値の日時は対応済の日時）。完了済では記録しない。起点が無ければ記録しない（導入前を推し量らない）。
+    作業中は p3 上の状態なので AI 作業は上限の目安で、停止やタスクの間の待ちも引かない
   - タスクが完了になった（完了で作った・未完了から完了にした）→ `p3.task.criteria.<状態>`（`acceptanceStatus` の不足の状態 unmet・unverified・missing・stale ごとの数）と
     `p3.task.criteria.met_rate`（満たした ÷ 基準の数の %。満たしたは根拠が read・machine の met だけ）を、それぞれの項目に1回ずつ（基準が無ければ記録しない、読めなければ各項目が失敗）。
     件数と割合を同じキーに混ぜないため、以前の満たした件数 `p3.task.criteria.met` は記録をやめて `SYSTEM_KEYS` から外した（値のファイルは消さず、一覧・項目の画面に出さない）。

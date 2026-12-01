@@ -144,12 +144,12 @@ export class MetricStore {
    * システムの値を記録する（tasks の操作のその場で呼ぶ）。once のときは、同じ対象の値が既にあれば記録しない（重なりの確かめと追加を同じロックの中で行う）。
    * 記録しなかったら undefined
    */
-  async recordSystem(key: SystemKey, v: { value: number; target: string; milestone?: string; by?: string }, opts: { once?: boolean } = {}): Promise<MetricValue | undefined> {
+  async recordSystem(key: SystemKey, v: { value: number; target: string; milestone?: string; by?: string; at?: string }, opts: { once?: boolean } = {}): Promise<MetricValue | undefined> {
     const k = systemKey(key);
     if (!k) throw new MetricError("not_found", `システムの項目 ${key} はありません`);
     return this.lock(async () => {
       if (opts.once && (await this.readValues(key)).values.some((x) => x.target === v.target)) return undefined;
-      const at = nowIso();
+      const at = v.at ?? nowIso();
       return this.append(key, { at, value: v.value, target: v.target, ...(v.milestone ? { milestone: v.milestone } : {}) }, v.by ?? "p3");
     });
   }

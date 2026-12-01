@@ -8,12 +8,14 @@ import type { P3Context } from "./context.ts";
  * 観測のシステムの項目（docs/architecture.md「p3-observer」）。要望・タスクの状態が変わったその場で、tasks が観測に値を書く
  * （CLI は serve を通さずファイルに直接書くので、取りこぼさずに記録できるのは操作のその場だけ）。比べるのは書く直前に読み直した値と書いた後の値。
  *   要望が初めて対応済・完了済になった → 作成からの時間（それぞれの項目に、要望ごとに1回だけ）
+ *   直下のタスクが初めて作業中になった → 着手待ち（作成から。要望ごとに1回だけ。observeWorkStart）
+ *   要望が対応済になった → AI 作業（初回は最初の着手から、手戻りは進行中に戻ってから。期間ごとに1件。起点が無ければ記録しない）
  *   タスクが完了になった（完了で作った・未完了から完了にした）→ 受け入れ基準の不足の状態（未達・未検証・証拠なし・古い証拠）ごとの数と、
  *     満たした割合（%。満たした ÷ 基準の数）（それぞれの項目に。基準の無いタスクは記録しない）
  *   タスクを完了から戻した → 手戻り 1
  * 記録に失敗しても操作は止めず、記録できなかったこと（項目・対象・理由）を返す（CLI は標準エラーと --json の結果、API は結果の observationSkipped）
  */
-type Pending = { key: SystemKey; target: string; milestone?: string; once?: boolean; value: () => number | undefined };
+type Pending = { key: SystemKey; target: string; milestone?: string; once?: boolean; at?: string; value: () => number | undefined };
 
 export async function observeTask(ctx: P3Context, before: Task | undefined, after: Task, actor?: string): Promise<string[]> {
   const was = before?.status === "done";
@@ -28,8 +30,17 @@ export async function observeTask(ctx: P3Context, before: Task | undefined, afte
 
 export async function observeRequest(ctx: P3Context, before: Request, after: Request, actor?: string): Promise<string[]> {
   if (before.status === after.status) return [];
-  const lead = (key: SystemKey): Pending => ({ key, target: after.id, milestone: after.milestone, once: true, value: () => hoursSince(after.createdAt) });
-  return record(ctx, [...(after.status === "resolved" ? [lead("p3.request.lead_time_resolved")] : []), ...(after.status === "done" ? [lead("p3.request.lead_time_done")] : [])], actor);
+  const lead = (key: SystemKey): Pending => ({ key, target: after.id, milestone: after.milestone, once: true, value: () => hours(after.createdAt) });
+  // AI 作業の起点: 進行中に戻った最後の日時（手戻り）か、最初の着手。完了済は人の確認なので数えない
+  const start = after.reworkStartedAt ?? after.workStartedAt;
+  const work: Pending[] = after.status === "resolved" && start ? [{ key: "p3.request.ai_work", target: after.id, milestone: after.milestone, at: after.updatedAt, value: () => hours(start, after.updatedAt) }] : [];
+  return record(ctx, [...(after.status === "resolved" ? [lead("p3.request.lead_time_resolved"), ...work] : []), ...(after.status === "done" ? [lead("p3.request.lead_time_done")] : [])], actor);
+}
+
+/** 要望に最初の着手の日時が付いたとき、作成からの着手待ちを記録する（要望ごとに1回） */
+export async function observeWorkStart(ctx: P3Context, r: Request, actor?: string): Promise<string[]> {
+  const at = r.workStartedAt;
+  return at ? record(ctx, [{ key: "p3.request.wait_to_start", target: r.id, milestone: r.milestone, once: true, at, value: () => hours(r.createdAt, at) }], actor) : [];
 }
 
 /** 基準の不足の状態ごとの数と満たした割合（% を小数 2 桁で）を返す関数。基準が無ければ undefined（記録しない）。読めなければ各項目が失敗する */
@@ -43,10 +54,11 @@ function criteriaCounts(t: Task): () => Record<(typeof CRITERIA_STATES)[number] 
   };
 }
 
-function hoursSince(createdAt: string): number {
-  const t = Date.parse(createdAt);
-  if (Number.isNaN(t)) throw new Error(`作成日時が読めません（${createdAt}）`);
-  return Math.round(((Date.now() - t) / 3_600_000) * 100) / 100;
+/** from から to（省くと今）までの時間（小数 2 桁） */
+function hours(from: string, to?: string): number {
+  const [a, b] = [Date.parse(from), to ? Date.parse(to) : Date.now()];
+  if (Number.isNaN(a) || Number.isNaN(b)) throw new Error(`日時が読めません（${Number.isNaN(a) ? from : to}）`);
+  return Math.round(((b - a) / 3_600_000) * 100) / 100;
 }
 
 async function record(ctx: P3Context, list: Pending[], actor?: string): Promise<string[]> {
@@ -57,7 +69,7 @@ async function record(ctx: P3Context, list: Pending[], actor?: string): Promise<
     try {
       const value = p.value();
       if (value === undefined) continue;
-      await store.recordSystem(p.key, { value, target: p.target, ...(p.milestone ? { milestone: p.milestone } : {}), ...(actor ? { by: actor } : {}) }, { once: p.once });
+      await store.recordSystem(p.key, { value, target: p.target, ...(p.milestone ? { milestone: p.milestone } : {}), ...(actor ? { by: actor } : {}), ...(p.at ? { at: p.at } : {}) }, { once: p.once });
     } catch (e) {
       skipped.push(`観測の ${p.key}（${p.target}）に記録できませんでした（操作はしました）: ${(e as Error).message}`);
     }

@@ -88,6 +88,8 @@ export function normalizeRequest(d: Record<string, unknown>, body: string, id: s
     tags: strs(d.tags),
     ...(d.workstreams && typeof d.workstreams === "object" ? { workstreams: normalizeWorkstreams(d.workstreams) } : {}),
     lastPreflight: str(d.lastPreflight),
+    ...(d.workStartedAt ? { workStartedAt: iso(d.workStartedAt) } : {}),
+    ...(d.reworkStartedAt ? { reworkStartedAt: iso(d.reworkStartedAt) } : {}),
     // 確認事項への回答（fieldGroups.ts）
     ...readFieldGroups(REQUEST_FIELD_GROUPS, d),
     rev: num(d.rev) ?? 1,
@@ -100,7 +102,7 @@ export function normalizeRequest(d: Record<string, unknown>, body: string, id: s
 
 export const REQUEST_KEY_ORDER: (keyof Request)[] = [
   "id", "title", "status", "parent", "childOrder", "splitFrom", "due", "milestone", "tags", "areas", "workstreams", "lastPreflight",
-  "clarifyAnswers", "rev", "createdAt", "updatedAt", "updatedBy",
+  "clarifyAnswers", "workStartedAt", "reworkStartedAt", "rev", "createdAt", "updatedAt", "updatedBy",
 ];
 
 /** 要望のうちファイルに書かないキー（読んだときの問題） */

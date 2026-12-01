@@ -100,6 +100,8 @@ const criteria = (state: string, label: string, direction?: "lower"): MetricKey 
 });
 export const SYSTEM_KEYS: readonly MetricKey[] = [
   { key: "p3.request.lead_time_resolved", name: "要望の到達時間（対応済まで）", type: "number", unit: "時間", description: "要望が初めて対応済になったときの、作成からの時間", aggregate: "avg", direction: "lower", system: true, rev: 0 },
+  { key: "p3.request.wait_to_start", name: "要望の着手待ち", type: "number", unit: "時間", description: "要望のタスクが初めて作業中になったときの、作成からの時間（要望ごとに1回）", aggregate: "avg", direction: "lower", system: true, rev: 0 },
+  { key: "p3.request.ai_work", name: "要望の AI 作業", type: "number", unit: "時間", description: "要望が対応済になるたびの、作業の期間（初回は最初の着手から、手戻りは進行中に戻ってから）。作業中は p3 上の状態で、AI が動き続けた時間ではない（上限の目安）。停止やタスクの間の待ちも含む", aggregate: "avg", direction: "lower", system: true, rev: 0 },
   { key: "p3.request.lead_time_done", name: "要望の到達時間（完了済まで）", type: "number", unit: "時間", description: "要望が初めて完了済になったときの、作成からの時間", aggregate: "avg", direction: "lower", system: true, rev: 0 },
   criteria("unmet", "未達", "lower"),
   criteria("unverified", "未検証", "lower"),
@@ -111,7 +113,7 @@ export const SYSTEM_KEYS: readonly MetricKey[] = [
 ];
 /** 完了時の受け入れ基準の不足の状態ごとの項目（acceptanceStatus の状態と同じ名前） */
 export const CRITERIA_STATES = ["unmet", "unverified", "missing", "stale"] as const;
-export type SystemKey = "p3.request.lead_time_resolved" | "p3.request.lead_time_done" | `p3.task.criteria.${(typeof CRITERIA_STATES)[number]}` | "p3.task.criteria.met_rate" | "p3.task.rework";
+export type SystemKey = "p3.request.lead_time_resolved" | "p3.request.lead_time_done" | "p3.request.wait_to_start" | "p3.request.ai_work" | `p3.task.criteria.${(typeof CRITERIA_STATES)[number]}` | "p3.task.criteria.met_rate" | "p3.task.rework";
 export const systemKey = (key: string) => SYSTEM_KEYS.find((k) => k.key === key);
 
 export const METRIC_LIMITS = { key: 100, name: 200, description: 2000, unit: 50, expected: 1000, string: 10_000, json: 100_000, target: 200, milestone: 100, note: 2000 } as const;
