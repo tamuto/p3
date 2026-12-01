@@ -12,7 +12,7 @@ import { fmtTime } from "../lib/format.ts";
 import type { RequestData } from "../lib/requestData.tsx";
 import { DoneMark } from "./Marks.tsx";
 import { Outputs } from "./Outputs.tsx";
-import { Badge, Button, Empty, Field, IconButton, Id, inputCls, PlainButton, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Badge, Heading, Button, Empty, Field, IconButton, Id, inputCls, PlainButton, Section } from "@infodb/p3-shared/web/ui.tsx";
 import { NO_REPO, repoChoices, requestWorkstreams } from "../../shared/workTarget.ts";
 import { discardDraft, draftOf, editDraft, isDirty, shallowEqual, syncDraft, type Draft as DraftState } from "../lib/draft.ts";
 import { latestOnly, STALE } from "../lib/latest.ts";
@@ -164,6 +164,7 @@ export function TaskDrawer({ ctx, data, id: rawId, onClose }: { ctx: AppCtx; dat
     <div className="fixed inset-0 z-40 flex justify-end bg-inverse/20" onClick={onClose}>
       <aside
         onClick={(e) => e.stopPropagation()}
+        aria-labelledby="task-drawer-title"
         className="flex h-full w-full max-w-2xl flex-col bg-surface shadow-xl"
       >
         <div className="flex items-center gap-3 border-b border-line px-5 py-3">
@@ -185,19 +186,15 @@ export function TaskDrawer({ ctx, data, id: rawId, onClose }: { ctx: AppCtx; dat
             </Button>
           </div>
         </div>
-        {gone && (
-          <div role="alert" className="bg-danger-soft px-5 py-2 text-danger-strong">
-            このタスクは見つかりません（外で削除・アーカイブされました）。保存はしません。入力は残っているので、必要なら写してから閉じてください。
-          </div>
-        )}
+        {gone && <Alert box className="rounded-none! px-5!">このタスクは見つかりません（外で削除・アーカイブされました）。保存はしません。入力は残っているので、必要なら写してから閉じてください。</Alert>}
         {dirty && draft.external && (
-          <div role="status" className="bg-warn-soft px-5 py-2 text-warn-strong">
-            編集中に他で更新されました（rev {draft.external.rev}）。このまま保存すると競合になります。入力を捨てて最新にするには「破棄」。
-          </div>
+          <Alert tone="warn" live="status" box className="rounded-none! px-5!">編集中に他で更新されました（rev {draft.external.rev}）。このまま保存すると競合になります。入力を捨てて最新にするには「破棄」。</Alert>
         )}
-        {msg && <div className="bg-warn-soft px-5 py-2 text-warn-strong">{msg}</div>}
+        {msg && <Alert tone="warn" live="off" box className="rounded-none! px-5!">{msg}</Alert>}
         <div className="flex-1 space-y-6 overflow-y-auto p-5">
-          <input className={`${inputCls} text-lg font-semibold`} value={fields.title} onChange={(e) => set("title", e.target.value)} />
+          {/* 引き出しの題（h2）は読み上げ用。見た目の題は、その場で直せる入力欄 */}
+          <Heading level={2} id="task-drawer-title" className="sr-only">{task.id} {task.title}</Heading>
+          <input aria-label="題" className={`${inputCls} text-lg font-semibold`} value={fields.title} onChange={(e) => set("title", e.target.value)} />
 
           <TaskBlockPanel
             task={task}
@@ -245,7 +242,7 @@ export function TaskDrawer({ ctx, data, id: rawId, onClose }: { ctx: AppCtx; dat
             </Field>
           </div>
           {task.doneAt && (
-            <div className="space-y-2 rounded-lg bg-ok-soft px-4 py-2.5">
+            <Alert tone="ok" live="off" box className="space-y-2 rounded-lg! px-4! py-2.5!">
               <p className="flex flex-wrap items-center gap-3">
                 <DoneMark />
                 <span className="min-w-0 flex-1">完了（{fmtTime(task.doneAt)}）。人の最終確認は要望を完了済にして行います</span>
@@ -255,11 +252,11 @@ export function TaskDrawer({ ctx, data, id: rawId, onClose }: { ctx: AppCtx; dat
                   受け入れ基準: {metSummary(acc)}。{shortfallSummary(acc)}
                 </p>
               ) : (
-                <p className="text-base text-fg-4">受け入れ基準なし</p>
+                <Empty plain>受け入れ基準なし</Empty>
               )}
-            </div>
+            </Alert>
           )}
-          <Section title="受け入れ基準と作業した側の証拠">
+          <Section level={3} title="受け入れ基準と作業した側の証拠">
             <AcceptancePanel
               task={task}
               disabled={gone}
@@ -272,17 +269,17 @@ export function TaskDrawer({ ctx, data, id: rawId, onClose }: { ctx: AppCtx; dat
             />
           </Section>
 
-          <Section title={`証拠のファイル${task.evidenceFiles?.length ? ` ${task.evidenceFiles.length}` : ""}`}>
+          <Section level={3} title={`証拠のファイル${task.evidenceFiles?.length ? ` ${task.evidenceFiles.length}` : ""}`}>
             <EvidenceFilesPanel task={task} disabled={gone} onSaved={() => (void load(false, true), data.reload())} />
           </Section>
 
           {multi && <WorkTarget ctx={ctx} data={data} task={task} disabled={gone} onSaved={() => (void load(false, true), data.reload())} onError={setMsg} />}
-          <Section title="成果物">
+          <Section level={3} title="成果物">
             {task.outputs.length || task.repoOutputs?.length ? (
               // 保存済みのもの（URL はリンク。編集中の内容は下の欄で、保存するとここに出る）
               <Outputs outputs={task.outputs} repoOutputs={task.repoOutputs} />
             ) : (
-              <p className="text-base text-fg-4">まだありません</p>
+              <Empty plain>まだありません</Empty>
             )}
             {multi && <RepoOutputsEditor ctx={ctx} task={task} disabled={gone} onSaved={() => (void load(false, true), data.reload())} onError={setMsg} />}
           </Section>
@@ -302,7 +299,7 @@ export function TaskDrawer({ ctx, data, id: rawId, onClose }: { ctx: AppCtx; dat
             />
           </Field>
 
-          <Section title="関係（Preflight のタスク化で張ったもの）">
+          <Section level={3} title="関係（Preflight のタスク化で張ったもの）">
             {relations.length === 0 ? (
               <Empty>関係はありません</Empty>
             ) : (

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { addTag, cleanTag } from "../../shared/tags.ts";
-import { Button, cx, IconButton, inputCls } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Button, cx, IconButton, inputCls } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * タグ（外部 ID・分類）の入力。値ごとに足す・外す（カンマで分けない。shared/tags.ts）。
@@ -72,11 +72,7 @@ export function TagInput({
           追加
         </Button>
       </div>
-      {hint && (
-        <p role="status" className="text-base text-fg-4">
-          {hint}
-        </p>
-      )}
+      {hint && <Alert tone="plain" live="status">{hint}</Alert>}
     </div>
   );
 }

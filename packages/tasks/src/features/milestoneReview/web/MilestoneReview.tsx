@@ -15,7 +15,7 @@ import { useAppData } from "../../../web/lib/appData.tsx";
 import { fmtTime } from "../../../web/lib/format.ts";
 import { latestOnly, STALE } from "../../../web/lib/latest.ts";
 import { useServerEvents } from "../../../web/lib/live.ts";
-import { Alert, Badge, Button, cx, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Empty, Alert, Badge, Button, cx, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * 1つのマイルストーンのレビュー（リリースノートの画面の「レビュー」タブ）。規則（材料・判定・排他・回復）はサーバ
@@ -149,14 +149,8 @@ export function MilestoneReviewPanel({
       </p>
 
       <section aria-labelledby="rv-target" className="space-y-3">
-        <h3 id="rv-target" className="text-lg font-semibold">
-          評価する内容
-        </h3>
-        {milestonesDirty && (
-          <p role="status" className="text-base text-warn">
-            ⚠ 「マイルストーン」タブに保存していない変更があります。レビューは保存した目的・予定機能で行います。
-          </p>
-        )}
+        <Heading level={2} id="rv-target">評価する内容</Heading>
+        {milestonesDirty && <Alert tone="warn" live="status">⚠ 「マイルストーン」タブに保存していない変更があります。レビューは保存した目的・予定機能で行います。</Alert>}
         {preview ? (
           <>
             <Purpose text={preview.milestone.purpose} />
@@ -172,7 +166,7 @@ export function MilestoneReviewPanel({
                   ))}
                 </ul>
               ) : (
-                <p className="mt-1 text-base text-fg-4">（なし{preview.milestone.purpose ? "。目的そのものを評価します" : ""}）</p>
+                <Empty plain className="mt-1">（なし{preview.milestone.purpose ? "。目的そのものを評価します" : ""}）</Empty>
               )}
             </div>
             <p className="text-base text-fg-3">
@@ -201,18 +195,14 @@ export function MilestoneReviewPanel({
             <p className="text-base text-fg-4">範囲: {preview.scope}</p>
           </>
         ) : (
-          <p className="text-base text-warn">このマイルストーンは project.yaml にありません（過去の記録だけを読めます）。</p>
+          <Alert tone="warn" live="off">このマイルストーンは project.yaml にありません（過去の記録だけを読めます）。</Alert>
         )}
         <p className="text-base">
           <Link to="/release-notes" search={{ m: milestone, tab: "milestones" }} className="underline">
             目的・予定機能を書く・直す（「マイルストーン」タブ）
           </Link>
         </p>
-        {noUnits && (
-          <p role="status" className="rounded-md bg-warn-soft p-3 text-warn-strong">
-            目的も予定機能もまだありません。「マイルストーン」タブで行の「目的・予定機能」を開いて書き、保存してから実行してください。
-          </p>
-        )}
+        {noUnits && <Alert tone="warn" live="status" box className="p-3!">目的も予定機能もまだありません。「マイルストーン」タブで行の「目的・予定機能」を開いて書き、保存してから実行してください。</Alert>}
         <div className="flex flex-wrap items-center gap-3">
           {!running && preview && (
             <Button variant="primary" disabled={busy || noUnits} onClick={() => void start()}>
@@ -224,33 +214,27 @@ export function MilestoneReviewPanel({
               取消
             </Button>
           )}
-          {msg && (
-            <span role={msg.ok ? "status" : "alert"} className={msg.ok ? "text-ok" : "text-danger"}>
-              {msg.text}
-            </span>
-          )}
+          {msg && <Alert tone={msg.ok ? "ok" : "danger"} live={msg.ok ? "status" : "alert"}>{msg.text}</Alert>}
         </div>
       </section>
 
       {newest && newest.run.status !== "completed" && (
         <section aria-labelledby="rv-latest" className="space-y-2 rounded-md border border-line p-3">
-          <h3 id="rv-latest" className="font-semibold">
+          <Heading level={2} id="rv-latest">
             最新の実行: {REVIEW_STATUS_LABELS[newest.run.status]}
             <span data-aux className="ml-2 text-sm font-normal text-fg-4">{fmtTime(newest.run.startedAt)}</span>
-          </h3>
+          </Heading>
           {newest.run.status === "running" && (
             <>
-              <p role="status" className="text-fg-3">
-                実行中です（Codex に頼んでいます）。終わると結果がここに出ます。
-              </p>
+              <Alert tone="plain" live="status">実行中です（Codex に頼んでいます）。終わると結果がここに出ます。</Alert>
               {ownerUnknown && owner && "reason" in owner && (
-                <div className="space-y-2 rounded-md bg-warn-soft p-3 text-warn-strong">
+                <Alert tone="warn" live="off" box className="space-y-2 p-3!">
                   <p>実行しているプロセスを確かめられません（{owner.reason}）。止まっていると確かめたら、この実行を中断にできます。</p>
-                  <p className="text-base">中断は記録を終えるだけで、ほかの環境で動いているプロセスを止めるとは限りません。</p>
+                  <p>中断は記録を終えるだけで、ほかの環境で動いているプロセスを止めるとは限りません。</p>
                   <Button disabled={busy} onClick={() => void cancel(newest.run.id, true)}>
                     止まっていることを確かめて中断
                   </Button>
-                </div>
+                </Alert>
               )}
               {runningDetail && "run" in runningDetail && runningDetail.run.log.length > 0 && (
                 <ol className="max-h-40 overflow-y-auto font-mono text-sm text-fg-4" aria-label="進み具合">
@@ -262,26 +246,26 @@ export function MilestoneReviewPanel({
             </>
           )}
           {newest.run.status !== "running" && (
-            <p className="text-danger">
+            <Alert live="off">
               {newest.run.error ?? REVIEW_STATUS_LABELS[newest.run.status]}
               {lastDone && "（前の成功結果は下で読めます）"}
-            </p>
+            </Alert>
           )}
         </section>
       )}
 
       <section aria-labelledby="rv-result" className="space-y-3">
-        <h3 id="rv-result" className="text-lg font-semibold">
+        <Heading level={2} id="rv-result">
           {run ? "選んだ記録" : "最後の成功結果"}
           {shownItem && <span data-aux className="ml-2 text-sm font-normal text-fg-4">{fmtTime(shownItem.run.startedAt)}</span>}
-        </h3>
+        </Heading>
         {run && (
           <Button variant="link" onClick={() => onSelectRun(undefined)}>
             最後の成功結果に戻る
           </Button>
         )}
         {!shownId ? (
-          <p className="text-fg-4">まだ成功した記録はありません。</p>
+          <Empty plain>まだ成功した記録はありません。</Empty>
         ) : !shown ? (
           <p className="text-fg-4">Loading…</p>
         ) : "error" in shown ? (
@@ -292,9 +276,7 @@ export function MilestoneReviewPanel({
       </section>
 
       <section aria-labelledby="rv-history" className="space-y-2">
-        <h3 id="rv-history" className="text-lg font-semibold">
-          履歴
-        </h3>
+        <Heading level={2} id="rv-history">履歴</Heading>
         {!items.length ? (
           <p className="text-fg-4">まだ実行していません。</p>
         ) : (
@@ -392,7 +374,7 @@ function Purpose({ text }: { text?: string }) {
   return (
     <div>
       <p className="text-base font-medium">目的</p>
-      {text ? <p className="mt-1 text-base whitespace-pre-wrap break-words">{text}</p> : <p className="mt-1 text-base text-fg-4">（なし）</p>}
+      {text ? <p className="mt-1 text-base whitespace-pre-wrap break-words">{text}</p> : <Empty plain className="mt-1">（なし）</Empty>}
     </div>
   );
 }
@@ -433,9 +415,7 @@ function CodeList({ code, detail = false }: { code?: ReviewCodeRef[]; detail?: b
           ))}
         </ul>
       ) : null}
-      {!ok.length && (
-        <p className="mt-1 text-base text-warn">読める参照先がありません。実装は確かめられず、記録だけの点検になります（達成とは判定しません）。</p>
-      )}
+      {!ok.length && <Alert tone="warn" live="off" className="mt-1">読める参照先がありません。実装は確かめられず、記録だけの点検になります（達成とは判定しません）。</Alert>}
     </div>
   );
 }
@@ -459,19 +439,19 @@ function RefLink({ r }: { r: string }) {
 
 function ReviewResultView({ detail, changed, canRerun, onRerun, busy }: { detail: Extract<ReviewDetailView, { run: ReviewRun }>; changed: boolean; canRerun: boolean; onRerun: () => void; busy: boolean }) {
   const { input, result } = detail;
-  if (!result) return <p className="text-fg-4">結果がありません（{REVIEW_STATUS_LABELS[detail.run.status]}）。</p>;
+  if (!result) return <Empty plain>結果がありません（{REVIEW_STATUS_LABELS[detail.run.status]}）。</Empty>;
   const text = new Map(input?.units.map((u) => [u.id, u.text]));
   return (
     <div className="space-y-4">
       {changed && (
-        <div role="status" className="flex flex-wrap items-center gap-3 rounded-md bg-warn-soft p-3 text-warn-strong">
+        <Alert tone="warn" live="status" box className="flex flex-wrap items-center gap-3 p-3!">
           評価した後に、目的・予定機能か要望・タスク、参照先のコードが変わっています（この記録は評価したときの材料のままです）。
           {canRerun && (
             <Button disabled={busy} onClick={onRerun}>
               今の内容でもう一度実行
             </Button>
           )}
-        </div>
+        </Alert>
       )}
       <div>
         <p className="text-base font-medium">全体の所見</p>
@@ -534,7 +514,7 @@ function ReviewResultView({ detail, changed, canRerun, onRerun, busy }: { detail
         </div>
       )}
       <ReviewQualityView detail={detail} />
-      {detail.run.inputChanged && <p className="text-base text-warn">実行中に材料が変わりました（結果は始めたときの材料に対するものです）。</p>}
+      {detail.run.inputChanged && <Alert tone="warn" live="off">実行中に材料が変わりました（結果は始めたときの材料に対するものです）。</Alert>}
       <p className="text-base text-fg-4">範囲: {result.scope}</p>
       {input && (
         <details className="rounded-md border border-line p-3">

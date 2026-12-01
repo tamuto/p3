@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { QUALITY_LIMITS, type QualityStandard } from "../shared/quality.ts";
 import { api, ApiError, saveErrorText, type QualityViewData } from "../../../web/lib/api.ts";
 import { latestOnly, STALE } from "../../../web/lib/latest.ts";
-import { Alert, Badge, Button, CheckGroup, Field, inputCls, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Empty, Alert, Badge, Button, CheckGroup, Field, inputCls, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * 設定の「品質基準」（project.yaml の quality。CLI の p3 quality と同じ core の操作）。
@@ -86,13 +86,9 @@ export function QualityPanel({ tick, repoNames, onDirtyChange }: { tick: number;
         プロジェクトとして守る水準です。タスクを作るときに、作業先に当てはまる基準を受け入れ基準として足します（基準を変えても既にあるタスクは変えません）。P3 は確かめ方のコマンドを実行しません。
       </p>
       {loadError && <Alert>品質基準を読み込めませんでした: {loadError}</Alert>}
-      {msg && (msg.ok ? <p role="status" className="text-base text-ok-strong">{msg.text}</p> : <Alert>{msg.text}</Alert>)}
-      {q?.state === "invalid" && (
-        <Alert box>
-          project.yaml の品質基準が読めません。ファイルを直すまで変えられず、タスクも作れません: {q.problems.join(" / ")}
-        </Alert>
-      )}
-      {q?.state === "set" && (q.warnings ?? []).map((w) => <Alert key={w} warn>{w}</Alert>)}
+      {msg && (msg.ok ? <Alert tone="ok" live="status">{msg.text}</Alert> : <Alert>{msg.text}</Alert>)}
+      {q?.state === "invalid" && <Alert box>project.yaml の品質基準が読めません。ファイルを直すまで変えられず、タスクも作れません: {q.problems.join(" / ")}</Alert>}
+      {q?.state === "set" && (q.warnings ?? []).map((w) => <Alert key={w} tone="warn">{w}</Alert>)}
       {!draft && q && q.state !== "invalid" && (
         <>
           {saved.length ? (
@@ -109,7 +105,7 @@ export function QualityPanel({ tick, repoNames, onDirtyChange }: { tick: number;
               ))}
             </ul>
           ) : (
-            <p className="text-base text-fg-4">品質基準はありません（無くても作業は続けられます）。</p>
+            <Empty plain>品質基準はありません（無くても作業は続けられます）。</Empty>
           )}
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => startEdit(!saved.length)}>{saved.length ? "品質基準を編集" : "基準を足す"}</Button>

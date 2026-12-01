@@ -142,8 +142,8 @@ pnpm video                   # 使い方の動画を録り直す（.p3-video/p3-
   送れないことだけを測る。測るのは名指しした要素（文書・`main`・本文・タブ・上のナビゲーション・実行ログ）の送れる量で、すべての要素を数えはしない。ほかの局所スクロールの
   中身や、通知（再読み込みの失敗・外での削除）が出ているときの高さは測らない
 - 文字の大きさと拡大（`test/ui/readability.ui.test.ts`）: 下の「画面の文字と余白」の確認する画面を、幅 1280（明るい）と 375（暗い）で開き、
-  見えている文字の計算済みの大きさ（本文・見出し・操作は 16px 以上、補助の情報は 14px 以上。`test/ui/layout.ts` の `fontProblems`）と
-  横のはみ出しを測る。200% の拡大は CSS の幅 640×450 で同じ画面を開いてはみ出しを測り、新しい要望（タイトル → 作成）・設定（プロジェクト名 →
+  見えている文字の計算済みの大きさ（本文・見出し・操作は 16px 以上、補助の情報は 14px 以上。`test/ui/layout.ts` の `fontProblems`）、
+  見出しの大きさと階層（`headingProblems`）と横のはみ出しを測る。200% の拡大は CSS の幅 640×450 で同じ画面を開いてはみ出しを測り、新しい要望（タイトル → 作成）・設定（プロジェクト名 →
   保存 → 元に戻す）・タスクの詳細（入力 → 保存）にキーボード（Tab）で届き、届いた操作が画面内に見えることを確かめる
 - 限界: 画像の比較はしないので、色・重なり方・文字の欠けなど、測っていない見た目の乱れは保証しない。測るのは上の画面・幅・テーマだけ
 - 日本語のフォント: Noto Sans CJK JP があれば、ブラウザを使い方の動画と同じ fontconfig（`scripts/fonts-ja.conf`）で起こし、寸法を
@@ -262,8 +262,15 @@ URL と検索の値の宣言だけを置き、中身を機能の `web/` に書�
 
 ### 画面の共通部品
 
-tasks・observer・アプリの画面は、`packages/shared/src/web/ui.tsx` の部品（`Button`・`buttonCls`・`Field`・`inputCls`・`Section`・`Alert`・`Loading`・
+tasks・observer・アプリの画面は、`packages/shared/src/web/ui.tsx` の部品（`Button`・`buttonCls`・`Field`・`inputCls`・`Heading`・`Section`・`Alert`・`Loading`・
 `Empty`・`Badge`・`linkCls`・`Tabs` など）で描く。機能ごとに色やボタンのスタイルを書かない（足りなければここに足す）。表の列・入力値・検証・遷移は機能側に置く。
+
+- 見出しは `Heading`（`level` 1 ページ / 2 節・引き出しやダイアログの題 / 3 その中の小見出し）と `Section`（既定は h2。引き出しの中は `level={3}`）。
+  大きさは level で決まり、className で変えない。画面ごとに h1 → h2 → h3 の順にし、階層を飛ばさない。本文の Markdown の見出しは対象の外
+- 知らせは `Alert`。色 `tone` は 誤り `danger`（既定）・注意 `warn`・お知らせ `info`・成功 `ok`・控えめ `plain`、読み上げ `live` は すぐ `alert`（既定。失敗）・
+  控えめ `status`（状態の変化・保存の結果）・`off`（常に出ている説明、外側が読み上げる領域の中）。枠は `box`、引き出しの上の帯は `className="rounded-none! px-5!"`
+- 空の表示は `Empty`（一覧の代わりは枠つき、節の中の「ありません」は `plain`）、読み込み中は `Loading`、状態の札・件数の印は `Badge` の `tone`
+  （要望の状態の色の対応は `RequestStatus.tsx`）。その場で直す入力欄は `inlineInputCls`
 
 - 色は `packages/shared/src/web/colors.css` の意味の色だけを使い、パレットの色名（`slate-500`・`amber-50` など）と `dark:` の書き分けは書かない
   （明・暗は意味の色が持つ）。文字 `fg-strong`〜`fg-5`、面 `page`・`surface`・`surface-2`・`surface-3`、境界 `line-soft`・`line`・`line-strong`、
@@ -272,7 +279,8 @@ tasks・observer・アプリの画面は、`packages/shared/src/web/ui.tsx` の�
 - 素の `<button>` は書かない。普通のボタンは `Button`、小さな記号のボタン（外す ×・開閉 ▸）は `IconButton`、中身で見せる押せる領域（行・印・
   サムネイル・メニューの項目）は `PlainButton`、1つを選ぶ切り替えの並びは `Segmented`、タブは `Tabs`・`TabPanel`。押せる部品はフォーカスの枠（`FOCUS`）を持つ
 - `test/uiStyle.test.ts`（`pnpm -s check` の中）が、tasks・observer・アプリの `src` の ts・tsx・css で、素の `<button>`・パレットの色名（全ての接頭辞と `dark:`）・
-  色名を組み立てるクラス（`bg-${tone}-500`）・固定の色の値（`rgb()`・`"#fff"`・`bg-[#…]`）を見つけてファイルと行を出して落とす。shared の `web` と生成物は対象の外。
+  色名を組み立てるクラス（`bg-${tone}-500`）・固定の色の値（`rgb()`・`"#fff"`・`bg-[#…]`）、tsx の見出し（`<h1>`〜`<h4>`）・知らせの枠（`bg-danger-soft` など）・
+  「読み込み中…」の手書きを見つけてファイルと行を出して落とす。shared の `web` と生成物は対象の外。
   どうしても残すものは、そのファイルの `ALLOWED` に「ファイル・その行の文字列・理由」を足す（理由の無い項目と、もう当てはまらない項目も落ちる）
 
 | ボタン（`variant`） | 使うところ |
@@ -296,7 +304,7 @@ tasks・observer・アプリの画面は、`packages/shared/src/web/ui.tsx` の�
 | 用途 | 大きさ | 例 |
 | --- | --- | --- |
 | 本文・フォームの見出し・主な操作 | 16px 以上（`text-base`。基底の大きさ） | 説明の文、一覧の題、表のセル、ボタン・リンク・入力、`Field` の見出し |
-| 見出し | 本文より大きく（`Section` は `text-lg`、ページは `text-xl` / `text-2xl`） | 区切りの見出し、詳細・ダイアログの題 |
+| 見出し | ページ（h1）24px 太字・区切り（h2）18px・小見出し（h3）16px。どれも `Heading` が決める | ページの題、節・詳細・ダイアログの題、その中の小見出し |
 | 補助の情報 | 14px 以上（`text-sm`）。要素に `data-aux` を付けるか等幅（`font-mono`） | ID・日時・件数・バッジ（`Badge`・ステータスの札）・パス・入力の下の補足（`Field` の hint） |
 
 - 12px 以下（`text-xs`・`text-[10px]` など）は文字に使わない。記号だけの印（✓ など、文字を持たない装飾）は例外

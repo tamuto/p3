@@ -5,7 +5,7 @@ import { type AppCtx } from "../../lib/appCtx.ts";
 import { parentChoices } from "../../lib/progressTree.ts";
 import { type RequestData } from "../../lib/requestData.tsx";
 import { RequestStatusBadge } from "../RequestStatus.tsx";
-import { Alert, Button, buttonCls, Field, inputCls, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Empty, Alert, Button, buttonCls, Field, inputCls, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * 要望の親子（docs/architecture.md の「大きい要望の分割」）: 親の指定・付け替え・外す、子の一覧と移動、自分の値と配下の集計、
@@ -87,20 +87,12 @@ export function Family({ ctx, data }: { ctx: AppCtx; data: RequestData }) {
           )}
         </div>
         {error && <Alert>{error}</Alert>}
-        {note && (
-          <p role="status" className="break-words text-base text-warn">
-            {note}
-          </p>
-        )}
+        {note && <Alert tone="warn" live="status">{note}</Alert>}
         {issues.map((i) => (
-          <p key={`${i.request}-${i.code}`} role="status" className="rounded-md bg-warn-soft px-3 py-2 break-words text-warn-strong ring-1 ring-warn-line">
-            親子の問題: {i.message}（request.md の parent を直すか、親を選び直してください）
-          </p>
+          <Alert key={`${i.request}-${i.code}`} tone="warn" live="status" box>親子の問題: {i.message}（request.md の parent を直すか、親を選び直してください）</Alert>
         ))}
         {doneAncestors.map((a) => (
-          <p key={a.id} role="status" className="rounded-md bg-warn-soft px-3 py-2 break-words text-warn-strong ring-1 ring-warn-line">
-            祖先の {a.title}（{a.id}）は完了済ですが、この要望はまだ終わっていません。再開するなら、その要望のステータスを「進行中」に戻してください。
-          </p>
+          <Alert key={a.id} tone="warn" live="status" box>祖先の {a.title}（{a.id}）は完了済ですが、この要望はまだ終わっていません。再開するなら、その要望のステータスを「進行中」に戻してください。</Alert>
         ))}
 
         {children.length > 0 && <ChildList ctx={ctx} data={data} />}
@@ -121,9 +113,7 @@ export function Family({ ctx, data }: { ctx: AppCtx; data: RequestData }) {
           <p className="text-base text-fg-4">全体の集計では各タスクを1回だけ数えます。子のタスクは親のボードには出ません（子の画面で見ます）。</p>
         )}
         {children.length > 0 && data.completion?.blocker && request.status !== "resolved" && request.status !== "done" && (
-          <p role="status" className="rounded-md bg-warn-soft px-3 py-2 break-words text-warn-strong ring-1 ring-warn-line">
-            対応済にできません: {data.completion.blocker}
-          </p>
+          <Alert tone="warn" live="status" box>対応済にできません: {data.completion.blocker}</Alert>
         )}
         {!!data.completion?.excluded.length && (
           <p className="text-base break-words text-fg-3">
@@ -135,7 +125,7 @@ export function Family({ ctx, data }: { ctx: AppCtx; data: RequestData }) {
             自分のタスクが無い親です。リリースノートでは「構造の要望」として収録の判定に入り、変更の記録は各子の要望から入ります。
           </p>
         )}
-        {!children.length && !ancestors.length && !issues.length && <p className="text-base text-fg-4">親も子もありません。大きい要望は Preflight の分割の案から子に分けられます。</p>}
+        {!children.length && !ancestors.length && !issues.length && <Empty plain>親も子もありません。大きい要望は Preflight の分割の案から子に分けられます。</Empty>}
       </div>
     </Section>
   );

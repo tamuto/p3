@@ -58,7 +58,7 @@ const components: Components = {
 
 export function Markdown({ text }: { text: string }) {
   return (
-    <div className="min-w-0 break-words">
+    <div data-markdown className="min-w-0 break-words">
       {/* URL はそのまま渡し、リンクにするかは a で決める（文字で出すときに元の値を見せるため） */}
       <ReactMarkdown remarkPlugins={[remarkGfm, htmlAsText]} components={components} urlTransform={(url) => url}>
         {text}

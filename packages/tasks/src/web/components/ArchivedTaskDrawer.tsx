@@ -10,7 +10,7 @@ import { TaskBlockPanel } from "./TaskBlock.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Outputs } from "./Outputs.tsx";
 import { EvidenceFilesPanel } from "../../features/requirements/web/EvidenceFiles.tsx";
-import { Badge, Button, Empty, Id, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Alert, Badge, Button, Empty, Id, Loading, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 /** 読めなかった理由。表示は最後に読めた内容のまま（無言で閉じたり空にしたりしない） */
 type Problem = { kind: "missing" | "unreadable" | "failed"; message: string };
@@ -94,7 +94,7 @@ export function ArchivedTaskDrawer({ ctx, rid, id: rawId, onClose }: { ctx: AppC
           </div>
         </div>
         {problem && (
-          <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-warn-soft px-5 py-2 text-warn-strong">
+          <Alert tone="warn" box className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-none! px-5!">
             <span className="min-w-0 break-words">
               {problem.message}
               {task ? "（表示は最後に読めた内容です）" : ""}
@@ -102,11 +102,11 @@ export function ArchivedTaskDrawer({ ctx, rid, id: rawId, onClose }: { ctx: AppC
             <Button variant="link" onClick={() => void load()}>
               もう一度読み込む
             </Button>
-          </div>
+          </Alert>
         )}
         <div className="flex-1 space-y-6 overflow-y-auto p-5">
           {!task ? (
-            loading ? <p className="text-fg-4">読み込み中…</p> : !problem && <Empty>表示できる内容がありません</Empty>
+            loading ? <Loading /> : !problem && <Empty>表示できる内容がありません</Empty>
           ) : (
             <Body ctx={ctx} task={task} rid={rid} />
           )}
@@ -119,7 +119,7 @@ export function ArchivedTaskDrawer({ ctx, rid, id: rawId, onClose }: { ctx: AppC
 function Body({ ctx, task, rid }: { ctx: AppCtx; task: ArchivedTask; rid: string }) {
   return (
     <>
-      <h2 className="text-lg font-semibold break-words">{task.title}</h2>
+      <Heading level={2} className="break-words">{task.title}</Heading>
       <p className="text-base text-fg-4">
         このタスクはアーカイブされています。進捗・対応済の判定・新しいレビューとリリースノートの材料には入りません。下の状態と最終更新はアーカイブする前の最後の値で、アーカイブした日時ではありません。
       </p>
@@ -133,25 +133,25 @@ function Body({ ctx, task, rid }: { ctx: AppCtx; task: ArchivedTask; rid: string
         {task.labels.length > 0 && <Item label="ラベル">{task.labels.join(", ")}</Item>}
         {task.areas.length > 0 && <Item label="影響領域">{task.areas.join(", ")}</Item>}
       </dl>
-      <Section title="本文">{task.body.trim() ? <Markdown text={task.body} /> : <p className="text-base text-fg-4">ありません</p>}</Section>
-      <Section title="変更の記録">{task.record?.trim() ? <Markdown text={task.record} /> : <p className="text-base text-fg-4">ありません</p>}</Section>
+      <Section level={3} title="本文">{task.body.trim() ? <Markdown text={task.body} /> : <Empty plain>ありません</Empty>}</Section>
+      <Section level={3} title="変更の記録">{task.record?.trim() ? <Markdown text={task.record} /> : <Empty plain>ありません</Empty>}</Section>
       {(task.block || task.blockHistory?.length || task.blockProblems?.length) && (
-        <Section title="止まっている理由（アーカイブしたときのまま）">
+        <Section level={3} title="止まっている理由（アーカイブしたときのまま）">
           <TaskBlockPanel task={task} readOnly />
         </Section>
       )}
-      <Section title="受け入れ基準と作業した側の証拠">
+      <Section level={3} title="受け入れ基準と作業した側の証拠">
         <AcceptanceView task={task} />
       </Section>
-      <Section title="証拠のファイル">
+      <Section level={3} title="証拠のファイル">
         <EvidenceFilesPanel task={task} readOnly />
       </Section>
-      <Section title="成果物">
-        {task.outputs.length || task.repoOutputs?.length ? <Outputs outputs={task.outputs} repoOutputs={task.repoOutputs} /> : <p className="text-base text-fg-4">ありません</p>}
+      <Section level={3} title="成果物">
+        {task.outputs.length || task.repoOutputs?.length ? <Outputs outputs={task.outputs} repoOutputs={task.repoOutputs} /> : <Empty plain>ありません</Empty>}
       </Section>
-      <Section title="保存された関係（アーカイブしたときのまま）">
+      <Section level={3} title="保存された関係（アーカイブしたときのまま）">
         {task.relations.length === 0 ? (
-          <p className="text-base text-fg-4">ありません</p>
+          <Empty plain>ありません</Empty>
         ) : (
           <ul className="space-y-1">
             {task.relations.map((r) => (

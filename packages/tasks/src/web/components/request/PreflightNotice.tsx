@@ -1,6 +1,6 @@
 import type { RunPulse } from "../../../shared/types.ts";
 import { runStateLabel } from "../../lib/preflightWatch.ts";
-import { Badge, Button } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Badge, Button } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * 最新の Preflight が表示中の run と違うときの知らせ（実行ボタン・履歴の選択の直下）。表示・入力・タスク案の詳細は変えず、
@@ -9,7 +9,7 @@ import { Badge, Button } from "@infodb/p3-shared/web/ui.tsx";
 export function PreflightNotice({ run, fresh, onOpen }: { run: RunPulse; fresh: boolean; onOpen: () => void }) {
   const state = runStateLabel(run);
   return (
-    <div role="status" aria-live="polite" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-info-soft p-4 ring-1 ring-info-line">
+    <Alert tone="info" live="status" aria-live="polite" box className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg! p-4!">
       <div className="min-w-0 flex-1 basis-64 space-y-1">
         <p className="font-medium">{fresh ? "新しい Preflight があります" : "表示中の評価は最新ではありません"}</p>
         <p className="flex flex-wrap items-center gap-2">
@@ -21,6 +21,6 @@ export function PreflightNotice({ run, fresh, onOpen }: { run: RunPulse; fresh: 
       <Button variant="primary" onClick={onOpen}>
         {fresh ? "新しい run を開く" : "最新の run を開く"}
       </Button>
-    </div>
+    </Alert>
   );
 }

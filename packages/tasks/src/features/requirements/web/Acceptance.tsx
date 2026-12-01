@@ -25,7 +25,7 @@ import type { Task } from "../../../shared/types.ts";
 import { api, failureOf } from "../../../web/lib/api.ts";
 import { fmtTime } from "../../../web/lib/format.ts";
 import { Markdown } from "../../../web/components/Markdown.tsx";
-import { Alert, Badge, Button, cx, Field, inputCls, type Tone } from "@infodb/p3-shared/web/ui.tsx";
+import { Empty, Alert, Badge, Button, cx, Field, inputCls, type Tone } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * 受け入れ基準と証拠の部品（shared/acceptance.ts の規則を使う）。
@@ -66,7 +66,7 @@ export function CriteriaRowsEditor({ rows, onChange, disabled, idPrefix = "crite
   };
   return (
     <div className="space-y-3">
-      {rows.length === 0 && <p className="text-base text-fg-4">受け入れ基準なし</p>}
+      {rows.length === 0 && <Empty plain>受け入れ基準なし</Empty>}
       <ol className="space-y-3">
         {rows.map((r, i) => (
           <li key={r.key} className="space-y-1">
@@ -121,7 +121,7 @@ export function CriteriaRowsEditor({ rows, onChange, disabled, idPrefix = "crite
       >
         項目を追加
       </Button>
-      {rowsInvalid(rows) && <p className="text-base text-danger">空の項目があります。文を書くか削除してください</p>}
+      {rowsInvalid(rows) && <Alert live="off">空の項目があります。文を書くか削除してください</Alert>}
     </div>
   );
 }
@@ -189,7 +189,7 @@ function EvidenceBody({ e }: { e: AcceptanceEvidence }) {
           <Markdown text={e.evidence} />
         </div>
       ) : (
-        <p className="text-base text-fg-4">（本文なし）</p>
+        <Empty plain>（本文なし）</Empty>
       )}
       <p className="text-base text-fg-4">
         {fmtTime(e.recordedAt)}
@@ -212,8 +212,8 @@ function CriterionItem({ id, text, state, evidence, staleFrom, children }: { id:
           <span className="text-base text-fg-4">結果</span>
           <Badge tone={STATE[state].tone}>{STATE[state].label}</Badge>
         </p>
-        {staleFrom !== undefined && <p className="text-base break-words text-warn">記録したときの基準: {staleFrom}</p>}
-        {evidence ? <EvidenceBody e={evidence} /> : <p className="text-base text-fg-4">確認の材料がありません</p>}
+        {staleFrom !== undefined && <Alert tone="warn" live="off">記録したときの基準: {staleFrom}</Alert>}
+        {evidence ? <EvidenceBody e={evidence} /> : <Empty plain>確認の材料がありません</Empty>}
         {children}
       </div>
     </li>
@@ -223,7 +223,7 @@ function CriterionItem({ id, text, state, evidence, staleFrom, children }: { id:
 /** 基準と証拠・不足を読むだけ（アーカイブの詳細） */
 export function AcceptanceView({ task }: { task: Task }) {
   const acc = acceptanceStatus(task);
-  if (!acc) return <p className="text-base text-fg-4">受け入れ基準なし</p>;
+  if (!acc) return <Empty plain>受け入れ基準なし</Empty>;
   return (
     <div className="space-y-2">
       <p className="text-base text-fg-4">証拠は作業した側の申告です（{metSummary(acc)}）</p>
@@ -236,7 +236,7 @@ export function AcceptanceView({ task }: { task: Task }) {
           <CriterionItem key={`orphan-${e.criterionId}`} id={e.criterionId} text={`（基準は消されています）${e.criterionText}`} state={e.result} evidence={e} />
         ))}
       </ul>
-      {acc.shortfalls.length > 0 && <p className="text-base text-warn">{shortfallSummary(acc)}</p>}
+      {acc.shortfalls.length > 0 && <Alert tone="warn" live="off">{shortfallSummary(acc)}</Alert>}
     </div>
   );
 }
@@ -406,11 +406,7 @@ export function AcceptancePanel({
 
   const notice = editing && (
     <>
-      {external && !conflict && (
-        <p role="status" className="text-base text-warn">
-          編集中に他で更新されました（rev {task.rev}）。このまま保存すると競合になります。
-        </p>
-      )}
+      {external && !conflict && <Alert tone="warn" live="status">編集中に他で更新されました（rev {task.rev}）。このまま保存すると競合になります。</Alert>}
       {error && (
         <Alert className="flex flex-wrap items-center gap-2">
           <span className="min-w-0 break-words">{error}</span>
@@ -475,7 +471,7 @@ export function AcceptancePanel({
             <textarea rows={4} className={`${inputCls} font-mono`} value={editing.text} disabled={busy} onChange={(e) => setEditing({ ...editing, text: e.target.value })} />
           </Field>
         )}
-        {editing.result === "met" && !editing.text.trim() && <p className="text-base text-danger">満たしたときは証拠を書いてください</p>}
+        {editing.result === "met" && !editing.text.trim() && <Alert live="off">満たしたときは証拠を書いてください</Alert>}
         {editing.result !== "" && <BasisEditor value={editing.basis} result={editing.result} disabled={busy} idPrefix={`basis-${task.id}-${id}`} onChange={(basis) => setEditing({ ...editing, basis })} />}
         {notice}
         {actions(editing.result === "" ? "証拠を消す" : "証拠を保存")}
@@ -500,7 +496,7 @@ export function AcceptancePanel({
       {acc ? (
         <p className="text-base text-fg-4">証拠と根拠は作業した側の申告です。人は要望を完了済にするときに内容を確かめます（{metSummary(acc)}）</p>
       ) : (
-        <p className="text-base text-fg-4">受け入れ基準なし</p>
+        <Empty plain>受け入れ基準なし</Empty>
       )}
       {acc && <Problems acc={acc} />}
       {acc && (
@@ -523,7 +519,7 @@ export function AcceptancePanel({
           ))}
         </ul>
       )}
-      {!editing && error && <p className="text-base text-danger">{error}</p>}
+      {!editing && error && <Alert live="off">{error}</Alert>}
       <Button className="text-base" disabled={locked || !!editing} onClick={() => start({ kind: "criteria", baseRev: task.rev, base: task.acceptanceCriteria ?? [], rows: rowsOf(task.acceptanceCriteria) })}>
         {task.acceptanceCriteria?.length ? "基準を編集" : "基準を足す"}
       </Button>
@@ -567,7 +563,7 @@ function BasisEditor({ value, result, disabled, idPrefix, onChange }: { value: B
           {text("target", "対象（必須）", "参照先とコミット（例: app:3f2a1c0）。未コミットならそう書きます")}
         </>
       )}
-      {missing && <p className="text-base text-danger">{missing}</p>}
+      {missing && <Alert live="off">{missing}</Alert>}
     </div>
   );
 }

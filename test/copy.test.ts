@@ -38,6 +38,6 @@ describe("要望 ID のコピー", () => {
     const html = renderToStaticMarkup(createElement(RequestIdCopy, { id: "261011-7av02" }));
     expect(html).toContain(">261011-7av02</span>");
     expect(html).toMatch(/<button type="button" aria-label="要望 ID をコピー"[^>]*><svg aria-hidden="true"[^]*<\/svg>コピー<\/button>/);
-    expect(html).toMatch(/<span role="status"[^>]*><\/span>/);
+    expect(html).toMatch(/<div role="status"[^>]*><\/div>/);
   });
 });

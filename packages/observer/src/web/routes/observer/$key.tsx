@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Empty, Field, inputCls, Loading, linkCls, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Alert, Badge, Button, Empty, Field, inputCls, Loading, linkCls, Section } from "@infodb/p3-shared/web/ui.tsx";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { formatGuide, formatValue, METRIC_AGGREGATE_LABEL, METRIC_TYPE_LABEL, parseValueText, type MetricKey, type MetricValue } from "../../../shared/metric.ts";
@@ -40,10 +40,10 @@ function KeyDetail() {
       {load.kind === "ok" && (
         <>
           <div className="space-y-1">
-            <h1 className="flex flex-wrap items-center gap-3 text-2xl font-bold">
+            <Heading level={1} className="flex flex-wrap items-center gap-3">
               {load.value.key.name}
               {load.value.key.system && <Badge>システム</Badge>}
-            </h1>
+            </Heading>
             <p className="font-mono break-all text-fg-3">{load.value.key.key}</p>
           </div>
           {error && <Alert box>{error}</Alert>}

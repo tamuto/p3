@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { type ProposedTask, type Request } from "../../../shared/types.ts";
-import { Badge, Button, buttonCls, cx, inputCls, Empty, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Badge, Button, buttonCls, cx, inlineInputCls, inputCls, Empty, Section } from "@infodb/p3-shared/web/ui.tsx";
 import { api, ApiError, type RunInfo } from "../../lib/api.ts";
 import { type AppCtx } from "../../lib/appCtx.ts";
 import { draftAnchor, uiShortage } from "../../lib/uiMaterials.ts";
@@ -284,11 +284,7 @@ export function Drafts({
           </div>
         ))}
       </div>
-      {!done && uiShortage(run) && (
-        <p role="status" className="rounded-md bg-warn-soft px-3 py-2 text-base text-warn-strong ring-1 ring-warn-line">
-          {uiShortage(run)}
-        </p>
-      )}
+      {!done && uiShortage(run) && <Alert tone="warn" live="status" box>{uiShortage(run)}</Alert>}
       <div className="flex flex-wrap items-center gap-3 pt-2">
         {done ? (
           <p className="flex flex-wrap items-center gap-2 text-ok">
@@ -307,7 +303,7 @@ export function Drafts({
             </span>
           </>
         )}
-        {error && <span className="text-danger">{error}</span>}
+        {error && <Alert live="off">{error}</Alert>}
       </div>
       <DraftDetail
         dialog={dialog}
@@ -353,10 +349,10 @@ function TitleField({
         value={done ? title : draft.value}
         onChange={(e) => onEdit(e.target.value)}
         onBlur={onSave}
-        className="w-full resize-none rounded bg-transparent px-1 leading-snug font-medium hover:ring-1 hover:ring-line focus:ring-2 focus:ring-accent-solid focus:outline-none"
+        className={cx(inlineInputCls, "font-medium")}
       />
       {!done && conflict && (
-        <div role="status" className="space-y-1 rounded-md bg-warn-soft px-2 py-1.5 text-base text-warn-strong">
+        <Alert tone="warn" live="status" box className="space-y-1 px-2! py-1.5!">
           <p>編集中に題が他で変わりました。入力はそのままです（このままでは保存しません）。</p>
           <p className="break-words">
             最新の題: <span className="font-medium">{draft.external}</span>
@@ -364,11 +360,11 @@ function TitleField({
           <Button className="text-base" onClick={onDiscard}>
             入力を捨てて最新にする
           </Button>
-        </div>
+        </Alert>
       )}
       {!done && !conflict && draft.saving !== null && <p className="text-base text-fg-4">保存中…</p>}
       {!done && !conflict && draft.error && (
-        <p role="status" className="flex flex-wrap items-center gap-2 text-base text-danger">
+        <Alert live="status" className="flex flex-wrap items-center gap-2">
           {draft.error}
           <Button className="text-base" onClick={onSave}>
             もう一度保存
@@ -376,7 +372,7 @@ function TitleField({
           <Button variant="cancel" className="text-base" onClick={onDiscard}>
             入力を捨てる
           </Button>
-        </p>
+        </Alert>
       )}
     </div>
   );

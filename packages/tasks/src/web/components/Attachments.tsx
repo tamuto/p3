@@ -108,7 +108,7 @@ export function AttachmentsPanel({ requestId, tick }: { requestId: string; tick:
           </ul>
         )}
         {unsent.length > 0 && (
-          <Alert box warn className="space-y-2">
+          <Alert box tone="warn" className="space-y-2">
             <p className="font-medium">作成時に添付できなかったファイルがあります（要望は作成済みです）</p>
             <ul className="space-y-1.5">
               {unsent.map((p) => (
@@ -126,13 +126,11 @@ export function AttachmentsPanel({ requestId, tick }: { requestId: string; tick:
                 </li>
               ))}
             </ul>
-            <p className="text-warn-strong">この一覧はページを再読み込みすると消えます。そのときは下の欄から選び直してください</p>
+            <p>この一覧はページを再読み込みすると消えます。そのときは下の欄から選び直してください</p>
           </Alert>
         )}
         {list?.invalid.map((i) => (
-          <p key={i.id} className="text-base text-danger">
-            読めない添付: {i.id}（{i.error}）
-          </p>
+          <Alert key={i.id} live="off">読めない添付: {i.id}（{i.error}）</Alert>
         ))}
         <div className="flex flex-wrap items-end gap-2">
           <div className="flex w-full min-w-0 flex-col gap-1 text-base sm:w-auto">
@@ -158,7 +156,7 @@ export function AttachmentsPanel({ requestId, tick }: { requestId: string; tick:
           </Button>
         </div>
         {form.error && <Alert>添付できませんでした: {form.error}（入力は残しています。直してもう一度押してください）</Alert>}
-        {loadError && <p className="text-base text-danger">{loadError}</p>}
+        {loadError && <Alert live="off">{loadError}</Alert>}
       </div>
     </Section>
   );
@@ -194,7 +192,7 @@ export function NewAttachments({
                   外す
                 </Button>
               </div>
-              {check.items[i] && <p className="text-base text-danger">{check.items[i]}</p>}
+              {check.items[i] && <Alert live="off">{check.items[i]}</Alert>}
               <div className="flex flex-wrap gap-2">
                 <input className={`${inputCls} min-w-0 flex-1`} aria-label={`${p.file.name} の説明`} placeholder="説明（例: 今の一覧画面）" value={p.description} onChange={(e) => update(p.key, { description: e.target.value })} />
                 <input className={`${inputCls} min-w-0 flex-1`} aria-label={`${p.file.name} の出典`} placeholder="出典（例: 本番の画面）" value={p.source} onChange={(e) => update(p.key, { source: e.target.value })} />
@@ -203,7 +201,7 @@ export function NewAttachments({
           ))}
         </ul>
       )}
-      {check.total && <p className="text-base text-danger">{check.total}</p>}
+      {check.total && <Alert live="off">{check.total}</Alert>}
       <FilePicker
         label={items.length ? "ファイルを追加" : "ファイルを選ぶ（複数可）"}
         multiple

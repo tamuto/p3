@@ -2,7 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { NewAttachments } from "../../components/Attachments.tsx";
 import { TagInput } from "../../components/TagInput.tsx";
-import { Alert, Button, Field, inputCls, linkCls } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Alert, Button, Field, inputCls, linkCls } from "@infodb/p3-shared/web/ui.tsx";
 import { addTag } from "../../../shared/tags.ts";
 import { api } from "../../lib/api.ts";
 import { useUnsaved } from "../../lib/unsaved.ts";
@@ -68,7 +68,7 @@ function NewRequest() {
       <Link to="/" className={linkCls}>
         ← 進捗
       </Link>
-      <h1 className="text-2xl font-bold">新しい要望</h1>
+      <Heading level={1}>新しい要望</Heading>
       <p className="text-fg-3">要望はプロジェクトで行う作業の単位です。要望ごとにフォルダが作られ、Preflight で生まれたタスクはすべてその中に置かれます。</p>
       {error && <Alert box>{error}</Alert>}
       <Field label="タイトル">

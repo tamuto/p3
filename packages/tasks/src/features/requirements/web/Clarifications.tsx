@@ -3,7 +3,7 @@ import { ANSWER_STATE_LABEL, clarificationStates, type AnswerState, type Clarifi
 import type { Request } from "../../../shared/types.ts";
 import { api, failureOf, saveErrorText, type RunInfo } from "../../../web/lib/api.ts";
 import { useUnsaved } from "../../../web/lib/unsaved.ts";
-import { Alert, Badge, Button, inputCls, type Tone } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Alert, Badge, Button, inputCls, type Tone } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * Preflight の確認事項（clarify の構造化した確認事項）のカードと回答欄。確認先・質問・対象・必要な根拠・判断への影響・元の run と ID・
@@ -49,7 +49,7 @@ export function Clarifications({
   return (
     <section className="min-w-0 space-y-3" aria-label="確認事項と回答">
       <div className="flex min-w-0 flex-wrap items-baseline gap-2">
-        <h3 className="font-semibold">確認事項と回答</h3>
+        <Heading level={2}>確認事項と回答</Heading>
         <span className="text-base text-fg-4">
           {run.id} の確認事項{latest ? "" : "（過去の評価の質問です。回答は今の要望に残ります）"}
         </span>
@@ -58,9 +58,7 @@ export function Clarifications({
         回答は要望に残し、過去の評価は書き換えません。回答を保存しても評価は自動で始まりません。保存した後に「保存した内容で再評価」してください。
       </p>
       {problems.map((p) => (
-        <Alert key={p}>
-          読めない確認事項: {p}
-        </Alert>
+        <Alert key={p}>読めない確認事項: {p}</Alert>
       ))}
       <ul className="grid min-w-0 gap-3 lg:grid-cols-2">
         {items.map((i) => (
@@ -84,7 +82,7 @@ export function Clarifications({
           <Button variant="primary" disabled={!canRerun || anyDirty} onClick={onRerun}>
             保存した内容で再評価
           </Button>
-          {anyDirty && <span className="text-base text-warn">未保存の回答があります。保存するか取消してから再評価してください</span>}
+          {anyDirty && <Alert tone="warn" live="off">未保存の回答があります。保存するか取消してから再評価してください</Alert>}
         </div>
       )}
     </section>
@@ -205,7 +203,7 @@ function ClarificationCard({
               <input id={fid("on")} type="date" className={inputCls} value={f.on} disabled={busy} onChange={(e) => setF({ ...f, on: e.target.value })} />
             </div>
           </div>
-          {dirty && <p className="text-base text-warn">未保存の回答があります</p>}
+          {dirty && <Alert tone="warn" live="off">未保存の回答があります</Alert>}
           {error && <Alert>{error}</Alert>}
           <div className="flex flex-wrap gap-2">
             <Button variant="primary" disabled={busy || !f.answer.trim()} onClick={() => void save()}>

@@ -173,9 +173,7 @@ export function ChildDrafts({
         <p className="text-base text-fg-4">
           {SPLIT_HINT_TASKS} タスク以上は分けるかを検討する目安です。小さい変更ではフロントエンドとバックエンドを一緒に扱います。
         </p>
-        <p className="rounded-md bg-warn-soft px-3 py-2 text-base text-warn-strong ring-1 ring-warn-line">
-          親の既存のタスク・履歴・添付は親に残ります（重なりは各案に出ます）。子を作っても、子の Preflight はまだ実行されません。
-        </p>
+        <Alert tone="warn" live="off" box>親の既存のタスク・履歴・添付は親に残ります（重なりは各案に出ます）。子を作っても、子の Preflight はまだ実行されません。</Alert>
       </div>
 
       <ul className="space-y-3">
@@ -221,11 +219,7 @@ export function ChildDrafts({
                       onChange={(ev) => setEdits({ ...edits, [c.key]: { ...e, description: ev.target.value } })}
                     />
                   </label>
-                  {conflict && (
-                    <p role="status" className="rounded-md bg-warn-soft px-2 py-1.5 text-base break-words text-warn-strong">
-                      編集中に題が他で変わりました（最新: {c.title}）。入力はそのままです。このままでは保存しません。
-                    </p>
-                  )}
+                  {conflict && <Alert tone="warn" live="status" box className="px-2! py-1.5!">編集中に題が他で変わりました（最新: {c.title}）。入力はそのままです。このままでは保存しません。</Alert>}
                   <div className="flex flex-wrap gap-2">
                     <Button variant="primary" disabled={conflict || saving === c.key || !editDirty(e, c)} onClick={() => void saveEdit(c)}>
                       {saving === c.key ? "保存中…" : "変更を保存"}
@@ -255,18 +249,18 @@ export function ChildDrafts({
       </ul>
 
       {!!preview?.problems?.length && (
-        <div role="status" className="space-y-1 rounded-md bg-warn-soft px-3 py-2 text-base text-warn-strong ring-1 ring-warn-line">
+        <Alert tone="warn" live="status" box className="space-y-1">
           <p className="font-medium">子の案に問題があります（採用しません）</p>
           <ul className="list-disc pl-5 break-words">
             {preview.problems.map((p) => (
               <li key={p}>{p}</li>
             ))}
           </ul>
-        </div>
+        </Alert>
       )}
 
       {(result || created.length > 0) && (
-        <div role="status" className="space-y-2 rounded-md bg-ok-soft px-3 py-2">
+        <Alert tone="ok" live="status" box className="space-y-2">
           {result && <p className="break-words">{adoptionSummary(result)}</p>}
           {!result && run.adoption?.done && <p>この評価から子の要望を作成しました。子ごとに Preflight を実行してください。</p>}
           <ul className="space-y-1">
@@ -285,7 +279,7 @@ export function ChildDrafts({
               {f.key}: {f.error}
             </p>
           ))}
-        </div>
+        </Alert>
       )}
 
       {!run.adoption?.done && (

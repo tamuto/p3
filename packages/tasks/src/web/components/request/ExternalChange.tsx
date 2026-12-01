@@ -1,4 +1,4 @@
-import { Button } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Button } from "@infodb/p3-shared/web/ui.tsx";
 import { isDirty, type Draft } from "../../lib/draft.ts";
 
 /** 編集中に他で変わったことの知らせ（要望のタイトル・タグ・本文で共通） */
@@ -19,12 +19,12 @@ export function ExternalChange<V>({
 }) {
   if (!draft.external || !isDirty(draft, eq)) return null;
   return (
-    <p role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-warn-soft px-3 py-2 text-base text-warn-strong">
+    <Alert tone="warn" live="status" box className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <span className="min-w-0 break-words">
         編集中に{label}が他で変わりました（rev {draft.external.rev}: 「{show(draft.external.value)}」）。このまま保存すると競合になります。
       </span>
       <Button onClick={onDiscard}>入力を捨てて最新にする</Button>
-    </p>
+    </Alert>
   );
 }
 

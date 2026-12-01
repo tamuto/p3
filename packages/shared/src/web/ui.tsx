@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
@@ -71,6 +71,7 @@ const tones = {
   amber: "bg-warn-soft text-warn-strong ring-warn-line",
   rose: "bg-danger-soft text-danger ring-danger-line",
   violet: "bg-special-soft text-special ring-special-line",
+  sky: "bg-info-soft text-info ring-info-line",
 };
 export type Tone = keyof typeof tones;
 
@@ -132,11 +133,27 @@ export function CheckGroup({ label, options, value, onChange, hint, error, empty
 export const inputCls =
   "w-full rounded-md border-0 bg-surface px-2.5 py-1.5 text-base ring-1 ring-line-strong ring-inset focus:ring-2 focus:ring-accent-solid focus:outline-none aria-[invalid=true]:ring-danger-solid disabled:opacity-50";
 
-export function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
+/** その場で直す入力欄（案の題など）。ふだんは文字に見せ、触れると線、フォーカスで inputCls と同じ枠を出す */
+export const inlineInputCls = "w-full resize-none rounded bg-transparent px-1 leading-snug hover:ring-1 hover:ring-line focus:ring-2 focus:ring-accent-solid focus:outline-none";
+
+/** 見出しの見た目（[ページ h1, 区切り h2, 小見出し h3]。h4 は h3 と同じ） */
+const headingCls = ["text-2xl font-bold", "text-lg font-semibold", "font-semibold", "font-semibold"];
+
+/**
+ * 見出し（docs/development.md「画面の共通部品」）。level は階層（h1 ページ / h2 節・引き出しやパネルの題 / h3 その中の小見出し）で、
+ * 見た目も level で決まる（大きさを className で変えない）。階層を飛ばさない
+ */
+export function Heading({ level, className, ...p }: HTMLAttributes<HTMLHeadingElement> & { level: 1 | 2 | 3 | 4 }) {
+  const H = `h${level}` as "h1";
+  return <H {...p} className={cx(headingCls[level - 1], className)} />;
+}
+
+/** 見出しつきの節。level は置く場所の階層（ページの直下は 2、引き出し・パネルの題の下は 3） */
+export function Section({ title, children, aside, level = 2 }: { title: string; children: ReactNode; aside?: ReactNode; level?: 2 | 3 }) {
   return (
     <section className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <h3 className="text-lg font-semibold text-fg">{title}</h3>
+        <Heading level={level} className="text-fg">{title}</Heading>
         {aside}
       </div>
       {children}
@@ -155,19 +172,29 @@ export function Meter({ value, tone }: { value: number; tone: "emerald" | "amber
 
 export const scoreTone = (v: number) => (v >= 70 ? "emerald" : v >= 45 ? "amber" : "rose");
 
-export function Empty({ children }: { children: ReactNode }) {
-  return <p className="rounded-md border border-dashed border-line-strong p-4 text-center text-fg-4">{children}</p>;
+/** 空の表示（「ありません」など）。plain は枠なし（節の中・狭い場所） */
+export function Empty({ children, plain, className }: { children: ReactNode; plain?: boolean; className?: string }) {
+  return <p className={cx("text-base text-fg-4", !plain && "rounded-md border border-dashed border-line-strong p-4 text-center", className)}>{children}</p>;
 }
 
-/** 失敗・注意の知らせ（支援技術にも伝える）。box は枠の中に、warn は注意の色で出す。中に一覧なども置ける */
-export function Alert({ children, box, warn, className }: { children: ReactNode; box?: boolean; warn?: boolean; className?: string }) {
-  const tone = warn ? "text-warn-strong" : box ? "text-danger-strong" : "text-danger";
-  const frame = box && cx("rounded-md px-3 py-2", warn ? "bg-warn-soft" : "bg-danger-soft");
-  return (
-    <div role="alert" className={cx("text-base break-words whitespace-pre-wrap", tone, frame, className)}>
-      {children}
-    </div>
-  );
+/** 知らせの色の種類（[枠なしの文字, 枠ありの塗り・文字・線]） */
+const alertTones = {
+  danger: ["text-danger", "bg-danger-soft text-danger-strong ring-danger-line"],
+  warn: ["text-warn", "bg-warn-soft text-warn-strong ring-warn-line"],
+  info: ["text-info", "bg-info-soft text-fg ring-info-line"],
+  ok: ["text-ok", "bg-ok-soft text-fg ring-ok-line"],
+  plain: ["text-fg-3", "bg-surface-2 text-fg ring-line-strong"],
+};
+export type AlertTone = keyof typeof alertTones;
+
+/**
+ * 知らせ（docs/development.md「画面の共通部品」）。tone は 誤り danger（既定）/ 注意 warn / お知らせ info / 成功 ok / 控えめ plain、
+ * live は読み上げ方で すぐ alert（既定）/ 控えめ status / 読み上げない off（中に別の知らせを入れるとき・常に出ている表示）。
+ * box は枠の中に出す（引き出しの上の帯は className="rounded-none! px-5!"）。中にボタンや一覧も置ける（並べ方は className で足す）
+ */
+export function Alert({ tone = "danger", live = "alert", box, className, ...p }: HTMLAttributes<HTMLDivElement> & { tone?: AlertTone; live?: "alert" | "status" | "off"; box?: boolean }) {
+  const t = alertTones[tone];
+  return <div role={live === "off" ? undefined : live} {...p} className={cx("text-base break-words whitespace-pre-wrap", box ? cx("rounded-md px-3 py-2 ring-1 ring-inset", t[1]) : t[0], className)} />;
 }
 
 /** 読み込み中の表示 */

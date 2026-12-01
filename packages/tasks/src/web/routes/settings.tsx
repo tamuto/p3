@@ -5,7 +5,7 @@ import { ChatGptPanel } from "../components/ChatGptPanel.tsx";
 import { ReposPanel } from "../../features/settings/web/ReposPanel.tsx";
 import { QualityPanel } from "../../features/quality/web/QualityPanel.tsx";
 import { ThemePanel } from "../../features/settings/web/ThemePanel.tsx";
-import { Button, cx, Field, inputCls, Section, TabPanel, Tabs } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Alert, Button, cx, Field, inputCls, Section, TabPanel, Tabs } from "@infodb/p3-shared/web/ui.tsx";
 import { api, saveErrorText } from "../lib/api.ts";
 import { useAppCtx } from "../lib/appCtx.ts";
 import { useUnsaved } from "../lib/unsaved.ts";
@@ -80,7 +80,7 @@ function SettingsPage() {
     // ブラウザの幅をそのまま使う（ほかの画面と同じ）。狭い画面では左右の余白を縮める
     <div className={cx("w-full space-y-6 px-4 pt-6 sm:px-6 lg:px-8 lg:pt-8", tab === "project" ? "pb-24" : "pb-10")}>
       <header className="space-y-4">
-        <h1 className="text-2xl font-bold">設定</h1>
+        <Heading level={1}>設定</Heading>
         <Tabs tabs={SETTINGS_TABS} tab={tab} unsaved={unsaved} label="設定の分類" prefix="settings" onSelect={(t) => void navigate({ search: (prev) => ({ ...prev, tab: t }), replace: true })} />
       </header>
 
@@ -150,13 +150,9 @@ function SettingsPage() {
             <Button variant="cancel" disabled={!dirty} onClick={() => (setDraft(basicOf(ctx.info.project)), setDirty(false), setMsg(null))}>
               元に戻す
             </Button>
-            {msg && <span className={cx(msg.ok ? "text-ok" : "text-danger")}>{msg.text}</span>}
+            {msg && <Alert tone={msg.ok ? "ok" : "danger"} live="off">{msg.text}</Alert>}
             {dirty && !msg && !changedElsewhere && <span className="text-fg-4">未保存の変更があります</span>}
-            {changedElsewhere && !msg && (
-              <span role="status" className="text-warn">
-                編集中に設定が他で変わりました。保存するとこの画面の内容で上書きします（最新を見るには「元に戻す」）
-              </span>
-            )}
+            {changedElsewhere && !msg && <Alert tone="warn" live="status">編集中に設定が他で変わりました。保存するとこの画面の内容で上書きします（最新を見るには「元に戻す」）</Alert>}
           </div>
         </div>
       )}

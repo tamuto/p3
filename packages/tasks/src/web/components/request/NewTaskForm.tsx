@@ -4,7 +4,7 @@ import { DIRECT_TASK_NOTE } from "../../../shared/directTask.ts";
 import { defaultRepo, NO_REPO, repoChoices } from "../../../shared/workTarget.ts";
 import { api } from "../../lib/api.ts";
 import { useUnsaved } from "../../lib/unsaved.ts";
-import { Alert, Button, Field, inputCls } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Alert, Button, Field, inputCls } from "@infodb/p3-shared/web/ui.tsx";
 import { CriteriaRowsEditor, rowsInvalid, type CriterionRow } from "../../../features/requirements/web/Acceptance.tsx";
 import { standardsFor } from "../../../features/quality/shared/quality.ts";
 
@@ -106,9 +106,7 @@ export function NewTaskForm({
     >
       <form onSubmit={(e) => void submit(e)} className="flex max-h-[90vh] flex-col">
         <div className="border-b border-line p-3 sm:p-4">
-          <h2 id="new-task-title" className="font-semibold">
-            タスクを追加（Preflight を通さない）
-          </h2>
+          <Heading level={2} id="new-task-title">タスクを追加（Preflight を通さない）</Heading>
           <p className="mt-1 text-base text-fg-4">{DIRECT_TASK_NOTE}</p>
         </div>
         <div className="min-h-0 space-y-3 overflow-y-auto p-3 sm:p-4">

@@ -10,7 +10,7 @@ import {
   sortMaterials,
   uiStatusView,
 } from "../lib/uiMaterials.ts";
-import { Badge, Button, buttonCls, Empty, ImageZoom, PlainButton, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Badge, Button, buttonCls, Empty, ImageZoom, PlainButton, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * 画面資料（その run の ui/）。提案・現状（添付）・仕様書から を分けて見せ、対象のタスク案へ移れる。
@@ -25,11 +25,7 @@ export function UiMaterialsPanel({ requestId, run }: { requestId: string; run: P
     <Section title="画面資料" aside={<Badge tone={view.tone}>{view.label}</Badge>}>
       <div className="space-y-3">
         {view.message && <p className="break-words text-base text-fg-3">{view.message}</p>}
-        {run.ui?.verdictAdjusted && (
-          <p className="rounded-md bg-warn-soft px-3 py-2 text-base text-warn-strong">
-            必要な画面イメージが足りないので、判定を go から clarify にしました
-          </p>
-        )}
+        {run.ui?.verdictAdjusted && <Alert tone="warn" live="off" box>必要な画面イメージが足りないので、判定を go から clarify にしました</Alert>}
         {items.length > 0 ? (
           <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {items.map((m) => (
@@ -60,10 +56,10 @@ export function UiMaterialsPanel({ requestId, run }: { requestId: string; run: P
                   {m.source && <p className="break-words text-fg-4">出典: {m.source}</p>}
                   {m.assumptions.length > 0 && <p className="break-words text-fg-4">前提: {m.assumptions.join(" / ")}</p>}
                   {m.rendered && (
-                    <p className="text-warn">
+                    <Alert tone="warn" live="off">
                       P3 が原稿から描いた画像です（Codex は画像を見ていません。読めるかを確かめてください）
                       {m.rendered.clipped ? "。縦に長いので上から切っています" : ""}
-                    </p>
+                    </Alert>
                   )}
                   {m.kind === "proposal" && <p className="text-fg-4">提案のイメージです（今の画面ではありません）</p>}
                   <div className="mt-auto flex flex-wrap gap-2 pt-1">

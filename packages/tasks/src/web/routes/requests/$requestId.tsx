@@ -2,7 +2,7 @@ import { createFileRoute, Link, Outlet, useNavigate } from "@tanstack/react-rout
 import { RequestIdCopy } from "../../components/RequestIdCopy.tsx";
 import { ArchivedTaskDrawer } from "../../components/ArchivedTaskDrawer.tsx";
 import { TaskDrawer } from "../../components/TaskDrawer.tsx";
-import { Alert, Button, Empty } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Alert, Button, Empty } from "@infodb/p3-shared/web/ui.tsx";
 import { useAppCtx } from "../../lib/appCtx.ts";
 import { RequestDataProvider, useRequestData } from "../../lib/requestData.tsx";
 import { optionalString } from "../../lib/search.ts";
@@ -67,7 +67,7 @@ function RequestFrame() {
         )}
         <RequestIdCopy id={request.id} />
         <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="min-w-0 text-xl font-bold break-words">{request.title}</h1>
+          <Heading level={1} className="min-w-0 break-words">{request.title}</Heading>
           {tasks.length > 0 && (
             <span className="text-base whitespace-nowrap text-fg-4">
               タスク {finished}/{tasks.length} 完了
@@ -85,7 +85,7 @@ function RequestFrame() {
           </Alert>
         )}
         {data.loadError && !data.gone && (
-          <Alert box warn className="mt-2">
+          <Alert box tone="warn" className="mt-2">
             最新の内容を読み込めませんでした（表示は前の内容のまま）: {data.loadError}{" "}
             <Button variant="link" onClick={() => data.reload()}>
               もう一度読み込む

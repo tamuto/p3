@@ -21,7 +21,7 @@ import {
   syncNote,
   type NoteDraft,
 } from "./lib/releaseNoteDraft.ts";
-import { Alert, Button, buttonCls, cx, inputCls } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Alert, Button, buttonCls, cx, inputCls } from "@infodb/p3-shared/web/ui.tsx";
 import { MaterialView, Warnings } from "./MaterialView.tsx";
 import { CompleteRequests } from "./CompleteRequests.tsx";
 import { useUnsaved } from "../../../web/lib/unsaved.ts";
@@ -84,7 +84,7 @@ export function ReleaseNotePanel({ milestone, onDirtyChange }: { milestone: stri
   if (!detail || !draft)
     return loadError ? (
       <div className="space-y-2">
-        <p className="text-danger">読み込めませんでした: {loadError}</p>
+        <Alert live="off">読み込めませんでした: {loadError}</Alert>
         <Button onClick={() => void load()}>もう一度読み込む</Button>
       </div>
     ) : (
@@ -133,20 +133,14 @@ export function ReleaseNotePanel({ milestone, onDirtyChange }: { milestone: stri
   return (
     <div className="min-w-0 space-y-6">
       <header className="space-y-1">
-        <h2 className="text-xl font-semibold break-words">
-          {m.title} <span className="font-mono text-base text-fg-4">{m.id}</span>
-        </h2>
+        <Heading level={2} className="break-words">{m.title} <span className="font-mono text-base text-fg-4">{m.id}</span></Heading>
         <p className="text-fg-4">
           {m.due ? `期限 ${m.due}・` : ""}
           {m.done ? "リリース済み" : "未リリース"}・
           {detail.note ? `保存済み（${fmtTime(detail.note.updatedAt)}${detail.note.updatedBy ? ` · ${detail.note.updatedBy}` : ""}）` : detail.noteError ? "ノートを読めません" : "ノートなし"}
         </p>
-        {detail.materialChanged && (
-          <p role="status" className="text-base text-warn">
-            ⚠ 保存のあとで要望・タスクが変わっています。本文は自動では変えていません。必要なら生成し直して確かめてから保存してください。
-          </p>
-        )}
-        {loadError && <p className="text-base text-danger">取り直せませんでした（表示は前の内容のまま）: {loadError}</p>}
+        {detail.materialChanged && <Alert tone="warn" live="status">⚠ 保存のあとで要望・タスクが変わっています。本文は自動では変えていません。必要なら生成し直して確かめてから保存してください。</Alert>}
+        {loadError && <Alert live="off">取り直せませんでした（表示は前の内容のまま）: {loadError}</Alert>}
       </header>
 
       <div className="space-y-3">
@@ -208,9 +202,7 @@ function GenerationView({
   const stale = !!gen && gen.materialHash !== currentHash;
   return (
     <section aria-labelledby="rn-gen" className="min-w-0 space-y-3 rounded-lg border border-line p-4">
-      <h3 id="rn-gen" className="text-lg font-semibold">
-        機能の要約（案）
-      </h3>
+      <Heading level={3} id="rn-gen">機能の要約（案）</Heading>
       <p className="text-base text-fg-4">
         収録する要望のタスクの変更の記録から Codex が要約します。保存はされず、編集欄にも勝手には入りません。
         生成せずに、本文を手で書いて保存することもできます（Docker や ChatGPT の接続は要りません）。
@@ -225,7 +217,7 @@ function GenerationView({
               生成しています…（編集欄の入力はそのままです）
             </p>
           )}
-          {gen.status === "failed" && <Alert box>生成できませんでした（{FAILURE_LABEL[gen.failure ?? "error"]}）: {gen.error}</Alert>}
+          {gen.status === "failed" && <Alert live="off" box>生成できませんでした（{FAILURE_LABEL[gen.failure ?? "error"]}）: {gen.error}</Alert>}
           {gen.status === "failed" && (
             <p className="flex flex-wrap items-center gap-x-2 text-base text-fg-3">
               {MANUAL_NOTE}
@@ -235,11 +227,7 @@ function GenerationView({
             </p>
           )}
           {gen.status === "cancelled" && <p className="text-base text-fg-4">取り消しました。</p>}
-          {stale && (
-            <p role="status" className="text-base text-warn">
-              ⚠ {running ? "生成中に" : "生成のあとで"}要望・タスクが変わりました。この案は古い材料からのものです。
-            </p>
-          )}
+          {stale && <Alert tone="warn" live="off">⚠ {running ? "生成中に" : "生成のあとで"}要望・タスクが変わりました。この案は古い材料からのものです。</Alert>}
           {gen.status === "completed" && gen.items && (
             <div className="space-y-2">
               <ul className="list-disc space-y-1.5 pl-5">
@@ -317,9 +305,7 @@ function NoteEditor({
   const copy = async () => setCopied(COPY_MESSAGE[await copyText(draft.value, navigator.clipboard)].replace("ID", "本文"));
   return (
     <section aria-labelledby="rn-edit" className="min-w-0 space-y-3 rounded-lg border border-line p-4">
-      <h3 id="rn-edit" className="text-lg font-semibold">
-        本文（公開する Markdown）
-      </h3>
+      <Heading level={3} id="rn-edit">本文（公開する Markdown）</Heading>
 
       {ext && (
         <Alert box className="space-y-2">
@@ -372,9 +358,7 @@ function NoteEditor({
 
       {msg && (
         <div className="space-y-1">
-          <p role={msg.ok ? "status" : "alert"} className={msg.ok ? "text-ok" : "text-danger"}>
-            {msg.text}
-          </p>
+          <Alert tone={msg.ok ? "ok" : "danger"} live={msg.ok ? "status" : "alert"}>{msg.text}</Alert>
           {msg.warnings && <Warnings items={msg.warnings} />}
         </div>
       )}

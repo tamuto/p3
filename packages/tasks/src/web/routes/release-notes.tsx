@@ -5,7 +5,7 @@ import { MilestoneEditor } from "../components/releaseNotes/MilestoneEditor.tsx"
 import { MilestoneReviewPanel } from "../../features/milestoneReview/web/MilestoneReview.tsx";
 import { useServerEvents } from "../lib/live.ts";
 import { ReleaseNotePanel } from "../../features/releaseNotes/web/ReleaseNotePanel.tsx";
-import { Alert, Button, cx, Empty, TabPanel, Tabs } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Alert, Button, cx, Empty, TabPanel, Tabs } from "@infodb/p3-shared/web/ui.tsx";
 import { api } from "../lib/api.ts";
 import { useAppData } from "../lib/appData.tsx";
 import { latestOnly, STALE } from "../lib/latest.ts";
@@ -82,7 +82,7 @@ function ReleaseNotesPage() {
   return (
     <div className="w-full space-y-6 px-4 pt-6 pb-10 sm:px-6 lg:px-8 lg:pt-8">
       <header className="space-y-1">
-        <h1 className="text-2xl font-bold">リリースノート</h1>
+        <Heading level={1}>リリースノート</Heading>
         <p className="text-fg-4">
           マイルストーンごとに、対応済・完了済の要望のタスクの変更の記録から機能の要約をまとめます。生成した案は確かめてから保存します。
         </p>
@@ -171,7 +171,7 @@ function MilestoneList({
 }) {
   return (
     <nav aria-label={label} className="space-y-2">
-      <h2 className="text-lg font-semibold text-fg">マイルストーン</h2>
+      <Heading level={2} className="text-fg">マイルストーン</Heading>
       <ul className="space-y-1">
         {items.map((m) => (
           <li key={m.milestone}>
@@ -196,9 +196,7 @@ function MilestoneList({
         ))}
       </ul>
       {warnings.map((w) => (
-        <p key={`${w.code}:${w.target}`} className="text-base text-warn">
-          ⚠ {w.message}
-        </p>
+        <Alert key={`${w.code}:${w.target}`} tone="warn" live="off">⚠ {w.message}</Alert>
       ))}
     </nav>
   );

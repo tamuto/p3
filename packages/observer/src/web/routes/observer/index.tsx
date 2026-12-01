@@ -1,4 +1,4 @@
-import { Alert, Badge, buttonCls, Empty, inputCls, Loading, linkCls } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Alert, Badge, buttonCls, Empty, inputCls, Loading, linkCls } from "@infodb/p3-shared/web/ui.tsx";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { formatGuide, formatValue, METRIC_AGGREGATE_LABEL, type KeySummary } from "../../../shared/metric.ts";
 import { Sparkline } from "../../components/Sparkline.tsx";
@@ -18,7 +18,7 @@ function KeyList() {
   return (
     <div className="w-full space-y-3 px-4 py-3 sm:px-6 lg:px-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-bold">観測</h1>
+        <Heading level={1}>観測</Heading>
         <Link to="/observer/new" className={buttonCls("secondary")}>
           ＋ 新しい項目
         </Link>
@@ -42,9 +42,7 @@ function KeyList() {
             </label>
           )}
           {load.value.unreadable.map((u) => (
-            <Alert key={u.file} warn>
-              ⚠ 読めないファイル {u.file}: {u.reason}
-            </Alert>
+            <Alert key={u.file} tone="warn">⚠ 読めないファイル {u.file}: {u.reason}</Alert>
           ))}
           {load.value.keys.length === 0 ? (
             <Empty>観測の項目がありません。</Empty>
@@ -77,7 +75,7 @@ function KeyCard({ k, m }: { k: KeySummary; m?: string }) {
         </div>
       </div>
       {k.card === undefined ? (
-        <p className="text-fg-4">値なし</p>
+        <Empty plain>値なし</Empty>
       ) : (
         <p className="min-w-0 break-all">
           <span className="text-fg-3">{METRIC_AGGREGATE_LABEL[k.aggregate ?? "last"]} </span>

@@ -6,7 +6,8 @@ import { describe, expect, it } from "vitest";
 /**
  * 画面の共通部品と意味の色（docs/development.md「画面の共通部品」）。tasks・observer・アプリのソースとスタイルに、次を書いたら落とす:
  *   素の <button>（buttonCls を付けたものも。Button・IconButton・PlainButton・Segmented・Tabs を使う）/ パレットの色名のユーティリティ（接頭辞・dark: も）/
- *   色名を組み立てるクラス（bg-${tone}-500 など）/ 固定の色の値（rgb()・hsl()・oklch()・"#fff"・bg-[#…]）
+ *   色名を組み立てるクラス（bg-${tone}-500 など）/ 固定の色の値（rgb()・hsl()・oklch()・"#fff"・bg-[#…]）/
+ *   見出し・知らせの枠・読み込み中の手書き（Heading・Section・Alert・Loading を使う）
  * 色と部品を定義する packages/shared/src/web と生成物（*.gen.ts）は対象の外。どうしても残すものは ALLOWED に箇所と理由を書く
  */
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -15,6 +16,10 @@ const TARGETS = ["packages/tasks/src", "packages/observer/src", "packages/app/sr
 /** 許すもの（ファイル・その行に含まれる文字列・理由）。理由の無い項目と、もう当てはまらない項目も落とす */
 export const ALLOWED: { file: string; text: string; reason: string }[] = [
   { file: "packages/app/src/web/index.css", text: "rgb(255 255 255 / 0.35)", reason: "推定の期間のバーの模様。塗りの色に重ねる半透明の白の斜線で、テーマで変えない（意味の色ではない）" },
+  ...["h1", "h2", "h3", "h4"].map((h) => ({ file: "packages/tasks/src/web/components/Markdown.tsx", text: `${h}: ({ children }) => <`, reason: "要望・タスクの本文（Markdown）の見出し。画面の見出しより1段下げて描く" })),
+  { file: "packages/app/src/web/routes/__root.tsx", text: '"読み込み中…" : "再読み込み"', reason: "再読み込みのボタンの文言（読み込み中の表示ではない）" },
+  { file: "packages/tasks/src/web/components/request/RunView.tsx", text: '"bg-danger-soft" : "bg-warn-soft"', reason: "リスク・確認の一覧の行の色（知らせではなく、一覧の項目の重さ）" },
+  { file: "packages/tasks/src/features/requirements/web/Clarifications.tsx", text: "rounded-md bg-ok-soft p-2", reason: "確認事項への回答の表示（知らせではなく、記録した回答の本文）" },
 ];
 
 const PALETTE = "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
@@ -24,6 +29,9 @@ const RULES: { name: string; re: RegExp; tsxOnly?: boolean }[] = [
   { name: "パレットの色名（意味の色を使う）", re: new RegExp(String.raw`(?<![\w-])(?:${UTIL})-(?:${PALETTE})(?:-\d{2,3})?(?:\/\d+)?(?![\w-])`) },
   { name: "色名を組み立てるクラス", re: new RegExp(String.raw`(?<![\w-])(?:${UTIL})-\$\{`) },
   { name: "固定の色の値（意味の色を使う）", re: /\b(?:rgba?|hsla?|oklch)\(|["'`]#[0-9a-fA-F]{3,8}["'`]|-\[#[0-9a-fA-F]/ },
+  { name: "見出しの手書き（Heading・Section を使う）", re: /<h[1-4][\s>]|\bh[1-4]: \(/, tsxOnly: true },
+  { name: "知らせの枠の手書き（Alert を使う）", re: /\bbg-(?:danger|warn|ok|info)-soft\b/, tsxOnly: true },
+  { name: "読み込み中の手書き（Loading を使う）", re: /読み込み中…/, tsxOnly: true },
 ];
 
 export interface Finding {
@@ -80,6 +88,10 @@ describe("画面の共通部品と意味の色", () => {
     for (const c of [`style={{ color: "rgb(1 2 3)" }}`, `color: "#fff"`, `"bg-[#123456]"`]) expect(rules(f, c), c).toEqual(["固定の色の値（意味の色を使う）"]);
     for (const c of [`"text-fg-4 bg-surface border-line"`, `"hover:bg-accent-soft dark:ring-line text-warn-strong"`, `"text-white backdrop:bg-black/60"`, `<p>rose・amber・sky の色の名前</p>`, `href={"#top"}`, `<a href={\`#\${id}\`}>`])
       expect(rules(f, c), c).toEqual([]);
+    expect(rules(f, `<h2 className="text-lg">`)).toEqual(["見出しの手書き（Heading・Section を使う）"]);
+    expect(rules(f, `<div className="rounded-md bg-warn-soft px-3">`)).toEqual(["知らせの枠の手書き（Alert を使う）"]);
+    expect(rules(f, `<p>読み込み中…</p>`)).toEqual(["読み込み中の手書き（Loading を使う）"]);
+    expect(rules(f, `<Heading level={2}> <header> <hr /> "hover:bg-accent-soft"`)).toEqual([]);
     expect(rules("packages/shared/src/web/ui.tsx", `"bg-indigo-600" <button`)).toEqual([]);
     expect(rules("packages/app/src/web/routeTree.gen.ts", `"text-slate-500"`)).toEqual([]);
     expect(rules("packages/app/src/web/index.css", `@apply bg-slate-50; <button`)).toEqual(["パレットの色名（意味の色を使う）"]);

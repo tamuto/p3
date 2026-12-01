@@ -1,6 +1,6 @@
 import { useState, type Dispatch, type SetStateAction } from "react";
 import { type Request } from "../../../shared/types.ts";
-import { Badge, Button, inputCls } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Alert, Badge, Button, inputCls } from "@infodb/p3-shared/web/ui.tsx";
 import { api, ApiError, failureOf } from "../../lib/api.ts";
 import { discardDraft, draftOf, editDraft, isDirty, sameBody, type Draft } from "../../lib/draft.ts";
 import { bodySaveErrorText, excerpt } from "../../lib/requestEdit.ts";
@@ -92,7 +92,7 @@ export function BodyEditor({
             要望の本文
           </label>
         ) : (
-          <h2 className="text-xl font-semibold">要望の本文</h2>
+          <Heading level={2}>要望の本文</Heading>
         )}
         {editing ? dirty && <Badge tone="amber">未保存</Badge> : <Button onClick={open}>本文を編集</Button>}
       </div>
@@ -134,11 +134,7 @@ export function BodyEditor({
       ) : (
         <p className="break-words whitespace-pre-wrap">{request.body.trim() ? request.body : <span className="text-fg-4">（本文なし）</span>}</p>
       )}
-      {message && (
-        <p role={message.error ? "alert" : "status"} className={message.error ? "text-danger" : "text-ok"}>
-          {message.text}
-        </p>
-      )}
+      {message && <Alert tone={message.error ? "danger" : "ok"} live={message.error ? "alert" : "status"}>{message.text}</Alert>}
     </div>
   );
 }
