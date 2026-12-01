@@ -113,8 +113,8 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
                                --evidence <ID>=met|unmet|unverified[:本文]  受け入れ基準ごとの証拠（繰り返し可。met は本文が要る）
                                --evidence-file 証拠.md|-  見出し「## A1 met」ごとの証拠をまとめて（- は --record - と一緒に使えない）
                                --evidence-json 証拠.json|-  根拠つきでまとめて [{"id":"A1","result":"met","evidence":"…","basis":{"kind":"machine",…}}]
-                               （--evidence と --evidence-file は根拠を書けない: 前の同じ結果の根拠を引き継ぎ、無ければ申告のみ・unverified は未確認）
-                               不足（証拠なし・未達・未検証・基準を変えた後・申告のみの met）があっても完了は拒まず、stderr に出す
+                               （--evidence は前の同じ結果の根拠を引き継ぐ。--evidence-file は根拠を書けず、met は未検証に数える）
+                               不足（証拠なし・未達・未検証・基準を変えた後）があっても完了は拒まず、stderr に出す
                                --attach-evidence [<基準ID>=]<ファイル>  証拠のファイルも一緒に付ける（繰り返し可。だめなら状態も保存しない）
   block <T003> --reason 理由|- [--decision 決めてほしいこと|-]
                                作業中のタスクに止まっている理由を付ける・内容を直す（状態は作業中のまま。止まった時刻は直しても変えない）
@@ -126,7 +126,7 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
                                add <文>...  足す / edit <ID> <文>  文を変える（記録済みの証拠は再確認が必要になる）
                                rm <ID>...  消す（証拠は残る。ID は使い直さない） / order <ID>...  並べ替える（今の ID を全部）
   evidence <T003> <ID> <結果>   証拠を残す（再記録は置き換え）。本文は続けて書くか --body 本文|- / --file 本文.md
-                               --basis unverified|declaration|read|machine  根拠の種類（作業した側の申告。P3 は検査を実行しない）
+                               --basis unverified|read|machine  根拠の種類（作業した側の申告。P3 は検査を実行しない）
                                  read: --reference 読んだもの / machine: --command コマンド --check-result 結果 --target <参照先>:<コミット>
                                evidence <T003> --file 証拠.md|-  まとめて / --evidence-json 証拠.json|-  根拠つきでまとめて
                                evidence <T003> rm <ID>...  消す

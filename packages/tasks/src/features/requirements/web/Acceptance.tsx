@@ -1,25 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  ACCEPTANCE_RESULT_LABEL,
-  ACCEPTANCE_RESULTS,
-  acceptanceStatus,
-  basisDetail,
-  basisLabel,
-  basisMismatch,
-  BASIS_LIMITS,
-  criteriaEditOps,
-  EVIDENCE_BASIS_HINT,
-  EVIDENCE_BASIS_KINDS,
-  EVIDENCE_BASIS_LABEL,
-  evidenceBasisOf,
-  type EvidenceBasis,
-  type EvidenceBasisKind,
-  type AcceptanceCriterion,
-  type AcceptanceEvidence,
-  type AcceptanceOp,
-  type AcceptanceResult,
-  type AcceptanceStatus,
-  type CriterionState,
+  ACCEPTANCE_RESULT_LABEL, ACCEPTANCE_RESULTS, acceptanceStatus, basisDetail, basisLabel, basisMismatch, BASIS_LIMITS, criteriaEditOps, EVIDENCE_BASIS_HINT, EVIDENCE_BASIS_KINDS, MET_BASIS_KINDS, EVIDENCE_BASIS_LABEL, evidenceBasisOf,
+  type EvidenceBasis, type EvidenceBasisKind, type AcceptanceCriterion, type AcceptanceEvidence, type AcceptanceOp, type AcceptanceResult, type AcceptanceStatus, type CriterionState,
 } from "../shared/acceptance.ts";
 import type { Task } from "../../../shared/types.ts";
 import { api, failureOf } from "../../../web/lib/api.ts";
@@ -134,10 +116,10 @@ const STATE: Record<CriterionState, { label: string; tone: Tone }> = {
   stale: { label: "再確認が必要", tone: "amber" },
 };
 
-/** 満たしたと申告した数と根拠の内訳（例: 「満たしたと申告 2/3、うち申告のみ 1（検査結果あり 1）」） */
+/** 満たした数と根拠の内訳（例: 「満たした 2/3（読んで確認 1・検査結果あり 1）」。根拠の記録が無い met は未検証に入る） */
 export function metSummary(acc: AcceptanceStatus): string {
-  const others = EVIDENCE_BASIS_KINDS.filter((k) => k !== "declaration" && acc.metByBasis[k] > 0).map((k) => `${EVIDENCE_BASIS_LABEL[k]} ${acc.metByBasis[k]}`);
-  return `満たしたと申告 ${acc.met}/${acc.total}${acc.met ? `、うち申告のみ ${acc.declarationOnly.length}` : ""}${others.length ? `（${others.join("・")}）` : ""}`;
+  const kinds = MET_BASIS_KINDS.filter((k) => acc.metByBasis[k] > 0).map((k) => `${EVIDENCE_BASIS_LABEL[k]} ${acc.metByBasis[k]}`);
+  return `満たした ${acc.met}/${acc.total}${kinds.length ? `（${kinds.join("・")}）` : ""}`;
 }
 
 /** 不足の数（完了の近くに出す）。不足が無ければ「すべて満たした」 */
@@ -150,22 +132,21 @@ export function shortfallSummary(acc: AcceptanceStatus): string {
     n("stale") && `基準を変えた後の古い証拠 ${n("stale")} 件`,
     acc.orphans.length && `対応する基準のない証拠 ${acc.orphans.length} 件`,
     acc.problems.length && `読めない値 ${acc.problems.length} 件`,
-    acc.declarationOnly.length && `申告のみの達成 ${acc.declarationOnly.length} 件（確かめた方法の記録なし）`,
   ].filter(Boolean);
   return parts.length ? `${parts.join("・")}。内容を確かめて判断してください。不足があっても完了にでき、要望を完了済にするときに人が確かめます` : `${acc.total} 件すべてを満たした（作業した側の申告）`;
 }
 
-/** 根拠（結果と別のラベル）。古い証拠は「種類未記録」、読んだもの・検査の項目を並べる */
+/** 根拠（結果と別のラベル）。記録の無い証拠は「根拠の記録なし」、読んだもの・検査の項目を並べる */
 function BasisView({ e }: { e: AcceptanceEvidence }) {
   const { basis, recorded } = evidenceBasisOf(e);
-  const tone: Tone = basis.kind === "declaration" ? "amber" : basis.kind === "unverified" ? "slate" : "indigo";
+  const tone: Tone = !recorded && e.result === "met" ? "amber" : basis.kind === "unverified" ? "slate" : "indigo";
   return (
     <div className="min-w-0 space-y-1">
       <p className="flex flex-wrap items-center gap-2">
         <span className="text-base text-fg-4">根拠</span>
         <Badge tone={tone}>{basisLabel(e)}</Badge>
       </p>
-      <p className="text-base text-fg-4">{recorded ? EVIDENCE_BASIS_HINT[basis.kind] : "根拠の種類を記録する前の証拠です（申告として読みます）"}</p>
+      <p className="text-base text-fg-4">{recorded ? EVIDENCE_BASIS_HINT[basis.kind] : "確かめた方法の記録が無いため、満たしたには数えず未検証として扱います"}</p>
       {basisDetail(basis).length > 0 && (
         <dl className="grid min-w-0 gap-x-2 text-base sm:grid-cols-[auto_1fr]">
           {basisDetail(basis).map((d) => (
@@ -267,9 +248,9 @@ interface BasisInput {
 }
 
 const basisInputOf = (e?: AcceptanceEvidence): BasisInput => {
-  const b = e ? evidenceBasisOf(e).basis : ({ kind: "declaration" } as EvidenceBasis);
+  const b: EvidenceBasis = e ? evidenceBasisOf(e).basis : { kind: "read", reference: "" };
   return {
-    kind: b.kind,
+    kind: kindForResult(e?.result ?? "", b.kind),
     reference: b.kind === "read" ? b.reference : "",
     command: b.kind === "machine" ? b.command : "",
     result: b.kind === "machine" ? b.result : "",
@@ -312,12 +293,13 @@ type Editing =
       basis: BasisInput;
     };
 
+const basisTouched = (e: Extract<Editing, { kind: "evidence" }>) => basisKey(e.basis) !== basisKey(e.baseBasis) || e.result !== e.baseResult;
 const editingDirty = (e: Editing | null) =>
   !!e && (e.kind === "criteria" ? !rowsEqual(e.rows, rowsOf(e.base)) : e.result !== e.baseResult || e.text !== e.baseText || basisKey(e.basis) !== basisKey(e.baseBasis));
 
-/** 結果を変えたときの根拠の種類（unverified は未確認だけ。未確認から満たした・満たせなかったへは申告のみ） */
+/** 結果に合う根拠の種類（unverified は未確認だけ。未確認から満たした・満たせなかったへは読んで確認） */
 const kindForResult = (result: AcceptanceResult | "", kind: EvidenceBasisKind): EvidenceBasisKind =>
-  result === "unverified" ? "unverified" : kind === "unverified" ? "declaration" : kind;
+  result === "unverified" ? "unverified" : kind === "unverified" ? "read" : kind;
 
 /**
  * タスク詳細の受け入れ基準と証拠。基準の編集と証拠の編集はどちらか1つずつ（保存・取消）。保存は編集を始めたときの rev で送り、
@@ -350,10 +332,10 @@ export function AcceptancePanel({
 
   const acc = acceptanceStatus(task);
   const locked = disabled || !!acc?.problems.length;
-  // 保存できない入力（空の基準・本文の無い「満たした」・根拠の欄の不足）
+  // 保存できない入力（空の基準・本文の無い「満たした」・触れた根拠の欄の不足。根拠の無い証拠の本文だけは直せる）
   const invalid =
     !!editing &&
-    (editing.kind === "criteria" ? rowsInvalid(editing.rows) : (editing.result === "met" && !editing.text.trim()) || (editing.result !== "" && !!basisMissing(editing.basis)));
+    (editing.kind === "criteria" ? rowsInvalid(editing.rows) : (editing.result === "met" && !editing.text.trim()) || (editing.result !== "" && basisTouched(editing) && !!basisMissing(editing.basis)));
   const external = !!editing && editing.baseRev !== task.rev;
 
   const start = (e: Editing) => {
@@ -398,7 +380,7 @@ export function AcceptancePanel({
     }
     if (editing.result === "") return send([{ op: "unrecord", id: editing.id }], editing.baseRev);
     // 根拠に触れていなければ送らない（古い証拠を開いて本文だけ直しても、根拠を足したことにしない。サーバが前の根拠を引き継ぐ）
-    const touched = basisKey(editing.basis) !== basisKey(editing.baseBasis) || editing.result !== editing.baseResult;
+    const touched = basisTouched(editing);
     const basis = basisOfInput(editing.basis);
     if (touched && basisMismatch(editing.result, basis)) return setError(basisMismatch(editing.result, basis)!);
     return send([{ op: "record", id: editing.id, result: editing.result, evidence: editing.text, ...(touched ? { basis } : {}) }], editing.baseRev);
@@ -528,7 +510,7 @@ export function AcceptancePanel({
 }
 
 /**
- * 根拠の入力。種類は結果に合うものだけを選べる（未検証は未確認だけ、満たした・満たせなかったは申告のみ・読んで確認・検査結果あり）。
+ * 根拠の入力。種類は結果に合うものだけを選べる（未検証は未確認だけ、満たした・満たせなかったは読んで確認・検査結果あり）。
  * 検査結果ありは作業した側が記録した結果で、P3 は実行しない。AI のレビューはここからは動かさない
  */
 function BasisEditor({ value, result, disabled, idPrefix, onChange }: { value: BasisInput; result: AcceptanceResult; disabled: boolean; idPrefix: string; onChange: (b: BasisInput) => void }) {

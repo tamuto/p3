@@ -219,7 +219,7 @@ import type { Clarification, ClarifyAnswer, RequirementInput } from "../features
 /** 進捗の画面・CLI 用の集計 */
 /** 進捗のスケジュールに描くためのタスクの要約 */
 export type TaskMark = Pick<Task, "id" | "ref" | "title" | "status" | "createdAt" | "startedAt" | "doneAt" | "block"> & {
-  /** 受け入れ基準の証拠の概要（有効な met・申告のみの件数・根拠ごとの件数・読めない値の有無。本文は載せない）。基準も証拠も無ければ省く */
+  /** 受け入れ基準の証拠の概要（満たしたの件数と根拠ごとの件数・読めない値の有無。本文は載せない）。基準も証拠も無ければ省く */
   evidence?: EvidenceSummary;
 };
 

@@ -1213,16 +1213,16 @@ Preflight には無理に正解を出させず、根拠が足りないことと�
   `acceptanceSeq` に残す）。基準・証拠は操作でだけ変え、PATCH の `acceptanceCriteria` などをそのまま書く道は持たない
 - **証拠は申告**: 結果は `met` / `unmet` / `unverified`。`met` は本文が要る（空は入力の誤り）。未記録（証拠なし）と未検証は分ける。
   これは作業した側の申告で、レビューの判定ではない（AI のレビューを足すときも、その判定は証拠とは別の型で持ち、証拠を書き換えない）
-- **根拠の種類**: 証拠は任意の `basis` を持つ（`{kind: unverified}` 未確認 / `{kind: declaration}` 申告のみ / `{kind: read, reference}`
+- **根拠の種類**: 証拠は任意の `basis` を持つ（`{kind: unverified}` 未確認 / `{kind: read, reference}`
   読んで確認 / `{kind: machine, command, result, target}` 検査結果あり）。結果と別の軸で、どれも作業した側の申告（P3 は実行しない。
   read と machine に正しさの上下は付けない。人の最終確認は要望の完了済で、basis に human は作らない）。
   型・ラベル・組み合わせ（met / unmet に未確認は不可、unverified は未確認だけ）・古い値の解釈・内訳・変更の比較は `features/requirements/shared/acceptance.ts`。
   以前の根拠「観測の結果」（`{kind: observation}`）は、読むときに読んで確認（`read`）として読む（観測の実行と結果は無くなった。`readBasis`）。
-  根拠を省いた record は、同じ結果の前の証拠の根拠を引き継ぎ、無ければ unverified は未確認・ほかは申告のみ（古い CLI・画面の更新を
-  妨げず、古い証拠を同じ値で保存し直しても根拠を足さない）。保存した値に basis が無い古い証拠は書き換えず、読むときだけ
-  unverified は未確認、ほかは「申告のみ（種類未記録）」と解釈する（本文から推し量って格上げしない）。`acceptanceStatus` の `met` は
-  「満たしたと申告した数」のままで、有効な met の根拠ごとの件数 `metByBasis` と申告のみの基準 `declarationOnly` を足す（stale・orphan は
-  入れない）。申告のみの met は shortfalls に注意として出すが、完了は拒まない。進捗の `TaskMark.evidence` は `evidenceSummary`
+  **満たしたに数えるのは根拠が read か machine の met だけ**で、ほか（basis の無い証拠・以前の版の旧区分 `{kind: declaration}`）の met は
+  `acceptanceStatus` で状態を未検証にする（CLI・API・画面・観測が同じ状態を使う。AI が作業も申告もするので、方法の記録の無い met は
+  未検証と区別できないため）。旧区分は新しく受け付けず（案内つきの入力の誤り）、保存した値は書き換えずに元のまま書き戻す。
+  根拠を省いた record は、同じ結果の前の証拠の今の種類の根拠を引き継ぎ、無ければ unverified は未確認・ほかは根拠なし（古い証拠を
+  同じ値で保存し直しても根拠を足さない）。Markdown の `--evidence-file` は引き継がない（null）。`metByBasis` は満たしたの read・machine の件数。進捗の `TaskMark.evidence` は `evidenceSummary`
   の小さな概要（件数と読めない値の有無。本文・コマンドは載せない）。CLI は `evidence` の `--basis` と項目、まとめては `--evidence-json`
   （Markdown の `--evidence-file` と同時には使えない）
 - **失効と消した基準**: 証拠は記録したときの基準の文言を写して持つ。文言を変えた基準の証拠は「再確認が必要」として達成に数えない。
