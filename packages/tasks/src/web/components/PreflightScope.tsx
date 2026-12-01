@@ -1,7 +1,7 @@
 import type { RefScope, RepoRef } from "../../shared/repos.ts";
 import { evidenceWhere, historyLabel, SCOPE_STATUS_LABEL } from "../../shared/scopeView.ts";
 import type { Evidence } from "../../shared/types.ts";
-import { Badge, cx, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Badge, cx, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * Preflight の「調べた範囲」（参照先ごとに読んだか。P3 が始めるときに決めた記録）と、
@@ -32,11 +32,11 @@ export function PreflightScope({ scope, repos, evidence }: { scope?: RefScope[];
                       </Badge>
                     )}
                   </div>
-                  {s.history && s.history.status !== "ok" && <p className="text-base break-words text-warn">{historyLabel(s.history)}</p>}
+                  {s.history && s.history.status !== "ok" && <Alert tone="warn" live="off">{historyLabel(s.history)}</Alert>}
                   {s.status !== "ok" && (
-                    <p className="text-base break-words text-danger">
+                    <Alert live="off">
                       {s.reason ?? SCOPE_STATUS_LABEL[s.status]}。中身は確かめていないので、関わる判断は推測です
-                    </p>
+                    </Alert>
                   )}
                   {def && def.map.length > 0 && (
                     <details className="text-base">
@@ -77,7 +77,7 @@ export function PreflightScope({ scope, repos, evidence }: { scope?: RefScope[];
                   <div className="min-w-0 flex-1">
                     <p className="break-words">{e.claim}</p>
                     {evidenceWhere(e) && <p className={cx("font-mono text-sm break-all", e.kind === "verified" ? "text-fg-4" : "text-fg-4")}>{evidenceWhere(e)}</p>}
-                    {e.note && <p className="text-base text-warn">※ {e.note}</p>}
+                    {e.note && <Alert tone="warn" live="off">※ {e.note}</Alert>}
                   </div>
                 </li>
               ))}

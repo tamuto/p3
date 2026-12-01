@@ -116,7 +116,7 @@ export function DraftDetail({
                 <div className="space-y-3">
                   <CriteriaRowsEditor rows={edit.rows} disabled={edit.saving} idPrefix={`draft-${draft.key}`} onChange={onEdit.change} />
                   {edit.conflict ? (
-                    <Alert box warn className="space-y-1">
+                    <Alert box tone="warn" className="space-y-1">
                       <p>編集中に受け入れ基準が他で変わりました。入力はそのままです（このままでは保存しません）。</p>
                       <p className="break-words">最新の基準: {edit.conflict.map((c) => `${c.id} ${c.text}`).join(" / ") || "なし"}</p>
                       <div className="flex flex-wrap gap-2">
@@ -130,12 +130,12 @@ export function DraftDetail({
                     </Alert>
                   ) : (
                     criteriaEditDirty(edit) && (
-                      <p role="status" className="rounded-md bg-warn-soft px-3 py-2 text-base text-warn-strong">
+                      <Alert tone="warn" live="status" box>
                         保存していない変更があります。保存してから採用内容を確かめてください。
-                      </p>
+                      </Alert>
                     )
                   )}
-                  {edit.error && <p className="text-base break-words text-danger">{edit.error}</p>}
+                  {edit.error && <Alert live="off">{edit.error}</Alert>}
                   <div className="flex flex-wrap gap-2">
                     <Button variant="primary" disabled={edit.saving || !!edit.conflict || rowsInvalid(edit.rows) || !criteriaEditDirty(edit)} onClick={onEdit.save}>
                       {edit.saving ? "保存中…" : "基準を保存"}

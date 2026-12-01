@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type ChatGptState } from "../lib/api.ts";
 import { CHATGPT_UI, chatgptView, firstNoticeSeen, markFirstNoticeSeen } from "../lib/chatgpt.ts";
-import { Badge, Button, inputCls, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Badge, Button, inputCls, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * このマシン・この人の ChatGPT プランの接続（プロジェクトの設定とは別。個人設定の chatgpt.json）。
@@ -68,11 +68,11 @@ export function ChatGptPanel({ tick }: { tick: number }) {
         </p>
 
         {notice && (
-          <div className="space-y-2 rounded-md bg-info-soft p-3">
+          <Alert tone="info" live="off" box className="space-y-2 p-3!">
             <p className="font-medium">{CHATGPT_UI.firstTitle}</p>
-            <p className="text-base">Preflight の評価はあなたの ChatGPT プランの使用量を使います。使用量は ChatGPT の設定で確かめられます。</p>
+            <p>Preflight の評価はあなたの ChatGPT プランの使用量を使います。使用量は ChatGPT の設定で確かめられます。</p>
             <Button onClick={() => (markFirstNoticeSeen(), setNotice(false))}>{CHATGPT_UI.gotIt}</Button>
-          </div>
+          </Alert>
         )}
 
         {view === "connected" && (
@@ -93,11 +93,11 @@ export function ChatGptPanel({ tick }: { tick: number }) {
         )}
 
         {view === "no_plan" && (
-          <p className="text-warn">
+          <Alert tone="warn" live="off">
             {s!.email} でサインインしましたが、ChatGPT プランの利用が許可されていません。もう一度サインインして、プランの利用に同意してください。
-          </p>
+          </Alert>
         )}
-        {view === "signin_again" && <p className="text-warn">接続が切れています。サインインし直してください。</p>}
+        {view === "signin_again" && <Alert tone="warn" live="off">接続が切れています。サインインし直してください。</Alert>}
 
         {(view === "disconnected" || view === "no_plan" || view === "signin_again") && (
           <Button variant="primary" disabled={busy} onClick={() => void signIn()} className="!bg-black !text-white dark:!bg-surface dark:!text-black">
@@ -131,8 +131,8 @@ export function ChatGptPanel({ tick }: { tick: number }) {
           </div>
         )}
 
-        {s?.lastError && !s.pending && <p className="text-danger">直前のサインイン: {s.lastError}</p>}
-        {error && <p className="text-danger">{error}</p>}
+        {s?.lastError && !s.pending && <Alert live="off">直前のサインイン: {s.lastError}</Alert>}
+        {error && <Alert live="off">{error}</Alert>}
         {s?.engine && (
           <p className="text-base text-fg-4">
             Preflight: {s.engine.ok ? "●" : "✕"} {s.engine.detail}

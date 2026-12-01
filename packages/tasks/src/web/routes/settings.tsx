@@ -5,7 +5,7 @@ import { ChatGptPanel } from "../components/ChatGptPanel.tsx";
 import { ReposPanel } from "../../features/settings/web/ReposPanel.tsx";
 import { QualityPanel } from "../../features/quality/web/QualityPanel.tsx";
 import { ThemePanel } from "../../features/settings/web/ThemePanel.tsx";
-import { Button, cx, Field, inputCls, Section, TabPanel, Tabs } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Button, cx, Field, inputCls, Section, TabPanel, Tabs } from "@infodb/p3-shared/web/ui.tsx";
 import { api, saveErrorText } from "../lib/api.ts";
 import { useAppCtx } from "../lib/appCtx.ts";
 import { useUnsaved } from "../lib/unsaved.ts";
@@ -150,12 +150,16 @@ function SettingsPage() {
             <Button variant="cancel" disabled={!dirty} onClick={() => (setDraft(basicOf(ctx.info.project)), setDirty(false), setMsg(null))}>
               元に戻す
             </Button>
-            {msg && <span className={cx(msg.ok ? "text-ok" : "text-danger")}>{msg.text}</span>}
+            {msg && (
+              <Alert tone={msg.ok ? "ok" : "danger"} live="off">
+                {msg.text}
+              </Alert>
+            )}
             {dirty && !msg && !changedElsewhere && <span className="text-fg-4">未保存の変更があります</span>}
             {changedElsewhere && !msg && (
-              <span role="status" className="text-warn">
+              <Alert tone="warn" live="status">
                 編集中に設定が他で変わりました。保存するとこの画面の内容で上書きします（最新を見るには「元に戻す」）
-              </span>
+              </Alert>
             )}
           </div>
         </div>

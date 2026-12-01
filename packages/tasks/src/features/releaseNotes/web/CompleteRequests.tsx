@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import type { RequestCompletionPlan, RequestCompletionResult } from "../../../shared/types.ts";
 import { api, ApiError } from "../../../web/lib/api.ts";
-import { Alert, Button, cx } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Button } from "@infodb/p3-shared/web/ui.tsx";
 
 const REQUEST_ID = /^\d{6}-[a-z0-9]{5}$/;
 
@@ -55,7 +55,7 @@ export function CompleteRequests({ plan, title, onChanged }: { plan: RequestComp
         要望の一括完了
       </h4>
       {!plan.ready ? (
-        <div className="space-y-1 rounded-md bg-warn-soft px-3 py-2 text-base text-warn-strong">
+        <Alert tone="warn" live="off" box className="space-y-1">
           <p>一括で完了済にできません。見送り以外の全要望が、全タスク完了の対応済か完了済になっている必要があります。</p>
           <ul className="space-y-0.5">
             {plan.blockers.map((b) => (
@@ -69,7 +69,7 @@ export function CompleteRequests({ plan, title, onChanged }: { plan: RequestComp
               </li>
             ))}
           </ul>
-        </div>
+        </Alert>
       ) : n === 0 ? (
         <p className="text-base text-fg-4">完了済にする要望はありません</p>
       ) : (
@@ -130,13 +130,7 @@ function OutcomeView({ outcome }: { outcome: Outcome }) {
   const r = outcome.result;
   const ok = outcome.kind === "done";
   return (
-    <div
-      role={ok ? "status" : "alert"}
-      className={cx(
-        "space-y-1 rounded-md px-3 py-2 text-base break-words",
-        ok ? "bg-ok-soft text-ok-strong" : "bg-danger-soft text-danger-strong",
-      )}
-    >
+    <Alert tone={ok ? "ok" : "danger"} live={ok ? "status" : "alert"} box className="space-y-1">
       <p>{ok ? (r.completed.length ? `${r.completed.length} 件を完了済にしました` : "完了済にする要望はありませんでした（何も変えていません）") : "途中で止まりました（完了済にした分は戻していません）"}</p>
       {!ok && (
         <ul className="space-y-0.5">
@@ -150,6 +144,6 @@ function OutcomeView({ outcome }: { outcome: Outcome }) {
           <li>表示を最新にしました。原因を直してから、もう一度実行すると残りを完了済にします。</li>
         </ul>
       )}
-    </div>
+    </Alert>
   );
 }

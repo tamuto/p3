@@ -100,7 +100,7 @@ export function KeyForm({ current, submitLabel, onSubmit, onCancel }: { current?
           </select>
         </Field>
       )}
-      {error?.fields.guide && <p className="text-base text-danger">{error.fields.guide}</p>}
+      {error?.fields.guide && <Alert live="off">{error.fields.guide}</Alert>}
       <p className="text-fg-3">目安は値と並べて見せるだけです。p3 は値を目安と比べた判定をしません。</p>
       <div className="flex flex-wrap gap-3">
         <Button type="submit" variant="primary" disabled={busy}>

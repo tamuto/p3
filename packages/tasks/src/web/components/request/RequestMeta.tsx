@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { REQUEST_STATUSES, type RequestStatus, type Request } from "../../../shared/types.ts";
 import { REQUEST_STATUS_LABEL } from "../RequestStatus.tsx";
-import { Button, buttonCls, Field, inputCls } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Button, buttonCls, Field, inputCls } from "@infodb/p3-shared/web/ui.tsx";
 import { api, failureOf } from "../../lib/api.ts";
 import { type AppCtx } from "../../lib/appCtx.ts";
 import { type RequestData } from "../../lib/requestData.tsx";
@@ -123,17 +123,17 @@ export function RequestMeta({ ctx, data, drafts }: { ctx: AppCtx; data: RequestD
         onDiscard={() => (setTagsD((d) => discardDraft(d)), setError(null))}
       />
       {data.issue && (
-        <p className="flex flex-wrap items-center gap-3 rounded-md bg-warn-soft px-3 py-2 text-warn-strong">
+        <Alert tone="warn" live="off" box className="flex flex-wrap items-center gap-3">
           {data.issue}
           <Button onClick={() => void save({ status: "active" })}>進行中に戻す</Button>
-        </p>
+        </Alert>
       )}
       {request.status === "resolved" && !data.issue && (
-        <p className="text-base text-info">
+        <Alert tone="info" live="off">
           作業は全部終わっています。成果物を確かめたら、ステータスを「完了済」にしてください。
-        </p>
+        </Alert>
       )}
-      {error && <p className="text-danger">{error}</p>}
+      {error && <Alert live="off">{error}</Alert>}
     </section>
   );
 }

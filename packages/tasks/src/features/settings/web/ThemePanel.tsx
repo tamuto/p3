@@ -3,7 +3,7 @@ import { THEMES, type Theme } from "../../../shared/types.ts";
 import { api } from "../../../web/lib/api.ts";
 import { createThemeSaver, type ThemeSaveState } from "./lib/themeSave.ts";
 import { themeController } from "../../../web/lib/useTheme.ts";
-import { Button, cx, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Button, cx, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 const LABELS: Record<Theme, string> = { system: "OS に合わせる（既定）", light: "ライト", dark: "ダーク" };
 
@@ -61,14 +61,14 @@ export function ThemePanel({ tick }: { tick: number }) {
         <div aria-live="polite" className="text-base empty:hidden">
           {state.saving && <span className="text-fg-4">保存しています…</span>}
           {state.error && (
-            <span className="flex flex-wrap items-center gap-2 text-danger">
+            <Alert live="off" className="flex flex-wrap items-center gap-2">
               テーマを保存できませんでした: {state.error}
               {state.failed && (
                 <Button variant="secondary" onClick={() => void saver.retry()}>
                   もう一度保存する
                 </Button>
               )}
-            </span>
+            </Alert>
           )}
         </div>
       </div>

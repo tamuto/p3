@@ -10,7 +10,7 @@ import { TaskBlockPanel } from "./TaskBlock.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Outputs } from "./Outputs.tsx";
 import { EvidenceFilesPanel } from "../../features/requirements/web/EvidenceFiles.tsx";
-import { Badge, Button, Empty, Id, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Badge, Button, Empty, Id, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 /** 読めなかった理由。表示は最後に読めた内容のまま（無言で閉じたり空にしたりしない） */
 type Problem = { kind: "missing" | "unreadable" | "failed"; message: string };
@@ -94,7 +94,7 @@ export function ArchivedTaskDrawer({ ctx, rid, id: rawId, onClose }: { ctx: AppC
           </div>
         </div>
         {problem && (
-          <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-warn-soft px-5 py-2 text-warn-strong">
+          <Alert tone="warn" box className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-none! px-5!">
             <span className="min-w-0 break-words">
               {problem.message}
               {task ? "（表示は最後に読めた内容です）" : ""}
@@ -102,7 +102,7 @@ export function ArchivedTaskDrawer({ ctx, rid, id: rawId, onClose }: { ctx: AppC
             <Button variant="link" onClick={() => void load()}>
               もう一度読み込む
             </Button>
-          </div>
+          </Alert>
         )}
         <div className="flex-1 space-y-6 overflow-y-auto p-5">
           {!task ? (

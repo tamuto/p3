@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { type PreflightRun, type RunPulse } from "../../../../shared/types.ts";
-import { Badge, Button, cx, inputCls, linkCls } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Badge, Button, cx, inputCls, linkCls } from "@infodb/p3-shared/web/ui.tsx";
 import { NEW_REQUEST_HINT, preflightClosedReason } from "../../../../shared/preflightClosed.ts";
 import { runAction } from "../../../lib/action.ts";
 import { api, type RunInfo } from "../../../lib/api.ts";
@@ -285,7 +285,7 @@ function RequestPanel({
 
       <AttachmentsPanel key={request.id} requestId={request.id} tick={ctx.tick} />
 
-      <div className="flex flex-wrap items-center gap-3 rounded-lg bg-accent-soft p-4">
+      <Alert tone="info" live="off" box className="flex flex-wrap items-center gap-3 rounded-lg! p-4!">
         {closed ? (
           <div className="w-full space-y-2">
             <p>
@@ -324,14 +324,14 @@ function RequestPanel({
           </Button>
         )}
         {selectedRunning && run && (run.cancelRequested || cancelNote?.runId === run.id) && (
-          <p role="status" className="w-full text-base text-warn">
+          <Alert tone="warn" live="status" className="w-full">
             {cancelNote?.runId === run.id ? cancelNote.text : `中断を頼んでいます（${run.cancelRequested!.at}）。実行しているプロセスが止めるまで実行中のままです`}
-          </p>
+          </Alert>
         )}
         {selectedRunning && run?.liveness && (run.liveness.state === "unknown" || run.liveness.state === "dead") && (
-          <p role="status" className="w-full text-base text-fg-3">
+          <Alert tone="plain" live="status" className="w-full">
             この run を実行しているプロセスを確かめられません（{run.liveness.reason}）
-          </p>
+          </Alert>
         )}
         {runs.length > 0 && (
           <select
@@ -350,17 +350,29 @@ function RequestPanel({
         {/* 使えないと分かったときだけ（状態を取れなかったときは、使えるとも使えないとも言わない） */}
         {engine && !engine.ok && !engine.unknown && <DirectTaskLink requestId={request.id} />}
         {pulseError && (
-          <p role="status" className="flex w-full flex-wrap items-center gap-2 text-base text-warn">
+          <Alert tone="warn" live="status" className="flex w-full flex-wrap items-center gap-2">
             最新の Preflight を確かめられませんでした（{pulseError}）。表示と入力はそのままです
             <Button variant="secondary" className="text-base" onClick={() => poller.current?.now()}>
               もう一度確かめる
             </Button>
-          </p>
+          </Alert>
         )}
-        {blocked && <p className="w-full text-base text-warn">{blocked}</p>}
-        {notesState.blockPlainRun && <p className="w-full text-base text-warn">{PLAIN_RUN_BLOCKED}</p>}
-        {error && <p className="w-full text-danger">{error}</p>}
-      </div>
+        {blocked && (
+          <Alert tone="warn" live="off" className="w-full">
+            {blocked}
+          </Alert>
+        )}
+        {notesState.blockPlainRun && (
+          <Alert tone="warn" live="off" className="w-full">
+            {PLAIN_RUN_BLOCKED}
+          </Alert>
+        )}
+        {error && (
+          <Alert live="off" className="w-full">
+            {error}
+          </Alert>
+        )}
+      </Alert>
 
       {notice && <PreflightNotice run={notice.run} fresh={notice.fresh} onOpen={() => setRunId(notice.run.id)} />}
 

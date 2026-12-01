@@ -86,13 +86,13 @@ export function QualityPanel({ tick, repoNames, onDirtyChange }: { tick: number;
         プロジェクトとして守る水準です。タスクを作るときに、作業先に当てはまる基準を受け入れ基準として足します（基準を変えても既にあるタスクは変えません）。P3 は確かめ方のコマンドを実行しません。
       </p>
       {loadError && <Alert>品質基準を読み込めませんでした: {loadError}</Alert>}
-      {msg && (msg.ok ? <p role="status" className="text-base text-ok-strong">{msg.text}</p> : <Alert>{msg.text}</Alert>)}
+      {msg && (msg.ok ? <Alert tone="ok" live="status">{msg.text}</Alert> : <Alert>{msg.text}</Alert>)}
       {q?.state === "invalid" && (
         <Alert box>
           project.yaml の品質基準が読めません。ファイルを直すまで変えられず、タスクも作れません: {q.problems.join(" / ")}
         </Alert>
       )}
-      {q?.state === "set" && (q.warnings ?? []).map((w) => <Alert key={w} warn>{w}</Alert>)}
+      {q?.state === "set" && (q.warnings ?? []).map((w) => <Alert key={w} tone="warn">{w}</Alert>)}
       {!draft && q && q.state !== "invalid" && (
         <>
           {saved.length ? (

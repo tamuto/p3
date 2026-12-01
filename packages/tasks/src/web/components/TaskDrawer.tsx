@@ -12,7 +12,7 @@ import { fmtTime } from "../lib/format.ts";
 import type { RequestData } from "../lib/requestData.tsx";
 import { DoneMark } from "./Marks.tsx";
 import { Outputs } from "./Outputs.tsx";
-import { Badge, Button, Empty, Field, IconButton, Id, inputCls, PlainButton, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Badge, Button, Empty, Field, IconButton, Id, inputCls, PlainButton, Section } from "@infodb/p3-shared/web/ui.tsx";
 import { NO_REPO, repoChoices, requestWorkstreams } from "../../shared/workTarget.ts";
 import { discardDraft, draftOf, editDraft, isDirty, shallowEqual, syncDraft, type Draft as DraftState } from "../lib/draft.ts";
 import { latestOnly, STALE } from "../lib/latest.ts";
@@ -186,16 +186,20 @@ export function TaskDrawer({ ctx, data, id: rawId, onClose }: { ctx: AppCtx; dat
           </div>
         </div>
         {gone && (
-          <div role="alert" className="bg-danger-soft px-5 py-2 text-danger-strong">
+          <Alert box className="rounded-none! px-5!">
             このタスクは見つかりません（外で削除・アーカイブされました）。保存はしません。入力は残っているので、必要なら写してから閉じてください。
-          </div>
+          </Alert>
         )}
         {dirty && draft.external && (
-          <div role="status" className="bg-warn-soft px-5 py-2 text-warn-strong">
+          <Alert tone="warn" live="status" box className="rounded-none! px-5!">
             編集中に他で更新されました（rev {draft.external.rev}）。このまま保存すると競合になります。入力を捨てて最新にするには「破棄」。
-          </div>
+          </Alert>
         )}
-        {msg && <div className="bg-warn-soft px-5 py-2 text-warn-strong">{msg}</div>}
+        {msg && (
+          <Alert tone="warn" live="off" box className="rounded-none! px-5!">
+            {msg}
+          </Alert>
+        )}
         <div className="flex-1 space-y-6 overflow-y-auto p-5">
           <input className={`${inputCls} text-lg font-semibold`} value={fields.title} onChange={(e) => set("title", e.target.value)} />
 
@@ -245,7 +249,7 @@ export function TaskDrawer({ ctx, data, id: rawId, onClose }: { ctx: AppCtx; dat
             </Field>
           </div>
           {task.doneAt && (
-            <div className="space-y-2 rounded-lg bg-ok-soft px-4 py-2.5">
+            <Alert tone="ok" live="off" box className="space-y-2 rounded-lg! px-4! py-2.5!">
               <p className="flex flex-wrap items-center gap-3">
                 <DoneMark />
                 <span className="min-w-0 flex-1">完了（{fmtTime(task.doneAt)}）。人の最終確認は要望を完了済にして行います</span>
@@ -257,7 +261,7 @@ export function TaskDrawer({ ctx, data, id: rawId, onClose }: { ctx: AppCtx; dat
               ) : (
                 <p className="text-base text-fg-4">受け入れ基準なし</p>
               )}
-            </div>
+            </Alert>
           )}
           <Section title="受け入れ基準と作業した側の証拠">
             <AcceptancePanel

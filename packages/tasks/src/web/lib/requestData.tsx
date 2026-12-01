@@ -3,7 +3,7 @@ import { api, ApiError, type RequestDetail } from "./api.ts";
 import { useAppData } from "./appData.tsx";
 import { latestOnly, STALE } from "./latest.ts";
 import { applyLoad, initialLoad, type LoadState } from "./requestLoad.ts";
-import { Button } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Button } from "@infodb/p3-shared/web/ui.tsx";
 
 /** 開いている要望のデータ（要望・タスク・Preflight の履歴・関係）。全体の変更通知で読み直す */
 export interface RequestData extends RequestDetail {
@@ -45,7 +45,7 @@ export function RequestDataProvider({ requestId, children, fallback }: { request
   if (data === undefined)
     return error ? (
       <div className="space-y-2 p-8">
-        <p className="text-danger">読み込めませんでした: {error}</p>
+        <Alert live="off">読み込めませんでした: {error}</Alert>
         <Button variant="link" onClick={() => void reload()}>
           もう一度読み込む
         </Button>

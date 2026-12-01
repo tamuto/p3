@@ -48,7 +48,7 @@ function ArchivePage() {
         アーカイブしたタスクを読むだけの一覧です。進捗・要望の対応済の判定・新しいレビューとリリースノートの材料には入りません。状態・最終更新はアーカイブする前の最後の値です。
       </p>
       {error && (
-        <Alert box warn>
+        <Alert box tone="warn">
           アーカイブの一覧を読み込めませんでした{list ? "（表示は前の内容のまま）" : ""}: {error}{" "}
           <Button variant="link" onClick={() => void load()}>
             もう一度読み込む
@@ -60,7 +60,7 @@ function ArchivePage() {
       ) : (
         <>
           {list.errors.length > 0 && (
-            <div role="status" className="rounded-md bg-danger-soft px-3 py-2 text-danger-strong">
+            <Alert live="status" box>
               <p>読めないアーカイブのファイルが {list.errors.length} 件あります（一覧には出していません）:</p>
               <ul className="mt-1 space-y-0.5 text-base">
                 {list.errors.map((e) => (
@@ -69,7 +69,7 @@ function ArchivePage() {
                   </li>
                 ))}
               </ul>
-            </div>
+            </Alert>
           )}
           {list.tasks.length === 0 ? (
             <Empty>アーカイブしたタスクはありません</Empty>

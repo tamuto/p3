@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { type PreflightLogEntry, type Request } from "../../../shared/types.ts";
-import { Button, Badge, cx, Meter, scoreTone, Section, type Tone } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Button, Badge, cx, Meter, scoreTone, Section, type Tone } from "@infodb/p3-shared/web/ui.tsx";
 import { type RunInfo } from "../../lib/api.ts";
 import { type AppCtx } from "../../lib/appCtx.ts";
 import { preflightSteps } from "../../lib/preflightSteps.ts";
@@ -89,20 +89,20 @@ export function RunView({
       </ol>
 
       {stale && (
-        <div role="status" className="space-y-1 rounded-md bg-warn-soft px-4 py-3 text-warn-strong ring-1 ring-warn-line">
+        <Alert tone="warn" live="status" box className="space-y-1 px-4! py-3!">
           <p className="font-semibold">{stale.title}</p>
           <p className="break-words">{stale.text}</p>
-        </div>
+        </Alert>
       )}
 
       {run.interrupted && (
-        <div role="status" className="space-y-1 rounded-md bg-surface-2 px-4 py-3 text-fg ring-1 ring-line-strong">
+        <Alert tone="plain" live="status" box className="space-y-1 px-4! py-3!">
           <p className="font-semibold">中断した run（{fmtTime(run.interrupted.at)}）</p>
           <p className="break-words">
             {run.interrupted.acknowledgedBy ? `止まっていることを ${run.interrupted.acknowledgedBy} が確かめて中断にしました` : "実行していたプロセスが終わっていたので中断にしました"}
             （{run.interrupted.reason}）。評価の結果はありません。{canRerun ? "もう一度 Preflight を実行できます" : ""}
           </p>
-        </div>
+        </Alert>
       )}
 
       <p className="text-base text-fg-3">
@@ -124,11 +124,11 @@ export function RunView({
       <LogView log={run.log} running={run.status === "running"} />
 
       {run.status === "failed" && (
-        <div className="space-y-2 rounded-md bg-danger-soft p-4">
-          <p className="text-danger">失敗: {run.error}</p>
+        <Alert live="off" box className="space-y-2 p-4!">
+          <p>失敗: {run.error}</p>
           {/* 取り消しただけなら案内しない */}
           {preflightFailed(run) && <DirectTaskLink requestId={request.id} />}
-        </div>
+        </Alert>
       )}
 
       {a && (

@@ -153,9 +153,9 @@ export function MilestoneReviewPanel({
           評価する内容
         </h3>
         {milestonesDirty && (
-          <p role="status" className="text-base text-warn">
+          <Alert tone="warn" live="status">
             ⚠ 「マイルストーン」タブに保存していない変更があります。レビューは保存した目的・予定機能で行います。
-          </p>
+          </Alert>
         )}
         {preview ? (
           <>
@@ -201,7 +201,7 @@ export function MilestoneReviewPanel({
             <p className="text-base text-fg-4">範囲: {preview.scope}</p>
           </>
         ) : (
-          <p className="text-base text-warn">このマイルストーンは project.yaml にありません（過去の記録だけを読めます）。</p>
+          <Alert tone="warn" live="off">このマイルストーンは project.yaml にありません（過去の記録だけを読めます）。</Alert>
         )}
         <p className="text-base">
           <Link to="/release-notes" search={{ m: milestone, tab: "milestones" }} className="underline">
@@ -209,9 +209,9 @@ export function MilestoneReviewPanel({
           </Link>
         </p>
         {noUnits && (
-          <p role="status" className="rounded-md bg-warn-soft p-3 text-warn-strong">
+          <Alert tone="warn" live="status" box className="p-3!">
             目的も予定機能もまだありません。「マイルストーン」タブで行の「目的・予定機能」を開いて書き、保存してから実行してください。
-          </p>
+          </Alert>
         )}
         <div className="flex flex-wrap items-center gap-3">
           {!running && preview && (
@@ -225,9 +225,9 @@ export function MilestoneReviewPanel({
             </Button>
           )}
           {msg && (
-            <span role={msg.ok ? "status" : "alert"} className={msg.ok ? "text-ok" : "text-danger"}>
+            <Alert tone={msg.ok ? "ok" : "danger"} live={msg.ok ? "status" : "alert"}>
               {msg.text}
-            </span>
+            </Alert>
           )}
         </div>
       </section>
@@ -240,17 +240,17 @@ export function MilestoneReviewPanel({
           </h3>
           {newest.run.status === "running" && (
             <>
-              <p role="status" className="text-fg-3">
+              <Alert tone="plain" live="status">
                 実行中です（Codex に頼んでいます）。終わると結果がここに出ます。
-              </p>
+              </Alert>
               {ownerUnknown && owner && "reason" in owner && (
-                <div className="space-y-2 rounded-md bg-warn-soft p-3 text-warn-strong">
+                <Alert tone="warn" live="off" box className="space-y-2 p-3!">
                   <p>実行しているプロセスを確かめられません（{owner.reason}）。止まっていると確かめたら、この実行を中断にできます。</p>
-                  <p className="text-base">中断は記録を終えるだけで、ほかの環境で動いているプロセスを止めるとは限りません。</p>
+                  <p>中断は記録を終えるだけで、ほかの環境で動いているプロセスを止めるとは限りません。</p>
                   <Button disabled={busy} onClick={() => void cancel(newest.run.id, true)}>
                     止まっていることを確かめて中断
                   </Button>
-                </div>
+                </Alert>
               )}
               {runningDetail && "run" in runningDetail && runningDetail.run.log.length > 0 && (
                 <ol className="max-h-40 overflow-y-auto font-mono text-sm text-fg-4" aria-label="進み具合">
@@ -262,10 +262,10 @@ export function MilestoneReviewPanel({
             </>
           )}
           {newest.run.status !== "running" && (
-            <p className="text-danger">
+            <Alert live="off">
               {newest.run.error ?? REVIEW_STATUS_LABELS[newest.run.status]}
               {lastDone && "（前の成功結果は下で読めます）"}
-            </p>
+            </Alert>
           )}
         </section>
       )}
@@ -434,7 +434,7 @@ function CodeList({ code, detail = false }: { code?: ReviewCodeRef[]; detail?: b
         </ul>
       ) : null}
       {!ok.length && (
-        <p className="mt-1 text-base text-warn">読める参照先がありません。実装は確かめられず、記録だけの点検になります（達成とは判定しません）。</p>
+        <Alert tone="warn" live="off" className="mt-1">読める参照先がありません。実装は確かめられず、記録だけの点検になります（達成とは判定しません）。</Alert>
       )}
     </div>
   );
@@ -464,14 +464,14 @@ function ReviewResultView({ detail, changed, canRerun, onRerun, busy }: { detail
   return (
     <div className="space-y-4">
       {changed && (
-        <div role="status" className="flex flex-wrap items-center gap-3 rounded-md bg-warn-soft p-3 text-warn-strong">
+        <Alert tone="warn" live="status" box className="flex flex-wrap items-center gap-3 p-3!">
           評価した後に、目的・予定機能か要望・タスク、参照先のコードが変わっています（この記録は評価したときの材料のままです）。
           {canRerun && (
             <Button disabled={busy} onClick={onRerun}>
               今の内容でもう一度実行
             </Button>
           )}
-        </div>
+        </Alert>
       )}
       <div>
         <p className="text-base font-medium">全体の所見</p>
@@ -534,7 +534,7 @@ function ReviewResultView({ detail, changed, canRerun, onRerun, busy }: { detail
         </div>
       )}
       <ReviewQualityView detail={detail} />
-      {detail.run.inputChanged && <p className="text-base text-warn">実行中に材料が変わりました（結果は始めたときの材料に対するものです）。</p>}
+      {detail.run.inputChanged && <Alert tone="warn" live="off">実行中に材料が変わりました（結果は始めたときの材料に対するものです）。</Alert>}
       <p className="text-base text-fg-4">範囲: {result.scope}</p>
       {input && (
         <details className="rounded-md border border-line p-3">

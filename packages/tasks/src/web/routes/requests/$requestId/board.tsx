@@ -5,7 +5,7 @@ import { DoingMark, DoneMark, TodoMark } from "../../../components/Marks.tsx";
 import { NewTaskForm } from "../../../components/request/NewTaskForm.tsx";
 import { Outputs } from "../../../components/Outputs.tsx";
 import { useAppData } from "../../../lib/appData.tsx";
-import { Badge, Button, cx, Empty, Id } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Badge, Button, cx, Empty, Id } from "@infodb/p3-shared/web/ui.tsx";
 import { api, failureOf } from "../../../lib/api.ts";
 import { warningText } from "../../../lib/warnings.ts";
 import { useAppCtx } from "../../../lib/appCtx.ts";
@@ -133,7 +133,11 @@ function BoardPage() {
 
   return (
     <div className="flex h-full flex-col">
-      {error && <div className="bg-warn-soft px-5 py-2 text-warn-strong">{error}</div>}
+      {error && (
+        <Alert tone="warn" live="off" box className="rounded-none! px-5!">
+          {error}
+        </Alert>
+      )}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 pt-4">
         <Button ref={addButton} onClick={openAdd} title="Preflight を通さずに、この要望へタスクを直接足す">
           ＋ タスクを追加
@@ -146,18 +150,18 @@ function BoardPage() {
           全 {tasks.length} 件・作業中 {doingCount} 件（うち停止中 {blockedCount} 件）
         </span>
         {notice && (
-          <span role="status" className="text-base text-ok">
+          <Alert tone="ok" live="status">
             {notice}
-          </span>
+          </Alert>
         )}
       </div>
       {onlyBlocked && blockedCount === 0 && tasks.length > 0 && (
-        <div className="mx-5 mt-3 flex flex-wrap items-center gap-2 rounded-md bg-surface-2 px-3 py-2 text-base">
+        <Alert tone="plain" live="off" box className="mx-5 mt-3 flex flex-wrap items-center gap-2">
           停止中のタスクはありません。
           <Button className="text-base" onClick={() => setOnlyBlocked(false)}>
             絞り込みを解除
           </Button>
-        </div>
+        </Alert>
       )}
       {addForm}
       {/* 広い画面は 未着手・完了 を横に並べ、その下に作業中（V 字）。狭い画面は縦に積んでページごとスクロールする */}
@@ -275,11 +279,11 @@ function Card({
       {/* 題はパスなど区切りの無い長い文字も多いので、どこでも折り返してカードに収める */}
       <p className="mt-1 leading-snug font-medium wrap-anywhere">{t.title}</p>
       {t.block && (
-        <div aria-label={`${t.id} は止まっています`} className="mt-2 space-y-0.5 rounded-md bg-warn-soft px-2 py-1.5 text-base text-warn-strong ring-1 ring-warn-line">
+        <Alert tone="warn" live="off" box aria-label={`${t.id} は止まっています`} className="mt-2 space-y-0.5 px-2! py-1.5!">
           <p className="font-semibold">⏸ 停止中（{fmtTime(t.block.since)} から）</p>
           <p className="line-clamp-2 wrap-anywhere">理由: {t.block.reason}</p>
           {t.block.decision && <p className="line-clamp-2 wrap-anywhere">決めてほしいこと: {t.block.decision}</p>}
-        </div>
+        </Alert>
       )}
       {(blocking.length > 0 || deps > 0 || aiRels > 0 || t.labels.length > 0) && (
         <div className="mt-2 flex flex-wrap gap-1">

@@ -89,7 +89,7 @@ export function TaskBlockPanel({
   return (
     <div className="space-y-2">
       {b && (
-        <div role="status" aria-label="止まっています" className="space-y-1 rounded-lg bg-warn-soft px-4 py-3 text-warn-strong ring-1 ring-warn-line">
+        <Alert tone="warn" live="status" box aria-label="止まっています" className="space-y-1 rounded-lg! px-4! py-3!">
           <p className="font-semibold">⏸ 停止中</p>
           <p className="break-words whitespace-pre-wrap">
             <span className="font-medium">理由: </span>
@@ -106,7 +106,7 @@ export function TaskBlockPanel({
               {b.decision}
             </p>
           )}
-        </div>
+        </Alert>
       )}
       {warnings.map((w) => (
         <Alert key={w} box>
@@ -157,7 +157,11 @@ export function TaskBlockPanel({
               <p className="text-base text-fg-4">停止を解除しても状態は作業中のままです。作業は自動で再開しません（AI には再開を頼んでください）。</p>
             </>
           )}
-          {external && !conflict && <p role="status" className="text-base text-warn">編集中に他で更新されました（rev {task.rev}）。このまま保存すると競合になります。</p>}
+          {external && !conflict && (
+            <Alert tone="warn" live="status">
+              編集中に他で更新されました（rev {task.rev}）。このまま保存すると競合になります。
+            </Alert>
+          )}
           {error && (
             <Alert className="flex flex-wrap items-center gap-2">
               <span className="min-w-0 break-words">{error}</span>

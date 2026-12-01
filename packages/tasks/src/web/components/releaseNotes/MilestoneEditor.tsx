@@ -5,7 +5,7 @@ import type { Milestone, MilestoneGoal } from "../../../shared/types.ts";
 import { api, saveErrorText } from "../../lib/api.ts";
 import { useAppCtx } from "../../lib/appCtx.ts";
 import { useUnsaved } from "../../lib/unsaved.ts";
-import { Button, cx, inputCls, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Button, cx, inputCls, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
 
 /** 編集中の1行。orig は取り込んだときの ID（足した行には無い）。使用中・ノートありの判定は orig で見る */
 interface Row {
@@ -203,9 +203,9 @@ export function MilestoneEditor({
       </ul>
       <Button onClick={add}>＋ マイルストーンを追加</Button>
       {unknownNotes.length > 0 && (
-        <p className="text-base text-warn">
+        <Alert tone="warn" live="off">
           ⚠ project.yaml に無いマイルストーンのノート: {unknownNotes.join(", ")}（「リリースノート」タブで読めます。同じ ID のマイルストーンを足すと定義に戻ります）
-        </p>
+        </Alert>
       )}
       <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4">
         <Button variant="primary" disabled={!dirty || busy} onClick={() => void save()}>
@@ -215,19 +215,19 @@ export function MilestoneEditor({
           元に戻す
         </Button>
         {msg && (
-          <span role={msg.ok ? "status" : "alert"} className={cx(msg.ok ? "text-ok" : "text-danger")}>
+          <Alert tone={msg.ok ? "ok" : "danger"} live={msg.ok ? "status" : "alert"}>
             {msg.ok ? msg.text : `保存できませんでした: ${msg.text}`}
-          </span>
+          </Alert>
         )}
         {dirty && !msg && !changedElsewhere && <span className="text-fg-4">未保存の変更があります</span>}
       </div>
       {changedElsewhere && (
-        <div role="status" className="flex flex-wrap items-center gap-3 rounded-md bg-warn-soft p-3 text-warn-strong">
+        <Alert tone="warn" live="status" box className="flex flex-wrap items-center gap-3 p-3!">
           編集中にマイルストーンが他で変わりました。このまま保存すると断られます（入力は残ります）。必要な入力を控えてから、最新を読み直してください。
           <Button variant="cancel" onClick={() => (reset(), setMsg(null))}>
             入力を捨てて最新を読み直す
           </Button>
-        </div>
+        </Alert>
       )}
     </div>
   );

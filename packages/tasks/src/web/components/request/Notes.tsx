@@ -1,6 +1,6 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { type PreflightRun, type Request } from "../../../shared/types.ts";
-import { Badge, Button, inputCls, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Badge, Button, inputCls, Section } from "@infodb/p3-shared/web/ui.tsx";
 import { api, type NotesInfo } from "../../lib/api.ts";
 import { nextRunLabel, notesPanelState, submitNote } from "../../lib/notes.ts";
 import { STARTING_LABEL } from "@infodb/p3-shared/web/startOnce.ts";
@@ -122,9 +122,9 @@ export function Notes({
               </ul>
             )}
             {info.invalid.map((i) => (
-              <p key={i.file} className="text-base text-danger">
+              <Alert key={i.file} live="off">
                 読めないメモ（渡しません）: {i.file} — {i.error}
-              </p>
+              </Alert>
             ))}
             {st.mode === "input" && !closed && <p className="text-base text-fg-3">{nextRunLabel(info)}</p>}
           </>
@@ -152,7 +152,11 @@ export function Notes({
             </div>
           </>
         )}
-        {message && <p className={message.error ? "text-danger" : "text-ok"}>{message.text}</p>}
+        {message && (
+          <Alert tone={message.error ? "danger" : "ok"} live="off">
+            {message.text}
+          </Alert>
+        )}
       </div>
     </Section>
   );

@@ -196,9 +196,9 @@ function MilestoneList({
         ))}
       </ul>
       {warnings.map((w) => (
-        <p key={`${w.code}:${w.target}`} className="text-base text-warn">
+        <Alert key={`${w.code}:${w.target}`} tone="warn" live="off">
           ⚠ {w.message}
-        </p>
+        </Alert>
       ))}
     </nav>
   );

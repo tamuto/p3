@@ -84,7 +84,7 @@ export function ReleaseNotePanel({ milestone, onDirtyChange }: { milestone: stri
   if (!detail || !draft)
     return loadError ? (
       <div className="space-y-2">
-        <p className="text-danger">読み込めませんでした: {loadError}</p>
+        <Alert live="off">読み込めませんでした: {loadError}</Alert>
         <Button onClick={() => void load()}>もう一度読み込む</Button>
       </div>
     ) : (
@@ -142,11 +142,11 @@ export function ReleaseNotePanel({ milestone, onDirtyChange }: { milestone: stri
           {detail.note ? `保存済み（${fmtTime(detail.note.updatedAt)}${detail.note.updatedBy ? ` · ${detail.note.updatedBy}` : ""}）` : detail.noteError ? "ノートを読めません" : "ノートなし"}
         </p>
         {detail.materialChanged && (
-          <p role="status" className="text-base text-warn">
+          <Alert tone="warn" live="status">
             ⚠ 保存のあとで要望・タスクが変わっています。本文は自動では変えていません。必要なら生成し直して確かめてから保存してください。
-          </p>
+          </Alert>
         )}
-        {loadError && <p className="text-base text-danger">取り直せませんでした（表示は前の内容のまま）: {loadError}</p>}
+        {loadError && <Alert live="off">取り直せませんでした（表示は前の内容のまま）: {loadError}</Alert>}
       </header>
 
       <div className="space-y-3">
@@ -225,7 +225,7 @@ function GenerationView({
               生成しています…（編集欄の入力はそのままです）
             </p>
           )}
-          {gen.status === "failed" && <Alert box>生成できませんでした（{FAILURE_LABEL[gen.failure ?? "error"]}）: {gen.error}</Alert>}
+          {gen.status === "failed" && <Alert live="off" box>生成できませんでした（{FAILURE_LABEL[gen.failure ?? "error"]}）: {gen.error}</Alert>}
           {gen.status === "failed" && (
             <p className="flex flex-wrap items-center gap-x-2 text-base text-fg-3">
               {MANUAL_NOTE}
@@ -236,9 +236,9 @@ function GenerationView({
           )}
           {gen.status === "cancelled" && <p className="text-base text-fg-4">取り消しました。</p>}
           {stale && (
-            <p role="status" className="text-base text-warn">
+            <Alert tone="warn" live="off">
               ⚠ {running ? "生成中に" : "生成のあとで"}要望・タスクが変わりました。この案は古い材料からのものです。
-            </p>
+            </Alert>
           )}
           {gen.status === "completed" && gen.items && (
             <div className="space-y-2">
@@ -372,9 +372,9 @@ function NoteEditor({
 
       {msg && (
         <div className="space-y-1">
-          <p role={msg.ok ? "status" : "alert"} className={msg.ok ? "text-ok" : "text-danger"}>
+          <Alert tone={msg.ok ? "ok" : "danger"} live={msg.ok ? "status" : "alert"}>
             {msg.text}
-          </p>
+          </Alert>
           {msg.warnings && <Warnings items={msg.warnings} />}
         </div>
       )}

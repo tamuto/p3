@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { copyNotice, copyText, type ClipboardLike, type CopyState } from "../lib/copy.ts";
-import { Button, cx } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Button } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * 要望 ID の表示とコピー（要望の枠の見出しのタイトルの上。どのタブでも同じ1組）。
@@ -31,9 +31,9 @@ export function RequestIdCopy({ id, clipboard }: { id: string; clipboard?: Clipb
         {notice?.ok ? <CheckIcon /> : <CopyIcon />}
         コピー
       </Button>
-      <span role="status" className={cx("min-w-0 text-base break-words", notice?.ok ? "text-ok" : "text-danger")}>
+      <Alert tone={notice?.ok ? "ok" : "danger"} live="status" className="min-w-0">
         {notice?.text ?? ""}
-      </span>
+      </Alert>
     </div>
   );
 }

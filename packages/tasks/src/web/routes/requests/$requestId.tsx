@@ -85,7 +85,7 @@ function RequestFrame() {
           </Alert>
         )}
         {data.loadError && !data.gone && (
-          <Alert box warn className="mt-2">
+          <Alert box tone="warn" className="mt-2">
             最新の内容を読み込めませんでした（表示は前の内容のまま）: {data.loadError}{" "}
             <Button variant="link" onClick={() => data.reload()}>
               もう一度読み込む

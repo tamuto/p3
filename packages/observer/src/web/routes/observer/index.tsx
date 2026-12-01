@@ -42,7 +42,7 @@ function KeyList() {
             </label>
           )}
           {load.value.unreadable.map((u) => (
-            <Alert key={u.file} warn>
+            <Alert key={u.file} tone="warn">
               ⚠ 読めないファイル {u.file}: {u.reason}
             </Alert>
           ))}

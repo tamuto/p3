@@ -110,9 +110,9 @@ export function EvidenceFilesPanel({ task, readOnly, disabled, onSaved }: { task
         <p className="text-base text-fg-4">{readOnly ? "ありません" : "まだありません"}</p>
       )}
       {task.evidenceFileProblems?.map((p) => (
-        <p key={p} className="break-words text-base text-danger">
+        <Alert key={p} live="off">
           読めない一覧: {p}（タスクのファイルを直すまで足す・外すはできません）
-        </p>
+        </Alert>
       ))}
       {!readOnly && (
         <div className="flex flex-wrap items-end gap-2">

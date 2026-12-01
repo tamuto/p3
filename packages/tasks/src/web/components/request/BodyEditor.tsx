@@ -1,6 +1,6 @@
 import { useState, type Dispatch, type SetStateAction } from "react";
 import { type Request } from "../../../shared/types.ts";
-import { Badge, Button, inputCls } from "@infodb/p3-shared/web/ui.tsx";
+import { Alert, Badge, Button, inputCls } from "@infodb/p3-shared/web/ui.tsx";
 import { api, ApiError, failureOf } from "../../lib/api.ts";
 import { discardDraft, draftOf, editDraft, isDirty, sameBody, type Draft } from "../../lib/draft.ts";
 import { bodySaveErrorText, excerpt } from "../../lib/requestEdit.ts";
@@ -135,9 +135,9 @@ export function BodyEditor({
         <p className="break-words whitespace-pre-wrap">{request.body.trim() ? request.body : <span className="text-fg-4">（本文なし）</span>}</p>
       )}
       {message && (
-        <p role={message.error ? "alert" : "status"} className={message.error ? "text-danger" : "text-ok"}>
+        <Alert tone={message.error ? "danger" : "ok"} live={message.error ? "alert" : "status"}>
           {message.text}
-        </p>
+        </Alert>
       )}
     </div>
   );

@@ -84,7 +84,11 @@ export function Clarifications({
           <Button variant="primary" disabled={!canRerun || anyDirty} onClick={onRerun}>
             保存した内容で再評価
           </Button>
-          {anyDirty && <span className="text-base text-warn">未保存の回答があります。保存するか取消してから再評価してください</span>}
+          {anyDirty && (
+            <Alert tone="warn" live="off">
+              未保存の回答があります。保存するか取消してから再評価してください
+            </Alert>
+          )}
         </div>
       )}
     </section>
@@ -205,7 +209,7 @@ function ClarificationCard({
               <input id={fid("on")} type="date" className={inputCls} value={f.on} disabled={busy} onChange={(e) => setF({ ...f, on: e.target.value })} />
             </div>
           </div>
-          {dirty && <p className="text-base text-warn">未保存の回答があります</p>}
+          {dirty && <Alert tone="warn" live="off">未保存の回答があります</Alert>}
           {error && <Alert>{error}</Alert>}
           <div className="flex flex-wrap gap-2">
             <Button variant="primary" disabled={busy || !f.answer.trim()} onClick={() => void save()}>
