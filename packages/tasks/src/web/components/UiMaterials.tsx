@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ATTACHMENT_FORMATS, type PreflightRun, type UiMaterial } from "../../shared/types.ts";
+import { FILE_FORMATS, type PreflightRun, type UiMaterial } from "../../shared/types.ts";
 import {
   draftAnchor,
   fixedAttachmentUrl,
@@ -135,7 +135,7 @@ function FixedAttachments({ requestId, run }: { requestId: string; run: Prefligh
           const x = a.extract;
           return (
             <li key={a.id} className="break-words">
-              <span className="text-fg-4">{ATTACHMENT_FORMATS[a.format]}</span> {a.name}
+              <span className="text-fg-4">{FILE_FORMATS[a.format]}</span> {a.name}
               {a.description ? ` — ${a.description}` : ""}{" "}
               <a href={fixedAttachmentUrl(requestId, run.id, a.id)} className="text-accent underline">
                 原本

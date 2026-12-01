@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, join, relative, resolve as resolvePath } from "node:path";
 import { AttachmentError, safeFileName } from "../core/store/attachments.ts";
-import { type AdoptionResult, type PreflightRun, type InputMatch, type MaterializeResult, type UiMaterialsStatus, UI_MATERIAL_KINDS, type Attachment, ATTACHMENT_FORMATS } from "../shared/types.ts";
+import { type AdoptionResult, type PreflightRun, type InputMatch, type MaterializeResult, type UiMaterialsStatus, UI_MATERIAL_KINDS, type Attachment, FILE_FORMATS } from "../shared/types.ts";
 import { type P3Context } from "../core/context.ts";
 import { NotFoundError } from "../core/store/collection.ts";
 import { table } from "./format.ts";
@@ -58,7 +58,7 @@ export async function preflightCommand(cmd: string, env: CommandEnv): Promise<nu
       // 要望は --req（か今の要望）。serve なしでファイルを直接扱う（API と同じ確かめ方）
       const rid = requestArg(undefined);
       const [sub = "ls", target] = args;
-      const fmt = (a: Attachment) => [a.id, ATTACHMENT_FORMATS[a.format], `${Math.ceil(a.bytes / 1024)}KB`, a.name, a.description ?? "", a.source ? `出典: ${a.source}` : ""];
+      const fmt = (a: Attachment) => [a.id, FILE_FORMATS[a.format], `${Math.ceil(a.bytes / 1024)}KB`, a.name, a.description ?? "", a.source ? `出典: ${a.source}` : ""];
       if (sub === "ls") {
         const { items, invalid } = await ctx.ws.attachments.list(rid);
         return out.result({ items, invalid }, () =>

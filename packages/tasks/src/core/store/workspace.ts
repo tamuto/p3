@@ -10,6 +10,7 @@ import { fileLayout, folderLayout, MarkdownCollection, NotFoundError, type Prepa
 import { newRequestId, withFileLock } from "@infodb/p3-shared/node/fsutil.ts";
 import { normalizeProject, normalizeRequest, normalizeTaskIn, REQUEST_KEY_ORDER, REQUEST_DERIVED, requestKeepRaw, TASK_DERIVED, TASK_KEY_ORDER, taskKeepRaw } from "./normalize.ts";
 import { AttachmentStore } from "./attachments.ts";
+import { EvidenceFileStore } from "./evidenceFiles.ts";
 import { DataWatcher, type DataWatcherOptions } from "./dataWatcher.ts";
 import { NoteStore } from "./noteStore.ts";
 import { PreflightStore } from "./preflightStore.ts";
@@ -63,6 +64,7 @@ export function stampStatus(prev: Task | undefined, next: Task): Task {
  *   <data>/project.yaml
  *   <data>/requests/<要望ID>/request.md
  *   <data>/requests/<要望ID>/tasks/T001.md
+ *   <data>/requests/<要望ID>/tasks/T001.files/E-.../{meta.json, file.*}   タスクの証拠のファイル（evidenceFiles.ts）
  *   <data>/requests/<要望ID>/preflight/PF-.../{run.json, assessment.json, carryover.md, drafts/D1.md}
  *   <data>/requests/<要望ID>/notes/N-....md   Preflight へのメモ
  *   <data>/requests/<要望ID>/attachments/A-.../{meta.json, file.*}   添付（画像・xlsx）
@@ -111,6 +113,7 @@ export class Workspace {
   readonly preflight: PreflightStore;
   readonly notes: NoteStore;
   readonly attachments: AttachmentStore;
+  readonly evidenceFiles: EvidenceFileStore;
   readonly releaseNotes: ReleaseNoteStore;
   /** マイルストーンレビューの履歴（milestoneReview/store.ts） */
   readonly milestoneReviews: MilestoneReviewStore;
@@ -136,6 +139,7 @@ export class Workspace {
     this.preflight = new PreflightStore(this.requestsDir);
     this.notes = new NoteStore(this.requestsDir);
     this.attachments = new AttachmentStore(this.requestsDir);
+    this.evidenceFiles = new EvidenceFileStore(this.requestsDir);
     this.releaseNotes = new ReleaseNoteStore(dataDir);
     this.milestoneReviews = new MilestoneReviewStore(dataDir);
   }
