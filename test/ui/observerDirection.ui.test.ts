@@ -28,8 +28,9 @@ describe.skipIf(!inject("chromium").available)("観測の望ましい向き", ()
       await until.count(groups, 3);
       expect(await groups.allInnerTexts()).toEqual(["成果（多いほど良い）", "問題（少ないほど良い）", "参考（向きなし）"]);
       const good = page.getByRole("region", { name: "成果（多いほど良い）" });
-      expect(await good.getByRole("listitem").count()).toBe(1);
-      await until.visible(good.getByRole("listitem").getByText("多いほど良い", { exact: true }));
+      // システムの満たした割合と、登録した項目
+      expect(await good.getByRole("link").allInnerTexts()).toEqual(["完了時の受け入れ基準: 満たした割合", "通ったテスト"]);
+      await until.count(good.getByRole("listitem").getByText("多いほど良い", { exact: true }), 2);
       await until.visible(page.getByRole("region", { name: "問題（少ないほど良い）" }).getByRole("link", { name: "手戻り" }));
       await until.visible(page.getByRole("region", { name: "参考（向きなし）" }).getByRole("link", { name: "向きの無い項目" }));
     });
