@@ -1,6 +1,7 @@
 import {
   ATTACHMENT_FILE_LIMITS,
-  ATTACHMENT_FORMATS,
+  FILE_FORMATS,
+  formatBytes,
   UI_MATERIAL_KINDS,
   type Attachment,
   type AttachmentFormat,
@@ -49,8 +50,8 @@ export function sortMaterials(items: UiMaterial[]): UiMaterial[] {
   return [...items].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
 }
 
-export const formatBytes = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.ceil(n / 1024))}KB`);
-export const formatLabel = (a: Pick<Attachment, "format">) => ATTACHMENT_FORMATS[a.format];
+export { formatBytes };
+export const formatLabel = (a: Pick<Attachment, "format">) => FILE_FORMATS[a.format];
 
 /** 添付の入力欄（失敗しても入力を残し、選び直さずに再試行できる） */
 export interface AttachForm {

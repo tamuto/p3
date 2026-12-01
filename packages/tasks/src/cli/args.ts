@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { basename, resolve as resolvePath } from "node:path";
 import { parseArgs } from "node:util";
 import { ATTACHMENT_LIMITS, AttachmentError, inspectAttachment } from "../core/store/attachments.ts";
+import type { EvidenceFileInput } from "../core/store/evidenceFiles.ts";
 import { cleanBasis, EVIDENCE_BASIS_KINDS, isEvidenceBasisKind, parseEvidenceArg, parseEvidenceFile, parseEvidenceJson, type AcceptanceOp, type EvidenceBasis } from "../features/requirements/shared/acceptance.ts";
 import { type Task, TASK_STATUSES, isTaskStatus, type TaskStatus } from "../shared/types.ts";
 import { type P3Context } from "../core/context.ts";
@@ -48,6 +49,7 @@ const OPTIONS = {
   evidence: { type: "string", multiple: true },
   "evidence-file": { type: "string" },
   "evidence-json": { type: "string" },
+  "attach-evidence": { type: "string", multiple: true },
   basis: { type: "string" },
   "check-result": { type: "string" },
   target: { type: "string", multiple: true },
@@ -270,6 +272,23 @@ export async function readAttachFiles(paths: string[]): Promise<{ path: string; 
   const total = files.reduce((n, f) => n + f.data.length, 0);
   if (total > ATTACHMENT_LIMITS.totalBytes) throw new UsageError(`添付の合計が上限（${ATTACHMENT_LIMITS.totalBytes} バイト）を超えます（要望は作っていません）`);
   return files;
+}
+
+/**
+ * 証拠のファイルを読む（move の --attach-evidence [<基準ID>=]<パス> と evidence-file add）。読めなければ使い方の誤り。
+ * 形式・上限は保存のときに確かめる（core/requestOps.ts の updateTask。1つでもだめなら何も保存しない）
+ */
+export async function readEvidenceFileArgs(specs: readonly string[], cwd: string, common: { criterionId?: string; description?: string } = {}): Promise<EvidenceFileInput[]> {
+  const out: EvidenceFileInput[] = [];
+  for (const spec of specs) {
+    const m = /^([A-Za-z0-9._-]{1,32})=(.+)$/.exec(spec);
+    const [criterionId, path] = m ? [m[1], m[2]] : [common.criterionId, spec];
+    const data = await readFile(resolvePath(cwd, path)).catch(() => {
+      throw new UsageError(`ファイルが読めません: ${path}`);
+    });
+    out.push({ data, name: basename(path), ...(criterionId ? { criterionId } : {}), ...(common.description ? { description: common.description } : {}) });
+  }
+  return out;
 }
 
 /** コマンドに渡すもの（main がプロジェクト・変更者・今の要望を決めてから渡す） */

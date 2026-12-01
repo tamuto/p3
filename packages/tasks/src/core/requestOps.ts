@@ -11,6 +11,9 @@ import { withArchiveCheck, withChildOrder, withNewChild, withParentChange } from
 import { type AncestorWarning, checkStatusChange, reopenAncestors, reopenIfNeeded } from "./requestStatus.ts";
 import { checkRepoTarget, ensureWorkstreams } from "./workTargets.ts";
 import { observeRequest, observeTask } from "./systemObservations.ts";
+import { applyEvidenceFileOps, type EvidenceFileOp } from "../features/requirements/shared/evidenceFiles.ts";
+import type { EvidenceFileInput } from "./store/evidenceFiles.ts";
+import { NotFoundError } from "./store/collection.ts";
 
 /**
  * 要望とタスクの変更の手順。CLI と API はここを呼び、引数の解釈と出力だけを持つ。
@@ -145,16 +148,23 @@ export async function createTask(
 /**
  * タスクを変える。acceptance: 受け入れ基準・証拠への操作（shared/acceptance.ts。書く直前に読み直した今の値に当て、規則に合わなければ何も書かない）。
  * blockOp: 停止の操作。完了から戻したときは手戻りの履歴に1件足す（shared/reworkHistory.ts）。
+ * files: 証拠のファイルを足す・外す（features/requirements/shared/evidenceFiles.ts）。足すものは全部確かめてから原本を置き、ロックの中で
+ * 今の一覧に当てる。保存できなければ置いた原本を消す（状態と一緒に変えるときも、半端に残さない）。外したものの原本は保存した後で消す
  */
 export async function updateTask(
   ctx: P3Context,
   rid: string,
   tid: string,
-  patch: Partial<Task> & { acceptance?: readonly AcceptanceOp[]; blockOp?: BlockOp },
+  patch: Partial<Task> & { acceptance?: readonly AcceptanceOp[]; blockOp?: BlockOp; files?: { add?: readonly EvidenceFileInput[]; rm?: readonly string[] } },
   opts: WriteOpts = {},
 ): Promise<TaskResult> {
   const col = ctx.ws.tasksOf(rid);
-  const { acceptance, blockOp, ...rest } = patch;
+  const { acceptance, blockOp, files, ...rest } = patch;
+  // 証拠のファイル: 先に全部を確かめ（何も書かない）、原本を置く。一覧に載せるのはロックの中
+  const store = ctx.ws.evidenceFiles;
+  const checked = files?.add?.length ? store.check(files.add, opts.actor) : [];
+  if (checked.length && "missing" in (await col.peek(tid))) throw new NotFoundError(`${rid}/${tid}`);
+  const fileOps: EvidenceFileOp[] = [...(checked.length ? await store.place(rid, tid, checked) : []), ...(files?.rm ?? []).map((id): EvidenceFileOp => ({ op: "rm", id }))];
   // 基準・証拠は操作（acceptance）、停止は操作（blockOp）でだけ変える（値・履歴をそのまま書く道は持たない）
   const plain = withoutManaged(rest, TASK_FIELD_GROUPS);
   const next: Partial<Task> = { ...plain };
@@ -165,7 +175,7 @@ export async function updateTask(
   for (const o of patch.repoOutputs ?? []) checkRepoTarget(ctx.ws, o.repo);
   let reworkSkipped: string | undefined;
   // 停止の操作だけで何も変わらない（同じ内容の付け直し・付いていない解除）なら書かない（rev を上げない）
-  const onlyBlock = !!blockOp && !acceptance?.length && Object.keys(next).length === 0;
+  const onlyBlock = !!blockOp && !acceptance?.length && !fileOps.length && Object.keys(next).length === 0;
   let unchanged: Task | undefined;
   // 書く直前に読み直した値（観測のシステムの項目は、この値と書いた後の値で状態の変化を見る）
   let before: Task | undefined;
@@ -191,6 +201,7 @@ export async function updateTask(
           if (acceptanceChanged(fresh, changedTo)) out = { ...out, ...changedTo };
           else if (acceptanceSeqChanged(fresh, changedTo)) out = { ...out, acceptanceSeq: changedTo.acceptanceSeq };
         }
+        if (fileOps.length) out = { ...out, evidenceFiles: applyEvidenceFileOps(fresh, fileOps) };
         // 手戻り（完了からの再開）。書く直前の値と保存する値で決める
         const rw = reworkOf(fresh, { status });
         if (!rw) return out;
@@ -201,10 +212,12 @@ export async function updateTask(
       },
       opts,
     );
-  const task = await write().catch((e: unknown) => {
+  const task = await write().catch(async (e: unknown) => {
     if (e instanceof NoChange && unchanged) return unchanged;
+    await store.discard(rid, tid, checked.map((c) => c.file.id));
     throw e;
   });
+  if (files?.rm?.length) await store.discard(rid, tid, files.rm);
   if (unchanged && task === unchanged) return { task, warnings: [] };
   const observationSkipped = before ? await observeTask(ctx, before, task, opts.actor) : [];
   const { ancestorWarnings, ...after } = await afterTaskWrite(ctx, rid, task, patch.repo, opts.actor);

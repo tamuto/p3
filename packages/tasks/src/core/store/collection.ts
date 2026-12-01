@@ -38,8 +38,8 @@ export interface Layout {
   reserved?(): Promise<string[]>;
   /** 新しい ID。attempt は衝突してやり直した回数 */
   nextId(existing: string[], attempt: number): string;
-  /** アーカイブ: 移す元と先 */
-  archive(id: string): { from: string; to: string };
+  /** アーカイブ: 移す元と先。also: 一緒に移すもの（タスクの証拠のファイルのフォルダ。無ければ移さない） */
+  archive(id: string): { from: string; to: string; also?: { from: string; to: string }[] };
 }
 
 export interface CollectionOptions<T extends Entity> {
@@ -302,11 +302,23 @@ export class MarkdownCollection<T extends Entity> {
     // ロックの中で読み直す（別のプロセスが先に移した・消したなら無い）
     this.apply(id, await this.read(id));
     this.require(id);
-    const { from, to } = this.layout.archive(id);
+    const { from, to, also = [] } = this.layout.archive(id);
+    const exists = (p: string) => access(p).then(() => true, () => false);
     // 既にアーカイブに同じ ID があれば上書きしない（rename は黙って置き換えるので先に確かめる）
-    if (await access(to).then(() => true, () => false)) throw new Error(`${id} は既にアーカイブにあります（${to}）。上書きしません`);
+    for (const t of [to, ...also.map((a) => a.to)]) if (await exists(t)) throw new Error(`${id} は既にアーカイブにあります（${t}）。上書きしません`);
     await mkdir(dirname(to), { recursive: true });
     await rename(from, to);
+    // 一緒に移すもの。移せなければエンティティも戻して投げる（通常の側に原本だけを残さない）。途中で止まったときは、
+    // アーカイブした側を読むとき通常の側の残りも読む（core/store/evidenceFiles.ts の content）
+    for (const a of also) {
+      if (!(await exists(a.from))) continue;
+      try {
+        await rename(a.from, a.to);
+      } catch (e) {
+        await rename(to, from);
+        throw e;
+      }
+    }
     this.items.delete(id);
     this.touch(id);
   }
@@ -328,7 +340,11 @@ export function fileLayout(dir: string, idPattern: RegExp, format: (n: number) =
       const nums = existing.map((id) => Number(/\d+/.exec(id)?.[0] ?? 0));
       return format((nums.length ? Math.max(...nums) : 0) + 1 + attempt);
     },
-    archive: (id) => ({ from: join(dir, `${id}.md`), to: join(dir, ".archive", `${id}.md`) }),
+    archive: (id) => ({
+      from: join(dir, `${id}.md`),
+      to: join(dir, ".archive", `${id}.md`),
+      also: [{ from: join(dir, `${id}.files`), to: join(dir, ".archive", `${id}.files`) }],
+    }),
   };
 }
 

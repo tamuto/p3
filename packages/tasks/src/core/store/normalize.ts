@@ -45,7 +45,7 @@ export const normalizeTaskIn =
     startedAt: d.startedAt ? iso(d.startedAt) : undefined,
     doneAt: d.doneAt ? iso(d.doneAt) : undefined,
     record: str(d.record)?.trim() || undefined,
-    // 受け入れ基準・停止・手戻り（fieldGroups.ts）
+    // 受け入れ基準・停止・手戻り・証拠のファイル（fieldGroups.ts）
     ...readFieldGroups(TASK_FIELD_GROUPS, d),
     relations: normalizeRelations(d.relations),
     ...(legacyRelationCount(d.relations) ? { legacyRelations: legacyRelationCount(d.relations) } : {}),
@@ -68,7 +68,7 @@ export const taskKeepRaw = (t: Task): readonly string[] => (t.legacyRelations ? 
 
 export const TASK_KEY_ORDER: (keyof Task)[] = [
   "id", "title", "status", "repo", "labels", "areas", "outputs", "repoOutputs", "record",
-  "acceptanceCriteria", "acceptanceEvidence", "acceptanceSeq", "block", "blockHistory", "relations", "rev", "createdAt", "startedAt", "doneAt", "updatedAt", "updatedBy", "reworkHistory",
+  "acceptanceCriteria", "acceptanceEvidence", "acceptanceSeq", "evidenceFiles", "block", "blockHistory", "relations", "rev", "createdAt", "startedAt", "doneAt", "updatedAt", "updatedBy", "reworkHistory",
 ];
 
 export function normalizeRequest(d: Record<string, unknown>, body: string, id: string): Request {

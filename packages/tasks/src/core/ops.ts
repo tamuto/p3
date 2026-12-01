@@ -1,8 +1,10 @@
 import { evidenceSummary } from "../features/requirements/shared/acceptance.ts";
 import { normalizeTaskId } from "../shared/refs.ts";
-import { REQUEST_STATUSES, type RequestProgress, type RequestStatus, type Task, TASK_STATUSES, type TaskStatus } from "../shared/types.ts";
+import { REQUEST_STATUSES, type RequestProgress, type EvidenceFile, type RequestStatus, type Task, TASK_STATUSES, type TaskStatus } from "../shared/types.ts";
 import type { P3Context } from "./context.ts";
 import { hierarchyNow } from "./requestStatus.ts";
+import { getArchivedTask } from "./store/archivedTasks.ts";
+import { NotFoundError } from "./store/collection.ts";
 
 /**
  * API と CLI で共通の読み取り（一覧・参照の解き方・進捗）。変更の手順は requestOps.ts。
@@ -148,3 +150,20 @@ export function progress(ctx: P3Context): RequestProgress[] {
 
 /** ID の順（数を含む部分は数として比べる: T2 < T10） */
 const byId = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
+
+/**
+ * タスクの証拠のファイルの原本（一覧にある ID だけ。所属・形式・大きさ・sha256 を確かめる）。archived はアーカイブしたタスク
+ * （読むだけ。core/store/archivedTasks.ts）。タスクか一覧に無ければ NotFoundError、原本が無い・変わっていれば EvidenceFileError
+ */
+export async function evidenceFileContent(ctx: P3Context, rid: string, tid: string, fileId: string, archived = false): Promise<{ file: EvidenceFile; data: Buffer }> {
+  let task: Task;
+  if (archived) task = await getArchivedTask(ctx.ws, rid, tid);
+  else {
+    const r = await ctx.ws.tasksOf(rid).peek(tid);
+    if (!("item" in r)) throw new NotFoundError(`${rid}/${tid}`);
+    task = r.item;
+  }
+  const file = task.evidenceFiles?.find((f) => f.id === fileId);
+  if (!file) throw new NotFoundError(`${rid}/${tid} の証拠のファイル ${fileId}`);
+  return { file, data: await ctx.ws.evidenceFiles.content(rid, tid, file, archived) };
+}

@@ -118,6 +118,10 @@ export interface Task {
   reworkHistory?: ReworkEntry[];
   /** 直接編集で読めなかった手戻りの履歴の理由（ファイルには書かない） */
   reworkProblems?: string[];
+  /** 証拠のファイルの一覧（原本はタスクの隣のフォルダ）。EvidenceFile */
+  evidenceFiles?: EvidenceFile[];
+  /** 直接編集で読めなかった証拠のファイルの一覧の理由（ファイルには書かない。あれば足す・外すを断る） */
+  evidenceFileProblems?: string[];
   relations: Relation[];
   /** ファイルに残る、今は使わない種類の関係の数（以前の置き換え supersedes など。関係のない更新ではファイルの元の値のまま書き戻す） */
   legacyRelations?: number;
@@ -565,17 +569,62 @@ export interface PreflightNote {
   body: string;
 }
 
-/** 添付の形式（初期は画像と Excel だけ） */
-export const ATTACHMENT_FORMATS = { png: "PNG 画像", jpeg: "JPEG 画像", xlsx: "Excel（xlsx）" } as const;
-export type AttachmentFormat = keyof typeof ATTACHMENT_FORMATS;
-/** 添付の上限（1つの要望あたり）。サーバで確かめ、画面でも作成の前に同じ値で知らせる */
+/**
+ * ファイルの形式（要望の添付とタスクの証拠のファイルで共通）。中身の確かめ方は core/store/attachments.ts の inspectAttachment。
+ * 要望の添付は画像と Excel だけ（ATTACHMENT_FORMAT_LIST）、証拠のファイルはテキストと PDF も（EVIDENCE_FILE_FORMAT_LIST）
+ */
+export const FILE_FORMATS = { png: "PNG 画像", jpeg: "JPEG 画像", xlsx: "Excel（xlsx）", text: "テキスト", pdf: "PDF" } as const;
+export type FileFormat = keyof typeof FILE_FORMATS;
+/** 形式ごとの拡張子（先頭が保存とダウンロードの名前に使うもの） */
+export const FILE_EXTENSIONS: Record<FileFormat, readonly string[]> = { png: ["png"], jpeg: ["jpg", "jpeg"], xlsx: ["xlsx"], text: ["txt", "log", "json", "csv", "md"], pdf: ["pdf"] };
+export const ATTACHMENT_FORMAT_LIST = ["png", "jpeg", "xlsx"] as const satisfies readonly FileFormat[];
+export const EVIDENCE_FILE_FORMAT_LIST = ["png", "jpeg", "xlsx", "text", "pdf"] as const satisfies readonly FileFormat[];
+export type AttachmentFormat = (typeof ATTACHMENT_FORMAT_LIST)[number];
+/** 拡張子から形式（無い・知らないなら undefined） */
+export function formatOfName(name: string): FileFormat | undefined {
+  const ext = name.toLowerCase().split(".").pop() ?? "";
+  return (Object.keys(FILE_EXTENSIONS) as FileFormat[]).find((f) => FILE_EXTENSIONS[f].includes(ext));
+}
+/** 大きさの表示（KB / MB） */
+export const formatBytes = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.ceil(n / 1024))}KB`);
+/** ファイルを選ぶ欄の accept（拡張子の並び） */
+export const acceptOf = (formats: readonly FileFormat[]) => formats.flatMap((f) => FILE_EXTENSIONS[f].map((e) => `.${e}`)).join(",");
+/**
+ * 添付・証拠のファイルの上限。件数と合計は要望の添付は1つの要望あたり、証拠のファイルは1つのタスクあたり。
+ * サーバで確かめ、画面でも作成の前に同じ値で知らせる
+ */
 export const ATTACHMENT_FILE_LIMITS = {
   count: 20,
   /** 画面資料の画像と同じ上限（run の中で同じ確かめ方をするため） */
   imageBytes: 5 * 1024 * 1024,
   xlsxBytes: 20 * 1024 * 1024,
+  /** テキストと PDF（証拠のファイルだけ） */
+  textBytes: 10 * 1024 * 1024,
+  pdfBytes: 10 * 1024 * 1024,
   totalBytes: 100 * 1024 * 1024,
 } as const;
+
+/**
+ * タスクの証拠のファイル（タスクの frontmatter の evidenceFiles に一覧、原本は requests/<要望ID>/tasks/<ID>.files/<ファイルの ID>/）。
+ * 規則（基準の写し・件数と合計・壊れた値の読み方）は features/requirements/shared/evidenceFiles.ts、原本は core/store/evidenceFiles.ts
+ */
+export interface EvidenceFile {
+  /** E-20261201-123456-ab12 */
+  id: string;
+  /** 元のファイル名（表示とダウンロードの名前にだけ使う） */
+  name: string;
+  format: FileFormat;
+  bytes: number;
+  description?: string;
+  /** 付けたときに指定した受け入れ基準の ID と、その時点の基準の文（基準を後で直す・消しても残る） */
+  criterionId?: string;
+  criterionText?: string;
+  /** 画像の大きさ */
+  width?: number;
+  height?: number;
+  createdAt: string;
+  createdBy?: string;
+}
 
 /**
  * 要望の添付（requests/<要望ID>/attachments/<ID>/）。原本は内部の名前で保存し、元の名前・説明・出典を残す。

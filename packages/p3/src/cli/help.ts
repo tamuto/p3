@@ -115,6 +115,7 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
                                --evidence-json 証拠.json|-  根拠つきでまとめて [{"id":"A1","result":"met","evidence":"…","basis":{"kind":"machine",…}}]
                                （--evidence と --evidence-file は根拠を書けない: 前の同じ結果の根拠を引き継ぎ、無ければ申告のみ・unverified は未確認）
                                不足（証拠なし・未達・未検証・基準を変えた後・申告のみの met）があっても完了は拒まず、stderr に出す
+                               --attach-evidence [<基準ID>=]<ファイル>  証拠のファイルも一緒に付ける（繰り返し可。だめなら状態も保存しない）
   block <T003> --reason 理由|- [--decision 決めてほしいこと|-]
                                作業中のタスクに止まっている理由を付ける・内容を直す（状態は作業中のまま。止まった時刻は直しても変えない）
                                理由 2000・決めてほしいこと 2000 文字まで。- は標準入力（どれか1つ）
@@ -129,6 +130,9 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
                                  read: --reference 読んだもの / machine: --command コマンド --check-result 結果 --target <参照先>:<コミット>
                                evidence <T003> --file 証拠.md|-  まとめて / --evidence-json 証拠.json|-  根拠つきでまとめて
                                evidence <T003> rm <ID>...  消す
+  evidence-file <T003> [ls]    証拠のファイル（PNG / JPEG / xlsx / テキスト / PDF）の一覧。--archived でアーカイブしたタスク（ls / get だけ）
+                               add <ファイル>... [--criterion A1] [--description 説明]  足す（状態は変えない。完了の後も足せる）
+                               get <E-ID> [--out ファイル]  原本を書き出す / rm <E-ID>...  外す
   archive <T003>               .archive/ へ移す（消さない。ID は再利用しない）
   ls --archived                アーカイブしたタスクの一覧（今の要望。読むだけ。壊れたファイルは「読めない」に出す）
   show <T003> --archived       アーカイブしたタスクの詳細（本文・変更の記録・成果物）。通常の ls / show / 進捗には出ない

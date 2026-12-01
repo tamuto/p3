@@ -3,9 +3,10 @@ import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { normalizeTaskId } from "../../shared/refs.ts";
-import { REQUEST_STATUSES, type Request, type ServerEvent, type Task, TASK_STATUSES, type AttachmentFormat } from "../../shared/types.ts";
+import { REQUEST_STATUSES, type Request, type ServerEvent, type Task, TASK_STATUSES, type FileFormat } from "../../shared/types.ts";
 import type { P3Context } from "../../core/context.ts";
-import { listTasks, progress, resolve } from "../../core/ops.ts";
+import { evidenceFileContent, listTasks, progress, resolve } from "../../core/ops.ts";
+import { EvidenceFileError } from "../../features/requirements/shared/evidenceFiles.ts";
 import { ConflictError, NotFoundError } from "../../core/store/collection.ts";
 import { ACCEPTANCE_RESULTS, acceptanceStatus, type EvidenceBasis } from "../../features/requirements/shared/acceptance.ts";
 import { requestRequirementView } from "../../features/requirements/shared/clarify.ts";
@@ -143,12 +144,12 @@ const actorOf = (c: Context) => c.req.header("x-p3-actor") ?? "human:web";
 /** 楽観ロック: body.rev か If-Match ヘッダ */
 const expectedRev = (c: Context, body: { rev?: number }) => body.rev ?? (c.req.header("if-match") ? Number(c.req.header("if-match")) : undefined);
 
-/** 原本を返す。xlsx は必ずダウンロードにし、画像も中身を推測させない */
-function download(c: Context, data: Buffer, format: AttachmentFormat, name: string) {
+/** 原本を返す。画像のほかは必ずダウンロードにし、画像も中身を推測させない */
+function download(c: Context, data: Buffer, format: FileFormat, name: string) {
   const file = safeFileName(name, format);
   return c.body(new Uint8Array(data), 200, {
     "Content-Type": ATTACHMENT_TYPES[format],
-    "Content-Disposition": `${format === "xlsx" ? "attachment" : "inline"}; filename="${file.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(file)}`,
+    "Content-Disposition": `${format === "png" || format === "jpeg" ? "inline" : "attachment"}; filename="${file.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(file)}`,
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "default-src 'none'",
     "Cache-Control": "private, no-cache",
@@ -332,6 +333,29 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
   // --- アーカイブしたタスク（読むだけ。通常のタスクの道はアーカイブを探さない） ------------------------
   app.get("/requests/:rid/archived-tasks", async (c) => c.json(await listArchivedTasks(ws, c.req.param("rid"))));
   app.get("/requests/:rid/archived-tasks/:tid", async (c) => c.json({ task: await getArchivedTask(ws, c.req.param("rid"), tid(c)) }));
+
+  // --- タスクの証拠のファイル（一覧はタスクの evidenceFiles。足す・外すは updateTask。原本は一覧にある ID だけ） ------------------------
+  app.post("/requests/:rid/tasks/:tid/files", bodyLimit({ maxSize: ATTACHMENT_LIMITS.xlsxBytes + 1024 * 1024, onError: (c) => c.json({ error: "大きすぎます" }, 413) }), async (c) => {
+    const form = await c.req.parseBody();
+    const file = form.file;
+    if (!(file instanceof File)) return c.json({ error: "file（ファイル）を付けてください" }, 400);
+    const text = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined);
+    const add = [{ data: Buffer.from(await file.arrayBuffer()), name: file.name, description: text(form.description), criterionId: text(form.criterionId) }];
+    const { task } = await updateTask(ctx, rid(c), tid(c), { files: { add } }, { actor: actorOf(c) });
+    return c.json(task, 201);
+  });
+  const evidenceFile = (archived: boolean) => async (c: Context) => {
+    const { file, data } = await evidenceFileContent(ctx, rid(c), tid(c), c.req.param("fid") ?? "", archived).catch((e) => {
+      throw e instanceof EvidenceFileError ? new NotFoundError(e.message) : e;
+    });
+    return download(c, data, file.format, file.name);
+  };
+  app.get("/requests/:rid/tasks/:tid/files/:fid", evidenceFile(false));
+  app.get("/requests/:rid/archived-tasks/:tid/files/:fid", evidenceFile(true));
+  app.delete("/requests/:rid/tasks/:tid/files/:fid", async (c) => {
+    const { task } = await updateTask(ctx, rid(c), tid(c), { files: { rm: [c.req.param("fid")] } }, { actor: actorOf(c) });
+    return c.json(task);
+  });
 
   // --- preflight ----------------------------------------------------------
   app.post("/requests/:rid/preflight", async (c) => {

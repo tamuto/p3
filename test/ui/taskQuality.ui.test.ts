@@ -52,7 +52,7 @@ describe.skipIf(!inject("chromium").available)("品質基準とタスク", () =>
     await step("設定を変えても既にあるタスクの基準は変わらない", async () => {
       await env.p3(["quality", "set", "Q1", "--how", "pnpm lint --max-warnings 0"]);
       await page.goto(`/requests/${ids.rid}?task=T001`);
-      await until.visible(page.locator("aside").getByText("[Q1] lint が通る（pnpm lint（成功: 終了コード 0））"));
+      await until.visible(page.locator("aside").getByText("[Q1] lint が通る（pnpm lint（成功: 終了コード 0））", { exact: true }));
       expect(await criteria(env, "T001")).toEqual(["[Q1] lint が通る（pnpm lint（成功: 終了コード 0））", "[Q2] 用語集に従う（docs/glossary.md）"]);
     });
   });

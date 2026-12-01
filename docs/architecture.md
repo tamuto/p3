@@ -851,6 +851,7 @@ src は5つの層に分け、依存の向きを `test/layers.test.ts` で確か�
 | プロジェクトの品質基準（状態・ID の振り方・操作・以前の版の読み方・タスクへの当てはめ） | `features/quality/shared/quality.ts`（保存は `features/quality/core/quality.ts` と `Workspace.writeQuality`） |
 | 作業中のタスクの止まっている理由（停止。付ける・直す・解除・履歴・止まったままの移動の拒否・壊れた値の読み方） | `shared/taskBlock.ts`（保存と状態との突き合わせは `core/requestOps.ts` の `updateTask`、集計は `core/ops.ts`） |
 | タスクの受け入れ基準と証拠（ID の振り方・操作・失効・根拠の種類・不足・壊れた値の読み方） | `features/requirements/shared/acceptance.ts`（保存は `core/requestOps.ts` の `updateTask`） |
+| タスクの証拠のファイル（基準の写し・件数と合計・壊れた一覧の読み方 / 原本の置き方と確かめ方・アーカイブ） | `features/requirements/shared/evidenceFiles.ts` / `core/store/evidenceFiles.ts`（保存は `core/requestOps.ts` の `updateTask`、形式の確かめは `core/store/attachments.ts` と共通） |
 | 確認事項と回答（確認事項の読み方・回答の規則・評価の資料）と、壊れた値の読み方 | `features/requirements/shared/clarify.ts`（要望の保存は `core/requestOps.ts` の `saveClarifyAnswer`、評価対象の固定と比較は `core/preflight/input.ts`） |
 | タスクの手戻りの履歴（完了からの再開・以前の版の契機の読み方・壊れた値） | `features/records/shared/reworkHistory.ts`（保存は `core/requestOps.ts` の `updateTask`） |
 | 観測の項目キーと値（キー・値の形・目安・値の検証・システムの項目の一覧） | observer の `shared/metric.ts`（保存は `core/metricStore.ts`） |
@@ -1238,6 +1239,16 @@ Preflight には無理に正解を出させず、根拠が足りないことと�
   （`expectedCriteria`）と今の基準が違えば題と同じく 409 で書かない（同じ題のまま他で基準が変わっても上書きしない）。
   タスク化は採用した案の基準を ID ごと写し、振った最後の番号を `acceptanceSeq` に引き継ぐ。やり直しで作ったタスクは
   上書きしない。前回の案の基準（人の編集を含む）は再評価の引き継ぎに書く。基準の無い前の run の案は基準なしとして扱う
+- **証拠のファイル**: スクリーンショット・ログ・PDF などの原本はタスクに付ける（基準 ID は任意。文の証拠とは別に持つ）。一覧は
+  frontmatter の `evidenceFiles: [{id, name, format, bytes, description, criterionId, criterionText, width, height, createdAt, createdBy}]`、
+  原本は `tasks/<ID>.files/E-.../`（`file.<拡張子>` と、確かめるための ID・形式・大きさ・sha256 の `meta.json`）。規則（基準の写し・
+  タスクごとの件数と合計・壊れた一覧の読み方）は `features/requirements/shared/evidenceFiles.ts`、原本は `core/store/evidenceFiles.ts`、
+  保存は `core/requestOps.ts` の `updateTask`（`files`）。足すときは全部を確かめてから原本を置き、ロックの中で今の一覧に当てて保存する
+  （件数・合計・基準の写しはそこで決まる。保存できなければ置いた原本を消す。状態と一緒でも半端に残さない）。外すときは一覧から外して
+  から原本を消す。どちらも途中で止まって残った原本は一覧に無いので見えない。状態には関係なく、完了の後も足せる（完了日時は変えない）。
+  付けたときの基準の文を写すので、基準を直す・消しても残る。原本を読むときは一覧にある ID だけを、形式・大きさ・sha256 で確かめる。
+  アーカイブではタスクのファイルの後に原本のフォルダを移し、移せなければタスクも戻す（途中で止まったときは、アーカイブの側を読むときに
+  通常の側の残りも読む）。Preflight には渡さない（要望の添付とは役割が違う）
 - **壊れた直接編集**: 読めない項目（重複した ID・空の文・知らない結果など）は除いて読み、理由を `acceptanceProblems`（ファイルには
   書かない）に出す。問題のあるタスクの基準・証拠は操作で変えず（直すよう知らせる）、関係のない更新ではファイルの元の値をそのまま
   書き戻す（`core/store/collection.ts` の `keepRaw`）。黙って消さない
@@ -1434,7 +1445,10 @@ Playwright が入っても、それだけでは描画の安全の条件（ネッ
 ### 添付の確かめ方と置き場所
 
 - 形式は拡張子ではなく中身で確かめる（PNG / JPEG の署名と大きさ、xlsx は ZIP の中央ディレクトリだけを読み、ブックであること・
-  マクロが無いこと・中のパスが外を指さないこと・項目 1 万まで・展開して 200MB まで）。保存のときは展開しない
+  マクロが無いこと・中のパスが外を指さないこと・項目 1 万まで・展開して 200MB まで）。保存のときは展開しない。
+  確かめ方（`core/store/attachments.ts` の `inspectAttachment`）と形式・上限（`shared/types.ts` の `FILE_FORMATS`・`ATTACHMENT_FILE_LIMITS`）は
+  タスクの証拠のファイルと共通で、受け付ける形式だけが違う（証拠のファイルはテキスト `.txt .log .json .csv .md` と PDF も。テキストは
+  UTF-8 として読めて NUL を含まないもの、PDF は先頭が `%PDF-` のもの。どちらも 10MB まで。JSON・CSV の構文までは見ない）
 - 原本は内部の名前（`file.png` など）で `attachments/A-.../` に置き、元の名前・説明・出典・追加した人と日時を `meta.json` に残す。
   ダウンロードの名前は元の名前からパスの区切り・制御文字を外したもの
 - xlsx の取り出し（`preflight/xlsx.ts`）は Preflight を始めて run に固定した原本から行う。展開後 1 項目 30MB・合計 200MB、

@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join, relative, resolve as resolvePath } from "node:path";
-import { relationRole, type ArchivedTask, type ProposedTask, type Task } from "../shared/types.ts";
+import { FILE_FORMATS, formatBytes, relationRole, type ArchivedTask, type EvidenceFile, type ProposedTask, type Task } from "../shared/types.ts";
+import { safeFileName } from "../core/store/attachments.ts";
 import { normalizeTaskId } from "../shared/refs.ts";
 import { getArchivedTask, listArchivedTasks } from "../core/store/archivedTasks.ts";
-import { listTasks, resolve, resolveRef, resolveRequestId } from "../core/ops.ts";
+import { evidenceFileContent, listTasks, resolve, resolveRef, resolveRequestId } from "../core/ops.ts";
 import { archiveTask, createTask, updateTask } from "../core/requestOps.ts";
 import { table } from "./format.ts";
 import { taskRepo } from "../shared/workTarget.ts";
@@ -11,14 +13,14 @@ import { addRepoOutputs, parseRepoOutput, repoArg } from "../core/workTargets.ts
 import { briefTask, formatAcceptance, formatBlock, formatBriefTask, taskExtras } from "./showView.ts";
 import { UsageError } from "@infodb/p3-shared/node/usage.ts";
 import { NotFoundError } from "../core/store/collection.ts";
-import { basisFromOptions, parseTaskAssignments, checkStatus, evidenceOps, readBody, type CommandEnv } from "./args.ts";
+import { basisFromOptions, parseTaskAssignments, checkStatus, evidenceOps, readBody, readEvidenceFileArgs, type CommandEnv } from "./args.ts";
 import { ACCEPTANCE_RESULTS, acceptanceStatus, applyAcceptanceOps, isAcceptanceResult, type AcceptanceOp } from "../features/requirements/shared/acceptance.ts";
 import type { BlockOp } from "../shared/taskBlock.ts";
 import { dependentsOf, formatEntity, indent, ambiguous, reopenedNote, warn, deps, workHint } from "./output.ts";
 import { requestCommand } from "./requestCommands.ts";
 import { pickRun } from "./preflightCommands.ts";
 
-/** タスクのコマンド（ls / show / find / impact / new / set / move / criteria / evidence / archive）。変更は server/requestOps.ts を通す。扱わないコマンドは undefined */
+/** タスクのコマンド（ls / show / find / impact / new / set / move / criteria / evidence / evidence-file / archive）。変更は server/requestOps.ts を通す。扱わないコマンドは undefined */
 
 const RECORD_REQUIRED =
   "AI が完了にするときは --record で変更の記録を残してください（何を変えたか・なぜ・入れた決まり・やめたもの。Markdown。- で標準入力）\n" +
@@ -152,7 +154,9 @@ export async function taskCommand(cmd: string, env: CommandEnv): Promise<number 
       if (o["repo-output"]?.length) patch.repoOutputs = addRepoOutputs(cur.repoOutputs ?? [], o["repo-output"].map((x) => parseRepoOutput(ctx.ws, x)));
       // 完了と同時に項目ごとの証拠を残す（--evidence / --evidence-file / --evidence-json。不足があっても完了は拒まない）
       const acceptance = evidenceOps(o);
-      const r = await updateTask(ctx, cur.request, tid, { ...patch, ...(acceptance.length ? { acceptance } : {}) }, { expectedRev, actor });
+      // 証拠のファイルも一緒に付ける（--attach-evidence [<基準ID>=]<パス>。1つでもだめなら状態も証拠も保存しない）
+      const add = o["attach-evidence"]?.length ? await readEvidenceFileArgs(o["attach-evidence"], cwd) : [];
+      const r = await updateTask(ctx, cur.request, tid, { ...patch, ...(acceptance.length ? { acceptance } : {}), ...(add.length ? { files: { add } } : {}) }, { expectedRev, actor });
       const { task: next, warnings } = r;
       warn(warnings);
       reworkSkippedNote(r.reworkSkipped);
@@ -174,6 +178,9 @@ export async function taskCommand(cmd: string, env: CommandEnv): Promise<number 
 
     case "evidence":
       return evidenceCommand(env);
+
+    case "evidence-file":
+      return evidenceFileCommand(env);
 
     case "archive": {
       const ref = taskArg(args[0]);
@@ -380,8 +387,8 @@ async function listArchived({ ctx, out, o, requestArg }: CommandEnv): Promise<nu
 }
 
 /** show <T003|要望/T003> --archived: アーカイブの1件。通常のタスクは探さない（同じ ID が通常にあってもアーカイブを読む） */
-async function showArchived({ ctx, out, args, current, cwd }: CommandEnv): Promise<number> {
-  const raw = args.join(" ").trim();
+/** アーカイブしたタスクの参照（T003 / <要望>/T003。通常のタスクの索引は使わない） */
+function archivedRef({ ctx, current }: CommandEnv, raw: string): { rid: string; tid: string } {
   if (!raw) throw new UsageError("タスクを指定してください（T003 / <要望>/T003）");
   const [head, tail] = raw.split("/", 2);
   const rid = tail !== undefined ? resolveRequestId(ctx, head) : current;
@@ -389,6 +396,12 @@ async function showArchived({ ctx, out, args, current, cwd }: CommandEnv): Promi
   if (!rid) throw new NotFoundError(head);
   const tid = normalizeTaskId(tail ?? head);
   if (!tid) throw new UsageError(`${raw}: タスクの ID（T003）を指定してください`);
+  return { rid, tid };
+}
+
+async function showArchived(env: CommandEnv): Promise<number> {
+  const { ctx, out, args, cwd } = env;
+  const { rid, tid } = archivedRef(env, args.join(" ").trim());
   const item = await getArchivedTask(ctx.ws, rid, tid);
   const file = relative(cwd, join(ctx.ws.requestsDir, rid, "tasks", ".archive", `${tid}.md`));
   return out.result({ item, file }, () => formatArchived(item, file));
@@ -420,4 +433,53 @@ function formatArchived(t: ArchivedTask, file: string): string {
   if (t.relations.length) lines.push("", "保存された関係:", ...t.relations.map((r) => `  → ${relationRole(r.type, "out")} ${r.target}`));
   lines.push("", `ファイル: ${file}`);
   return lines.join("\n");
+}
+
+// --- 証拠のファイル ---------------------------------------------------------
+
+/**
+ * evidence-file <タスク> [ls]                                   一覧（--archived でアーカイブしたタスク）
+ * evidence-file <タスク> add <ファイル>... [--criterion A1] [--description 説明]   足す（状態は変えない。完了の後も足せる）
+ * evidence-file <タスク> get <E-ID> [--out ファイル]                 原本を書き出す（--archived でアーカイブしたタスク）
+ * evidence-file <タスク> rm <E-ID>...                              外す
+ */
+async function evidenceFileCommand(env: CommandEnv): Promise<number> {
+  const { ctx, out, args, o, actor, expectedRev, taskArg, split, cwd } = env;
+  const [raw, sub = "ls", ...rest] = args;
+  const usage = "使い方: p3 evidence-file <タスク> [ls | add <ファイル>... [--criterion A1] [--description 説明] | get <E-ID> [--out ファイル] | rm <E-ID>...]（ls / get は --archived も）";
+  if (!raw) throw new UsageError(usage);
+  const fmt = (f: EvidenceFile) => [f.id, FILE_FORMATS[f.format], formatBytes(f.bytes), f.name, f.criterionId ? `${f.criterionId}: ${f.criterionText}` : "", f.description ?? "", `${f.createdAt.slice(0, 16)} ${f.createdBy ?? ""}`];
+  if (o.archived && sub !== "ls" && sub !== "get") throw new UsageError("アーカイブしたタスクは読むだけです（ls / get）");
+  const { rid, tid } = o.archived ? archivedRef(env, raw) : split(taskArg(raw));
+  const task: Task = o.archived ? await getArchivedTask(ctx.ws, rid, tid) : ctx.ws.tasksOf(rid).require(tid);
+  if (sub === "ls") {
+    const items = task.evidenceFiles ?? [];
+    return out.result({ ref: task.ref, items, problems: task.evidenceFileProblems ?? [] }, () =>
+      [items.length ? table(items.map(fmt)) : "証拠のファイルはありません", ...(task.evidenceFileProblems ?? []).map((p) => `[読めない] ${p}`)].join("\n"),
+    );
+  }
+  if (sub === "add") {
+    if (!rest.length) throw new UsageError(usage);
+    if ((o.criterion?.length ?? 0) > 1) throw new UsageError("--criterion は1つだけ指定できます（ファイルごとに変えるなら、分けて足してください）");
+    const add = await readEvidenceFileArgs(rest, cwd, { criterionId: o.criterion?.[0], description: o.description });
+    const before = new Set((task.evidenceFiles ?? []).map((f) => f.id));
+    const { task: next } = await updateTask(ctx, rid, tid, { files: { add } }, { expectedRev, actor });
+    const added = (next.evidenceFiles ?? []).filter((f) => !before.has(f.id));
+    return out.result({ ref: next.ref, rev: next.rev, added }, () => `証拠のファイルを足しました: ${next.ref}\n${table(added.map(fmt))}`);
+  }
+  if (sub === "get") {
+    if (rest.length !== 1) throw new UsageError(usage);
+    const got = await evidenceFileContent(ctx, rid, tid, rest[0], !!o.archived);
+    const file = resolvePath(cwd, o.out ?? safeFileName(got.file.name, got.file.format));
+    await writeFile(file, got.data, { flag: "wx" }).catch((e: NodeJS.ErrnoException) => {
+      throw e.code === "EEXIST" ? new UsageError(`${file} は既にあります（--out で別の名前に）`) : e;
+    });
+    return out.result({ ...got.file, file }, () => `書き出しました: ${file}`);
+  }
+  if (sub === "rm") {
+    if (!rest.length) throw new UsageError(usage);
+    const { task: next } = await updateTask(ctx, rid, tid, { files: { rm: rest } }, { expectedRev, actor });
+    return out.result({ ref: next.ref, rev: next.rev, removed: rest }, () => `証拠のファイルを外しました: ${rest.join(", ")}`);
+  }
+  throw new UsageError(usage);
 }

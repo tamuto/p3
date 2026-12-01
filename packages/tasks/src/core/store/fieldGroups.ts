@@ -1,11 +1,12 @@
 import { ACCEPTANCE_KEYS, readAcceptance } from "../../features/requirements/shared/acceptance.ts";
 import { BLOCK_KEYS, readBlock } from "../../shared/taskBlock.ts";
 import { readRework, REWORK_KEYS } from "../../features/records/shared/reworkHistory.ts";
+import { EVIDENCE_FILE_KEYS, readEvidenceFiles } from "../../features/requirements/shared/evidenceFiles.ts";
 import { readRequirement, REQUIREMENT_KEYS } from "../../features/requirements/shared/clarify.ts";
 import type { Request, Task } from "../../shared/types.ts";
 
 /**
- * p3 が管理する frontmatter の項目のまとまり（受け入れ基準・停止・手戻り・確認事項への回答）。以前の版の項目（済み・完了の記録・要求の根拠・
+ * p3 が管理する frontmatter の項目のまとまり（受け入れ基準・停止・手戻り・証拠のファイル・確認事項への回答）。以前の版の項目（済み・完了の記録・要求の根拠・
  * 前提の変更）は読まず、知らない項目としてファイルに残す（関係のない更新でも消さない）。1 か所で定義し、次をここから作る:
  *   - 読む（normalize.ts）: まとまりごとの読む関数を順に当てる。読めない値は除いて、まとまりの problems の名前に理由を置く
  *   - 書き戻す（collection.ts の keepRaw）: problems があるまとまりの項目は、関係のない更新でファイルの元の値のまま書く
@@ -29,6 +30,7 @@ export const TASK_FIELD_GROUPS: readonly FieldGroup<Task>[] = [
   { name: "受け入れ基準・証拠", keys: ACCEPTANCE_KEYS, problems: "acceptanceProblems", read: readAcceptance },
   { name: "停止と履歴", keys: BLOCK_KEYS, problems: "blockProblems", read: readBlock },
   { name: "手戻りの履歴", keys: REWORK_KEYS, problems: "reworkProblems", read: readRework },
+  { name: "証拠のファイル", keys: EVIDENCE_FILE_KEYS, problems: "evidenceFileProblems", read: readEvidenceFiles },
 ];
 
 export const REQUEST_FIELD_GROUPS: readonly FieldGroup<Request>[] = [

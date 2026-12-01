@@ -102,6 +102,17 @@ async function send(path: string, init: RequestInit): Promise<Response> {
   return res;
 }
 
+/** ファイルを multipart で送る（file のほかの項目は空なら送らない） */
+async function postFile<T>(path: string, input: { file: File; description?: string; source?: string; criterionId?: string }): Promise<T> {
+  const form = new FormData();
+  form.append("file", input.file);
+  for (const k of ["description", "source", "criterionId"] as const) if (input[k]?.trim()) form.append(k, input[k].trim());
+  const res = await send(path, { method: "POST", body: form });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? res.statusText, data);
+  return data as T;
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await send(path, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
@@ -291,16 +302,10 @@ export const api = {
     call<{ state: "cancelled" | "requested" | "already"; message: string; acknowledgeable?: boolean }>("POST", `/requests/${rid}/preflight/${runId}/cancel`, opts),
   attachments: (rid: string) => call<AttachmentList>("GET", `/requests/${rid}/attachments`),
   /** 添付を足す（multipart。説明・出典は空なら送らない） */
-  addAttachment: async (rid: string, input: { file: File; description?: string; source?: string }): Promise<Attachment> => {
-    const form = new FormData();
-    form.append("file", input.file);
-    if (input.description?.trim()) form.append("description", input.description.trim());
-    if (input.source?.trim()) form.append("source", input.source.trim());
-    const res = await send(`/requests/${rid}/attachments`, { method: "POST", body: form });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? res.statusText, data);
-    return data as Attachment;
-  },
+  addAttachment: (rid: string, input: { file: File; description?: string; source?: string }) => postFile<Attachment>(`/requests/${rid}/attachments`, input),
+  /** タスクの証拠のファイルを足す（基準 ID・説明は任意）。返すのはタスク */
+  addTaskFile: (ref: string, input: { file: File; description?: string; criterionId?: string }) => postFile<Task>(`${taskPath(ref)}/files`, input),
+  removeTaskFile: (ref: string, id: string) => call<Task>("DELETE", `${taskPath(ref)}/files/${encodeURIComponent(id)}`),
   removeAttachment: (rid: string, id: string) => call("DELETE", `/requests/${rid}/attachments/${id}`),
 
   /** マイルストーンのリリースノート */

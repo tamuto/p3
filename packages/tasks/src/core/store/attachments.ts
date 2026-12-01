@@ -1,14 +1,14 @@
 import { createHash, randomBytes } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ATTACHMENT_FILE_LIMITS, type Attachment, type AttachmentFormat, type FixedAttachment } from "../../shared/types.ts";
+import { ATTACHMENT_FILE_LIMITS, ATTACHMENT_FORMAT_LIST, FILE_EXTENSIONS, formatOfName, type Attachment, type FileFormat, type FixedAttachment } from "../../shared/types.ts";
 import { imageInfo, UI_LIMITS } from "../preflight/uiMaterials.ts";
 import { nowIso } from "@infodb/p3-shared/node/fsutil.ts";
 import { writeJsonRecord } from "./jsonRecord.ts";
 
 export const ATTACHMENT_ID = /^A-\d{8}-\d{6}-[0-9a-f]{4}$/;
 
-/** 上限（1つの要望あたり） */
+/** 上限（件数と合計は1つの要望あたり。証拠のファイルは1つのタスクあたり） */
 export const ATTACHMENT_LIMITS = {
   ...ATTACHMENT_FILE_LIMITS,
   /** xlsx（ZIP）の項目数と、展開したときの合計（中身は読まない。一覧だけで断る） */
@@ -18,12 +18,26 @@ export const ATTACHMENT_LIMITS = {
 
 export class AttachmentError extends Error {}
 
-const EXT: Record<AttachmentFormat, string> = { png: "png", jpeg: "jpg", xlsx: "xlsx" };
-export const ATTACHMENT_TYPES: Record<AttachmentFormat, string> = {
+/** 保存の名前の拡張子 */
+export const extOf = (f: FileFormat) => FILE_EXTENSIONS[f][0];
+/** 原本を返すときの型（画像のほかはダウンロードさせる） */
+export const ATTACHMENT_TYPES: Record<FileFormat, string> = {
   png: "image/png",
   jpeg: "image/jpeg",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  text: "text/plain; charset=utf-8",
+  pdf: "application/pdf",
 };
+
+/** 新しい ID（A-... / E-...。作った日時 + 乱数） */
+export function newFileId(prefix: "A" | "E", createdAt: string): string {
+  return `${prefix}-${createdAt.replace(/[-:]/g, "").replace("T", "-").slice(0, 15)}-${randomBytes(2).toString("hex")}`;
+}
+
+/** 断るときに出す、使える種類 */
+const SHORT: Record<FileFormat, string> = { png: "PNG", jpeg: "JPEG", xlsx: "xlsx", text: `テキスト（${FILE_EXTENSIONS.text.join(" / ")}）`, pdf: "PDF" };
+
+export const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 
 /**
  * ZIP の一覧（中央ディレクトリ）だけを読む。展開はしない（中身の読み取りは xlsx の展開で、別に上限をかけて行う）。
@@ -53,11 +67,34 @@ export function zipEntries(buf: Buffer): { name: string; uncompressed: number }[
   return entries;
 }
 
-/** 中身から形式を決めて確かめる。拡張子とも合わせる。だめなら AttachmentError */
-export function inspectAttachment(data: Buffer, name: string): { format: AttachmentFormat; width?: number; height?: number } {
-  const ext = name.toLowerCase().split(".").pop() ?? "";
-  const want: AttachmentFormat | undefined = ext === "png" ? "png" : ext === "jpg" || ext === "jpeg" ? "jpeg" : ext === "xlsx" ? "xlsx" : undefined;
-  if (!want) throw new AttachmentError(`添付できるのは PNG / JPEG / xlsx です（${name}）。xls や xlsm は xlsx で保存し直すか、画像にしてください`);
+/**
+ * 中身から形式を決めて確かめる。拡張子とも合わせる。allowed は受け付ける形式（既定は要望の添付）。だめなら AttachmentError。
+ * テキストは UTF-8 として読めて NUL を含まないもの（BOM は可。JSON・CSV の構文までは見ない）、PDF は先頭が %PDF- のもの
+ */
+export function inspectAttachment<F extends FileFormat = (typeof ATTACHMENT_FORMAT_LIST)[number]>(
+  data: Buffer,
+  name: string,
+  allowed: readonly F[] = ATTACHMENT_FORMAT_LIST as unknown as readonly F[],
+): { format: F; width?: number; height?: number } {
+  const want = formatOfName(name) as F | undefined;
+  if (!want || !allowed.includes(want)) {
+    throw new AttachmentError(`置けるのは ${allowed.map((f) => SHORT[f]).join(" / ")} です（${name}）。xls や xlsm は xlsx で保存し直すか、画像にしてください`);
+  }
+  if (want === "text") {
+    if (data.length > ATTACHMENT_LIMITS.textBytes) throw new AttachmentError(`テキストが大きすぎます（上限 ${ATTACHMENT_LIMITS.textBytes} バイト）`);
+    if (data.includes(0)) throw new AttachmentError(`${name}: テキストとして読めません（NUL を含みます）`);
+    try {
+      new TextDecoder("utf-8", { fatal: true }).decode(data);
+    } catch {
+      throw new AttachmentError(`${name}: UTF-8 のテキストとして読めません`);
+    }
+    return { format: want };
+  }
+  if (want === "pdf") {
+    if (data.length > ATTACHMENT_LIMITS.pdfBytes) throw new AttachmentError(`PDF が大きすぎます（上限 ${ATTACHMENT_LIMITS.pdfBytes} バイト）`);
+    if (data.subarray(0, 5).toString("latin1") !== "%PDF-") throw new AttachmentError(`${name}: PDF として読めません`);
+    return { format: want };
+  }
   if (want === "xlsx") {
     if (data.length > ATTACHMENT_LIMITS.xlsxBytes) throw new AttachmentError(`xlsx が大きすぎます（上限 ${ATTACHMENT_LIMITS.xlsxBytes} バイト）`);
     if (data.readUInt32LE(0) !== 0x04034b50) throw new AttachmentError(`${name}: xlsx（ZIP）として読めません`);
@@ -70,7 +107,7 @@ export function inspectAttachment(data: Buffer, name: string): { format: Attachm
     const names = new Set(entries.map((e) => e.name));
     if (!names.has("[Content_Types].xml") || !names.has("xl/workbook.xml")) throw new AttachmentError(`${name}: xlsx のブックではありません`);
     if ([...names].some((n) => /vbaProject\.bin$/i.test(n))) throw new AttachmentError(`${name}: マクロを含むブックは扱いません（マクロを外した xlsx にしてください）`);
-    return { format: "xlsx" };
+    return { format: want };
   }
   if (data.length > ATTACHMENT_LIMITS.imageBytes) throw new AttachmentError(`画像が大きすぎます（上限 ${ATTACHMENT_LIMITS.imageBytes} バイト）`);
   const info = imageInfo(data);
@@ -79,15 +116,15 @@ export function inspectAttachment(data: Buffer, name: string): { format: Attachm
   if (info.width > UI_LIMITS.width || info.height > UI_LIMITS.height || info.width * info.height > UI_LIMITS.pixels) {
     throw new AttachmentError(`${name}: 画像の大きさが上限を超えています（${info.width}x${info.height}）`);
   }
-  return info;
+  return { ...info, format: want };
 }
 
 /** ダウンロードの名前（制御文字・パスの区切りを外す） */
-export function safeFileName(name: string, format: AttachmentFormat): string {
+export function safeFileName(name: string, format: FileFormat): string {
   // oxlint-disable-next-line no-control-regex -- 制御文字を外すのが目的
   const base = name.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]/g, "_").replace(/^\.+/, "").trim().slice(0, 120);
-  const ext = `.${EXT[format]}`;
-  const withExt = /\.(png|jpe?g|xlsx)$/i.test(base) ? base : `${base || "attachment"}${ext}`;
+  const ext = `.${extOf(format)}`;
+  const withExt = formatOfName(base) === format ? base : `${base || "attachment"}${ext}`;
   return withExt || `attachment${ext}`;
 }
 
@@ -106,7 +143,7 @@ export class AttachmentStore {
   }
 
   private fileOf(requestId: string, a: Pick<Attachment, "id" | "format">) {
-    return join(this.dir(requestId), a.id, `file.${EXT[a.format]}`);
+    return join(this.dir(requestId), a.id, `file.${extOf(a.format)}`);
   }
 
   async add(requestId: string, input: { data: Buffer; name: string; description?: string; source?: string }, actor?: string): Promise<Attachment> {
@@ -118,7 +155,7 @@ export class AttachmentStore {
     const total = items.reduce((n, a) => n + a.bytes, 0) + input.data.length;
     if (total > ATTACHMENT_LIMITS.totalBytes) throw new AttachmentError(`添付の合計が上限（${ATTACHMENT_LIMITS.totalBytes} バイト）を超えます`);
     const createdAt = nowIso();
-    const id = `A-${createdAt.replace(/[-:]/g, "").replace("T", "-").slice(0, 15)}-${randomBytes(2).toString("hex")}`;
+    const id = newFileId("A", createdAt);
     const text = (v?: string) => (v?.trim() ? v.trim() : undefined);
     const a: Attachment = {
       id,
@@ -126,7 +163,7 @@ export class AttachmentStore {
       name,
       format: info.format,
       bytes: input.data.length,
-      sha256: createHash("sha256").update(input.data).digest("hex"),
+      sha256: sha256(input.data),
       ...(text(input.description) ? { description: text(input.description) } : {}),
       ...(text(input.source) ? { source: text(input.source) } : {}),
       ...(info.width ? { width: info.width, height: info.height } : {}),
@@ -137,7 +174,7 @@ export class AttachmentStore {
     const tmp = join(this.dir(requestId), `.tmp-${id}`);
     await mkdir(tmp, { recursive: true });
     try {
-      await writeFile(join(tmp, `file.${EXT[a.format]}`), input.data);
+      await writeFile(join(tmp, `file.${extOf(a.format)}`), input.data);
       await writeFile(join(tmp, "meta.json"), JSON.stringify(withoutRequest(a), null, 2) + "\n");
       await rename(tmp, join(this.dir(requestId), id));
     } catch (e) {
@@ -169,7 +206,7 @@ export class AttachmentStore {
     const st = await lstat(dir);
     if (!st.isDirectory()) throw new AttachmentError("フォルダではありません");
     const meta = JSON.parse(await readFile(join(dir, "meta.json"), "utf8"));
-    if (meta.id !== id || !(meta.format in EXT) || typeof meta.name !== "string") throw new AttachmentError("meta.json が読めません");
+    if (meta.id !== id || !(ATTACHMENT_FORMAT_LIST as readonly string[]).includes(meta.format) || typeof meta.name !== "string") throw new AttachmentError("meta.json が読めません");
     return { ...meta, requestId };
   }
 
@@ -186,7 +223,7 @@ export class AttachmentStore {
     const st = await lstat(file).catch(() => undefined);
     if (!st?.isFile()) throw new AttachmentError(`添付 ${id} の原本がありません`);
     const data = await readFile(file);
-    if (data.length !== meta.bytes || createHash("sha256").update(data).digest("hex") !== meta.sha256) {
+    if (data.length !== meta.bytes || sha256(data) !== meta.sha256) {
       throw new AttachmentError(`添付 ${id} の原本が保存したときと変わっています`);
     }
     return { meta, data };
@@ -215,7 +252,7 @@ export class AttachmentStore {
       } catch (e) {
         throw new AttachmentError(`添付を固定できません（始める間に添付が変わりました。もう一度始めてください）: ${(e as Error).message}`);
       }
-      const path = a.format === "xlsx" ? `attachments/${a.id}.xlsx` : `ui/current/${a.id}.${EXT[a.format]}`;
+      const path = a.format === "xlsx" ? `attachments/${a.id}.xlsx` : `ui/current/${a.id}.${extOf(a.format)}`;
       await mkdir(join(runDir, path, ".."), { recursive: true });
       await writeFile(join(runDir, path), data);
       const { requestId: _, ...rest } = a;

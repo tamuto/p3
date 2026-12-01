@@ -24,6 +24,8 @@ const BROKEN_TASK = [
   "  - id: broken",
   "reworkHistory:",
   "  - id: X",
+  "evidenceFiles:",
+  "  - id: 壊れた",
   "x-custom: そのまま",
 ].join("\n");
 
@@ -66,7 +68,7 @@ describe("壊れた値・知らない項目・旧データ", () => {
     expect(Object.keys(t)).not.toContain("completionProblems"); // 以前の版の完了の記録は読まない
     await updateTask(ctx, rid, tid, { title: "題だけ" });
     let d = await front(file);
-    expect(d).toMatchObject({ title: "題だけ", acceptanceCriteria: "壊れた", block: { reason: 1 }, completionRecords: [{ id: "broken" }], reworkHistory: [{ id: "X" }], "x-custom": "そのまま" });
+    expect(d).toMatchObject({ title: "題だけ", acceptanceCriteria: "壊れた", block: { reason: 1 }, completionRecords: [{ id: "broken" }], reworkHistory: [{ id: "X" }], evidenceFiles: [{ id: "壊れた" }], "x-custom": "そのまま" });
     for (const g of TASK_FIELD_GROUPS) expect(d[g.problems], g.name).toBeUndefined();
     // 基準を直す（明示した項目）: 書き戻しから外れ、ほかの壊れた項目と知らない項目は残る
     const fresh = await openTestProject(dataDir);

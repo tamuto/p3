@@ -1,5 +1,6 @@
 import { UsageError } from "@infodb/p3-shared/node/usage.ts";
 import { AcceptanceInputError } from "../features/requirements/shared/acceptance.ts";
+import { EvidenceFileError } from "../features/requirements/shared/evidenceFiles.ts";
 import { QualityInputError } from "../features/quality/shared/quality.ts";
 import { RequirementInputError } from "../features/requirements/shared/clarify.ts";
 import { BlockInputError } from "../shared/taskBlock.ts";
@@ -75,7 +76,7 @@ export function errorOutcome(e: unknown): ErrorOutcome | undefined {
   if (e instanceof QualityInputError) return { exit: e.code === "quality_conflict" ? 3 : 1, cli: e.message, ...coded(e.code === "quality_conflict" ? 409 : 400, e.code) };
   if (e instanceof MilestonesConflictError) return { exit: 3, cli: conflict(e), ...coded(409, e.code, { milestonesVersion: e.current }) };
   // 規則に合わない入力（何も書いていない）。CLI は前置きなし
-  if (e instanceof AcceptanceInputError || e instanceof RequirementInputError) return { exit: 1, cli: e.message, ...coded(400, e.code) };
+  if (e instanceof AcceptanceInputError || e instanceof RequirementInputError || e instanceof EvidenceFileError) return { exit: 1, cli: e.message, ...coded(400, e.code) };
   if (e instanceof BlockInputError) return { exit: 1, cli: e.message, ...coded(e.code === "blocked" ? 409 : 400, e.code) };
   if (e instanceof UsageError || e instanceof OpRuleError || e instanceof ProjectInputError) return { exit: 1, cli: e.message };
   // Preflight の案・子の案・評価対象（API だけ。409 は code で分ける: rev_conflict は読み直してやり直す / stale_input は評価のあとで要望が変わった）

@@ -9,6 +9,7 @@ import { AcceptanceView } from "../../features/requirements/web/Acceptance.tsx";
 import { TaskBlockPanel } from "./TaskBlock.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Outputs } from "./Outputs.tsx";
+import { EvidenceFilesPanel } from "../../features/requirements/web/EvidenceFiles.tsx";
 import { Badge, Button, Empty, Id, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 /** 読めなかった理由。表示は最後に読めた内容のまま（無言で閉じたり空にしたりしない） */
@@ -141,6 +142,9 @@ function Body({ ctx, task, rid }: { ctx: AppCtx; task: ArchivedTask; rid: string
       )}
       <Section title="受け入れ基準と作業した側の証拠">
         <AcceptanceView task={task} />
+      </Section>
+      <Section title="証拠のファイル">
+        <EvidenceFilesPanel task={task} readOnly />
       </Section>
       <Section title="成果物">
         {task.outputs.length || task.repoOutputs?.length ? <Outputs outputs={task.outputs} repoOutputs={task.repoOutputs} /> : <p className="text-base text-fg-4">ありません</p>}
