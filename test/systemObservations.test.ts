@@ -22,11 +22,12 @@ async function setup() {
 }
 
 describe("タスク", () => {
-  it("完了になるたびに基準の状態ごとの数（未達・未検証・証拠なし・古い証拠・満たした。申告の met は満たしたに数える）、完了から戻すたびに手戻り 1", async () => {
+  it("完了になるたびに基準の状態ごとの数（未達・未検証・証拠なし・古い証拠・満たした。根拠の無い met は未検証に数える）、完了から戻すたびに手戻り 1", async () => {
     const { ctx, rid, values } = await setup();
-    const { task } = await createTask(ctx, rid, { title: "実装", criteria: ["a", "b", "c", "d"] });
+    const { task } = await createTask(ctx, rid, { title: "実装", criteria: ["a", "b", "c", "d", "e"] });
     const evidence = [
-      { op: "record" as const, id: "A1", result: "met" as const, evidence: "申告", basis: { kind: "declaration" as const } },
+      { op: "record" as const, id: "A1", result: "met" as const, evidence: "読んだ", basis: { kind: "read" as const, reference: "src/a.ts" } },
+      { op: "record" as const, id: "A5", result: "met" as const, evidence: "根拠なし" },
       { op: "record" as const, id: "A2", result: "unmet" as const, evidence: "未達" },
       { op: "record" as const, id: "A3", result: "unverified" as const, evidence: "まだ" },
     ];
@@ -35,12 +36,12 @@ describe("タスク", () => {
     await updateTask(ctx, rid, task.id, { status: "done" });
     await updateTask(ctx, rid, task.id, { outputs: ["https://example.test/pr/1"] });
     const counts = async () => Object.fromEntries(await Promise.all(CRITERIA_STATES.map(async (st) => [st, (await values(`p3.task.criteria.${st}`)).map((v) => v.value)])));
-    expect(await counts()).toEqual({ unmet: [1], unverified: [1], missing: [1], stale: [0], met: [1] });
+    expect(await counts()).toEqual({ unmet: [1], unverified: [2], missing: [1], stale: [0], met: [1] });
     expect(await values("p3.task.criteria.unmet")).toEqual([{ value: 1, target: `${rid}/${task.id}`, milestone: "v1", by: "ai:x" }]);
     await updateTask(ctx, rid, task.id, { status: "doing" }, { actor: "human:a" });
     // 基準の文を変えると、その証拠は古い証拠になる
     await updateTask(ctx, rid, task.id, { status: "done", acceptance: [{ op: "edit", id: "A1", text: "a2" }] });
-    expect(await counts()).toEqual({ unmet: [1, 1], unverified: [1, 1], missing: [1, 1], stale: [1, 0], met: [0, 1] });
+    expect(await counts()).toEqual({ unmet: [1, 1], unverified: [2, 2], missing: [1, 1], stale: [1, 0], met: [0, 1] });
     expect(await values("p3.task.rework")).toEqual([{ value: 1, target: `${rid}/${task.id}`, milestone: "v1", by: "human:a" }]);
   });
 

@@ -1,8 +1,8 @@
 // 受け入れ基準と証拠の画面: タスク案の基準の編集（保存していない間はタスク化を止める）→ タスク化で写る、タスクの追加での基準の入力、
 // タスク詳細で基準と証拠を並べて確かめ・直し、不足を完了の近くに出すこと、基準を変えると証拠が再確認になること、
 // 取り直し・競合で入力を消さないこと、基準なしのタスク、アーカイブの閲覧、幅 375 での長い証拠・パス・キーボードでの到達を確かめる。
-// 根拠の種類（結果と別のラベル・古い証拠の種類未記録・画面からの入力・進捗の申告のみの印・競合で入力を残すこと・幅 375 / 1280）も
-// 確かめる。状態は CLI で用意する。
+// 根拠の種類（結果と別のラベル・根拠の記録が無い met と以前の版の旧区分を未検証に数えること・画面からの入力・進捗の印から詳細へ・
+// 競合で入力を残すこと・幅 375 / 1280）も確かめる。状態は CLI で用意する。
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
@@ -33,7 +33,7 @@ async function prepare(env: UiEnv) {
   // 案のままの要望（Mock の案は基準つき）
   ids.drafts = (await j(["request", "new", "案の基準を直す", "--body", "-"], "- CSV を書き出す\n- 画面にボタンを置く\n")).id;
   await env.p3(["preflight", ids.drafts, "--engine", "mock"]);
-  // 根拠: T001 は検査結果あり・申告のみ・読んで確認・未確認、T002 は根拠を記録する前の古い証拠（ファイルから basis を外す）
+  // 根拠: T001 は検査結果あり・根拠なし・読んで確認・未確認、T002 は以前の版が書いた旧区分の証拠（ファイルに basis を足す）
   ids.basis = (await j(["request", "new", "領収書の根拠を確かめる", "--body", "-"], "根拠の種類を見分ける。\n")).id;
   const rb = ["--req", ids.basis];
   await env.p3(["new", "領収書を添付する", ...rb, "--criterion", "画像を添付できる", "--criterion", "PDF を添付できる", "--criterion", "添付の上限を案内する", "--criterion", "古い端末で確かめる"]);
@@ -50,8 +50,8 @@ async function prepare(env: UiEnv) {
   await env.p3(["move", "T002", "done", ...rb, "--record", "記録", "--evidence", "A1=met:前に確かめた"]);
   const file = join(env.repo, ".p3", "requests", ids.basis, "tasks", "T002.md");
   const src = await readFile(file, "utf8");
-  const legacy = src.replace(/\n\s+basis:\n\s+kind: declaration/, "");
-  if (legacy === src) throw new Error("古い証拠を作れません（basis の行が見つからない）");
+  const legacy = src.replace(/(result: met\n)/, "$1    basis:\n      kind: declaration\n");
+  if (legacy === src) throw new Error("旧区分の証拠を作れません（result の行が見つからない）");
   await writeFile(file, legacy);
 }
 
@@ -71,7 +71,8 @@ describe.skipIf(!inject("chromium").available)("受け入れ基準と証拠", ()
     await step("不足の数と項目ごとの結果・証拠", async () => {
       await page.goto(`/requests/${ids.tasks}?task=T001`);
       await until.visible(page.getByText(/受け入れ基準: .*未達 1 件・証拠なし 1 件/));
-      await until.visible(panel.getByRole("listitem", { name: "受け入れ基準 A1" }).getByText("満たした", { exact: true }));
+      // Markdown の met は根拠を書けないので未検証
+      await until.visible(panel.getByRole("listitem", { name: "受け入れ基準 A1" }).getByText("未検証", { exact: true }));
       await until.visible(panel.getByRole("listitem", { name: "受け入れ基準 A2" }).getByText("満たせなかった"));
       await until.visible(panel.getByRole("listitem", { name: "受け入れ基準 A3" }).getByText("証拠なし"));
       await until.visible(panel.getByText(LONG_PATH));
@@ -85,12 +86,14 @@ describe.skipIf(!inject("chromium").available)("受け入れ基準と証拠", ()
       await until.visible(panel.getByRole("button", { name: "A3 の証拠を登録" }));
     });
 
-    await step("証拠を保存すると不足が減る（満たしたは本文が要る）", async () => {
+    await step("証拠を保存すると不足が減る（満たしたは本文と読んだものが要る）", async () => {
       await panel.getByRole("button", { name: "A3 の証拠を登録" }).click();
       await until.disabled(panel.getByRole("button", { name: "証拠を保存" }));
       await panel.getByLabel(/証拠（必須）/).fill("幅 375 で確かめた（test/ui/acceptance.ui.test.ts）");
+      await until.disabled(panel.getByRole("button", { name: "証拠を保存" }));
+      await panel.getByLabel(/読んだもの/).fill("幅 375 の画面");
       await panel.getByRole("button", { name: "証拠を保存" }).click();
-      await until.visible(page.getByText(/受け入れ基準: .*未達 1 件・申告のみの達成 2 件/));
+      await until.visible(page.getByText(/受け入れ基準: 満たした 1\/3（読んで確認 1）。未達 1 件・未検証 1 件。/));
       await until.visible(panel.getByText("幅 375 で確かめた（test/ui/acceptance.ui.test.ts）"));
     });
 
@@ -135,26 +138,28 @@ describe.skipIf(!inject("chromium").available)("受け入れ基準と証拠", ()
     });
   });
 
-  it("根拠: 進捗に申告のみのタスク数を出し、詳細で結果と根拠を分けて読み、画面から根拠を入れる", async () => {
+  it("根拠: 進捗の印から詳細を開き、結果と根拠を分けて読み、根拠の無い met は未検証。画面から根拠を入れる", async () => {
     const { page, step, env } = s;
     const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "受け入れ基準と作業した側の証拠" }) });
     const item = (id: string) => panel.getByRole("listitem", { name: `受け入れ基準 ${id}` });
     const showJson = async (t: string) => JSON.parse(await env.p3(["show", t, "--req", ids.basis, "--json"])) as { item: { acceptanceEvidence: { criterionId: string; basis?: Record<string, string> }[] } };
 
-    await step("進捗の行に申告のみのタスク数、印から（キーボードで）タスクの詳細へ", async () => {
+    await step("進捗の行に旧区分の印は無く、印から（キーボードで）タスクの詳細へ。不足に未検証", async () => {
       await page.goto("/");
       const schedule = page.getByTestId("schedule");
       const row = schedule.getByRole("link").filter({ hasText: "領収書の根拠を確かめる" });
-      await until.visible(row.getByText("申告のみ 2"));
+      await until.visible(row);
+      expect(await page.getByText(/申告/).count()).toBe(0);
       // 同じ日に完了した T001・T002 は1つの印にまとまる（一覧から選ぶ）
-      const mark = page.getByRole("button", { name: /^T001 申告のみ 1、T002 申告のみ 1$/ });
+      const mark = page.getByRole("button", { name: /^T001、T002$/ });
       await mark.focus();
       await page.keyboard.press("Enter");
-      const pick = page.getByRole("button", { name: /T001.*領収書を添付する.*申告のみ 1/ });
+      const pick = page.getByRole("button", { name: /T001.*領収書を添付する/ });
       await until.visible(pick);
       await pick.focus();
       await page.keyboard.press("Enter");
-      await until.visible(panel.getByText(/満たしたと申告 3\/4、うち申告のみ 1（読んで確認 1・検査結果あり 1）/));
+      await until.visible(panel.getByText(/満たした 2\/4（読んで確認 1・検査結果あり 1）/));
+      await until.visible(page.getByText(/受け入れ基準: 満たした 2\/4（読んで確認 1・検査結果あり 1）。未検証 2 件。/));
     });
 
     await step("結果と根拠は別のラベル。検査の項目・読んだもの", async () => {
@@ -164,15 +169,17 @@ describe.skipIf(!inject("chromium").available)("受け入れ基準と証拠", ()
       await until.visible(item("A1").getByText("根拠", { exact: true }));
       await until.visible(item("A1").getByText(MACHINE.command));
       await until.visible(item("A1").getByText(MACHINE.target));
-      await until.visible(item("A2").getByText("申告のみ", { exact: true }));
+      await until.visible(item("A2").getByText("未確認（根拠の記録なし）", { exact: true }));
+      await until.visible(item("A2").getByText("未検証", { exact: true }));
       await until.visible(item("A3").getByText("src/Receipt.tsx の案内の文"));
       await until.visible(item("A4").getByText("未確認", { exact: true }));
     });
 
-    await step("古い証拠は「申告のみ（種類未記録）」", async () => {
+    await step("以前の版の旧区分の met は「未確認（根拠の記録なし）」で未検証", async () => {
       await page.goto(`/requests/${ids.basis}?task=T002`);
-      await until.visible(item("A1").getByText("申告のみ（種類未記録）"));
-      await until.visible(item("A1").getByText(/根拠の種類を記録する前の証拠です/));
+      await until.visible(item("A1").getByText("未確認（根拠の記録なし）"));
+      await until.visible(item("A1").getByText(/満たしたには数えず未検証として扱います/));
+      await until.visible(panel.getByText(/満たした 0\/1/));
     });
 
     await step("画面から検査結果ありを入れる（欄がそろうまで保存できない）。再読み込みと CLI で同じ値", async () => {
@@ -191,7 +198,7 @@ describe.skipIf(!inject("chromium").available)("受け入れ基準と証拠", ()
       await until.visible(item("A2").getByText("検査結果あり", { exact: true }));
       const t = await showJson("T001");
       expect(t.item.acceptanceEvidence.find((e) => e.criterionId === "A2")!.basis).toEqual({ kind: "machine", command: "pnpm vitest run test/pdf.test.ts", result: "終了コード 0", target: "app:9c1d2e3" });
-      await until.visible(panel.getByText(/満たしたと申告 3\/4、うち申告のみ 0（読んで確認 1・検査結果あり 2）/));
+      await until.visible(panel.getByText(/満たした 3\/4（読んで確認 1・検査結果あり 2）/));
     });
 
     await step("本文だけ直しても根拠は変わらない。読んで確認の参照先を入れられる", async () => {
@@ -216,7 +223,8 @@ describe.skipIf(!inject("chromium").available)("受け入れ基準と証拠", ()
     await step("競合しても根拠の入力を残し、最新に合わせて保存できる", async () => {
       await panel.getByRole("button", { name: "A4 の証拠を編集" }).click();
       await panel.getByLabel("作業した側の結果").selectOption({ label: "満たした" });
-      await until.value(panel.getByLabel(/根拠の種類/), "declaration");
+      await until.value(panel.getByLabel(/根拠の種類/), "read");
+      expect(await panel.getByLabel(/根拠の種類/).locator("option").allTextContents()).toEqual(["読んで確認", "検査結果あり"]);
       await panel.getByLabel(/根拠の種類/).selectOption({ label: "検査結果あり" });
       await panel.getByLabel(/証拠（必須）/).fill("古い端末のエミュレータで確かめた");
       await panel.getByLabel(/検査のコマンド/).fill("pnpm test:legacy");
@@ -236,7 +244,7 @@ describe.skipIf(!inject("chromium").available)("受け入れ基準と証拠", ()
 
     await step("取消で根拠の入力を捨てる", async () => {
       await panel.getByRole("button", { name: "A2 の証拠を編集" }).click();
-      await panel.getByLabel(/根拠の種類/).selectOption({ label: "申告のみ" });
+      await panel.getByLabel(/根拠の種類/).selectOption({ label: "読んで確認" });
       await panel.getByRole("button", { name: "取消" }).click();
       await until.visible(item("A2").getByText("検査結果あり", { exact: true }));
     });

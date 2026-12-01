@@ -55,7 +55,7 @@ ID（F01…）は後続の要望から参照するための番号。
 | F14 | タスク案の編集・タスク化・子の要望への分割と採用 | 維持 | tasks | `src/core/preflight/{service,split,carryover}.ts`。案は人が選ぶ。タスクの直接作成の経路と、採用で引き継ぐ ID・基準・出典・依存を守る |
 | F15 | 画面資料の原稿・描画・表示と `render` コマンド | 維持 | tasks | `src/core/preflight/{uiMaterials,uiRender,wireframe,render}.ts`・`src/cli/render.ts`。描画の環境は任意。原稿と描いた画像の対応、描けないときの表示、既存のコマンドを守る |
 | F16 | タスクの直接作成・作業先とブランチ・状態・停止・依存・アーカイブ | 維持 | tasks | `src/core/{workTargets,requestOps}.ts`・`src/core/store/archivedTasks.ts`・`src/cli/taskCommands.ts`。要望を単位にした作業、古い ID と履歴を守る（タスク単位の「済み」は要望 261128-gbwmf で無くした） |
-| F17 | 受け入れ基準・証拠と根拠の種類・成果物・変更の記録 | 簡素化（済み） | tasks | `src/features/requirements/shared/acceptance.ts`・`src/core/requestOps.ts`。要望 261128-gbwmf で、人の「済み」・完了の記録と参照先のコミットの取得を無くした（人の最終確認は要望の完了済）。古い形の読み込み、申告と未確認の区別を守る |
+| F17 | 受け入れ基準・証拠と根拠の種類・成果物・変更の記録 | 簡素化（済み） | tasks | `src/features/requirements/shared/acceptance.ts`・`src/core/requestOps.ts`。要望 261128-gbwmf で、人の「済み」・完了の記録と参照先のコミットの取得を無くした（人の最終確認は要望の完了済）。古い形の読み込みを守り、根拠の無い met は未検証に数える（261130-ehcgt） |
 | F18 | 品質基準と、タスクを作るときの基準への取り込み | 簡素化（済み） | tasks | `src/features/quality/`。要望 261128-gbwmf で、基準を ID・文・対象の参照先・確かめ方だけにし、テンプレート・版・除外・取り込みの出典と差分を無くした。未設定でも使えること、作業先に応じた当てはめを守る |
 | F19 | マイルストーンレビューと run の管理（タスクの AI レビューは廃止） | 維持 | tasks | `src/features/milestoneReview/`・`src/core/reviewRuns.ts`。タスクの AI レビューは要望 261128-gbwmf で無くした |
 | F20 | 見直し候補・品質の改善要望 | 廃止（済み） | — | 要望 261128-gbwmf で無くした（完了の記録・前提の変化とともに） |

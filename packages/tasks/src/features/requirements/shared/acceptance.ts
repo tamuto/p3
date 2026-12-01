@@ -10,10 +10,10 @@ import type { Task } from "../../../shared/types.ts";
  *     変えたら、その証拠は「再確認が必要」（stale）として達成に数えない。基準を消しても証拠は「対応する基準のない証拠」（orphan）として残す
  *   - 結果は met（満たした）/ unmet（満たせなかった）/ unverified（確かめていない）。met は証拠の本文が要る
  *   - 証拠は作業した側の申告で、レビューの判定ではない。不足があっても完了を拒まない（不足は読めるようにするだけ）
- *   - 根拠の種類（basis）は結果と別に持つ: 未確認 / 申告のみ / 読んで確認（参照先）/ 検査結果あり（コマンド・結果・対象）。
+ *   - 根拠の種類（basis）は結果と別に持つ: 未確認 / 読んで確認（参照先）/ 検査結果あり（コマンド・結果・対象）。
  *     どれも作業した側の申告で、P3 は検査を実行しない。読んで確認と検査結果ありは方法の違いで、正しさの上下は付けない。
- *     人の最終確認は要望の完了済で、根拠の種類には入れない。根拠の無い古い証拠は書き換えず、読むときだけ
- *     unverified は未確認、ほかは「申告のみ（種類未記録）」として扱う（本文から推し量って格上げしない）
+ *     満たしたに数えるのは根拠が読んで確認か検査結果ありの met だけで、ほか（根拠の無い古い証拠・以前の版の旧区分）の met は
+ *     未検証として数える。古い証拠は書き換えず、読むときだけそう解釈する（本文から推し量って格上げしない）
  *   - 直接編集で壊れた項目は黙って消さず、problems として知らせる。problems があるタスクの基準・証拠は操作で変えず、
  *     関係のない更新ではファイルの元の値をそのまま書き戻す（core/store/collection.ts の keepRaw）
  */
@@ -22,11 +22,7 @@ export const ACCEPTANCE_RESULTS = ["met", "unmet", "unverified"] as const;
 export type AcceptanceResult = (typeof ACCEPTANCE_RESULTS)[number];
 export const isAcceptanceResult = (v: unknown): v is AcceptanceResult => typeof v === "string" && (ACCEPTANCE_RESULTS as readonly string[]).includes(v);
 
-export const ACCEPTANCE_RESULT_LABEL: Record<AcceptanceResult, string> = {
-  met: "満たした",
-  unmet: "満たせなかった",
-  unverified: "未検証",
-};
+export const ACCEPTANCE_RESULT_LABEL: Record<AcceptanceResult, string> = { met: "満たした", unmet: "満たせなかった", unverified: "未検証" };
 
 export const ACCEPTANCE_LIMITS = {
   /** 基準の件数 */
@@ -38,7 +34,7 @@ export const ACCEPTANCE_LIMITS = {
 } as const;
 
 /** 証拠の根拠の種類 */
-export const EVIDENCE_BASIS_KINDS = ["unverified", "declaration", "read", "machine"] as const;
+export const EVIDENCE_BASIS_KINDS = ["unverified", "read", "machine"] as const;
 export type EvidenceBasisKind = (typeof EVIDENCE_BASIS_KINDS)[number];
 export const isEvidenceBasisKind = (v: unknown): v is EvidenceBasisKind => typeof v === "string" && (EVIDENCE_BASIS_KINDS as readonly string[]).includes(v);
 
@@ -48,21 +44,22 @@ export const isEvidenceBasisKind = (v: unknown): v is EvidenceBasisKind => typeo
  */
 export type EvidenceBasis =
   | { kind: "unverified" }
-  | { kind: "declaration" }
   | { kind: "read"; reference: string }
   | { kind: "machine"; command: string; result: string; target: string };
 
-export const EVIDENCE_BASIS_LABEL: Record<EvidenceBasisKind, string> = {
-  unverified: "未確認",
-  declaration: "申告のみ",
-  read: "読んで確認",
-  machine: "検査結果あり",
-};
+/** 満たしたに数える根拠（確かめた方法の記録がある） */
+export const MET_BASIS_KINDS = ["read", "machine"] as const;
+export type MetBasisKind = (typeof MET_BASIS_KINDS)[number];
+/** 以前の版が書いた旧区分の根拠。新しくは書けず、ファイルの値を保つためだけに読む（met は未検証に数える） */
+export const LEGACY_BASIS = "declaration";
+type LegacyBasis = { kind: typeof LEGACY_BASIS };
+/** 旧区分の根拠を指定されたときの案内（CLI・API で同じ文） */
+export const LEGACY_BASIS_MESSAGE = `根拠の種類 ${LEGACY_BASIS} は無くなりました。読んで確かめたなら read（読んだもの）、検査を実行したなら machine（コマンド・結果・対象）を指定し、どちらも書けなければ結果を unverified にしてください`;
+export const EVIDENCE_BASIS_LABEL: Record<EvidenceBasisKind, string> = { unverified: "未確認", read: "読んで確認", machine: "検査結果あり" };
 
 /** 根拠の説明（画面の凡例・CLI の案内で使う） */
 export const EVIDENCE_BASIS_HINT: Record<EvidenceBasisKind, string> = {
   unverified: "まだ確かめていない",
-  declaration: "満たしたと作業した側が申告しただけ（確かめた方法の記録なし）",
   read: "作業した側（AI を含む）がコード・資料・画面を読んで確かめた",
   machine: "作業した側が記録した検査の結果（P3 は実行していない）",
 };
@@ -86,8 +83,8 @@ export interface AcceptanceEvidence {
   result: AcceptanceResult;
   /** 通したテスト・実行したコマンドと結果・画面の確認・成果物へのリンクなど（Markdown） */
   evidence: string;
-  /** 根拠の種類。無いのは根拠を記録する前の古い証拠（読むときだけ evidenceBasisOf で解釈する） */
-  basis?: EvidenceBasis;
+  /** 根拠の種類。無いのは根拠を記録しなかった証拠（旧区分と同じく読むときだけ evidenceBasisOf で解釈する） */
+  basis?: EvidenceBasis | LegacyBasis;
   recordedAt: string;
   recordedBy?: string;
 }
@@ -176,9 +173,10 @@ export function readAcceptance(d: Record<string, unknown>): AcceptanceState & { 
 }
 
 /** ファイルの根拠を読む（読めなければ理由の文） */
-function readBasis(v: unknown): EvidenceBasis | string {
-  // 以前の観測の結果の根拠（観測の実行と結果は無くなった）は、読んで確認した記録として読む（ファイルは次に保存するときにこの形になる）
+function readBasis(v: unknown): AcceptanceEvidence["basis"] | string {
+  // 旧区分はそのまま持って書き戻す（met は未検証に数える）。以前の観測の結果の根拠（観測の実行と結果は無くなった）は、読んで確認した記録として読む（ファイルは次に保存するときにこの形になる）
   const old = v as { kind?: unknown; observation?: unknown; result?: unknown } | undefined;
+  if (old?.kind === LEGACY_BASIS) return { kind: LEGACY_BASIS };
   if (old?.kind === "observation") return { kind: "read", reference: `以前の観測の結果 ${String(old.observation)}/${String(old.result)}（今は観測の結果を記録しません）` };
   try {
     return cleanBasis(v);
@@ -193,6 +191,7 @@ function readBasis(v: unknown): EvidenceBasis | string {
 export function cleanBasis(v: unknown): EvidenceBasis {
   if (!v || typeof v !== "object") throw new AcceptanceInputError("根拠は { kind, ... } の形で指定してください");
   const o = v as Record<string, unknown>;
+  if (o.kind === LEGACY_BASIS) throw new AcceptanceInputError(LEGACY_BASIS_MESSAGE);
   if (!isEvidenceBasisKind(o.kind)) throw new AcceptanceInputError(`根拠の種類は ${EVIDENCE_BASIS_KINDS.join(" / ")} のどれかです: ${String(o.kind)}`);
   const field = (key: keyof typeof BASIS_LIMITS, label: string) => {
     const t = (text(o[key]) ?? "").trim();
@@ -202,8 +201,7 @@ export function cleanBasis(v: unknown): EvidenceBasis {
   };
   switch (o.kind) {
     case "unverified":
-    case "declaration":
-      return { kind: o.kind };
+      return { kind: "unverified" };
     case "read":
       return { kind: "read", reference: field("reference", "読んだもの") };
     case "machine":
@@ -212,24 +210,32 @@ export function cleanBasis(v: unknown): EvidenceBasis {
 }
 
 /** 結果と根拠の組み合わせが合わなければ理由。met / unmet に未確認は付けない、unverified は未確認だけ */
-export function basisMismatch(result: AcceptanceResult, basis: EvidenceBasis): string | undefined {
+export function basisMismatch(result: AcceptanceResult, basis: EvidenceBasis | LegacyBasis): string | undefined {
+  if (basis.kind === LEGACY_BASIS) return undefined;
   if (result === "unverified" && basis.kind !== "unverified") return `unverified（未検証）の根拠は「未確認」だけです（${EVIDENCE_BASIS_LABEL[basis.kind]} は付けられません）`;
   if (result !== "unverified" && basis.kind === "unverified") return `${result}（${ACCEPTANCE_RESULT_LABEL[result]}）に根拠「未確認」は付けられません（確かめていないなら結果を unverified にします）`;
   return undefined;
 }
 
-/** 根拠を省いた新しい入力の既定（unverified は未確認、ほかは申告のみ） */
-export const defaultBasis = (result: AcceptanceResult): EvidenceBasis => (result === "unverified" ? { kind: "unverified" } : { kind: "declaration" });
+/** 根拠を省いた新しい入力の既定（unverified は未確認、ほかは根拠なし＝met でも未検証に数える） */
+const defaultBasis = (result: AcceptanceResult): EvidenceBasis | undefined => (result === "unverified" ? { kind: "unverified" } : undefined);
+/** 今の種類の根拠だけ（旧区分は無いものとして扱う） */
+const currentBasis = (b: AcceptanceEvidence["basis"]): EvidenceBasis | undefined => (b?.kind === LEGACY_BASIS ? undefined : b);
 
-/** 読むときの根拠。古い証拠（basis なし）は recorded: false で、unverified は未確認・ほかは申告のみと解釈する */
+/** 読むときの根拠。根拠の記録が無い証拠（旧区分を含む）は recorded: false で、未確認と解釈する */
 export function evidenceBasisOf(e: Pick<AcceptanceEvidence, "result" | "basis">): { basis: EvidenceBasis; recorded: boolean } {
-  return e.basis ? { basis: e.basis, recorded: true } : { basis: defaultBasis(e.result), recorded: false };
+  const b = currentBasis(e.basis);
+  return b ? { basis: b, recorded: true } : { basis: { kind: "unverified" }, recorded: false };
 }
 
-/** 根拠の短い表示（例: 「検査結果あり」「申告のみ（種類未記録）」） */
+/** 満たしたに数える根拠（met で、根拠が読んで確認か検査結果あり）。無ければ undefined */
+export const metBasis = ({ result, basis }: Pick<AcceptanceEvidence, "result" | "basis">): MetBasisKind | undefined =>
+  result === "met" && (basis?.kind === "read" || basis?.kind === "machine") ? basis.kind : undefined;
+
+/** 根拠の短い表示（例: 「検査結果あり」「未確認（根拠の記録なし）」） */
 export function basisLabel(e: Pick<AcceptanceEvidence, "result" | "basis">): string {
   const { basis, recorded } = evidenceBasisOf(e);
-  return `${EVIDENCE_BASIS_LABEL[basis.kind]}${recorded ? "" : "（種類未記録）"}`;
+  return `${EVIDENCE_BASIS_LABEL[basis.kind]}${recorded ? "" : "（根拠の記録なし）"}`;
 }
 
 /** 根拠の詳しい行（参照先・コマンド・結果・対象。CLI の show と画面で同じ並び） */
@@ -238,11 +244,7 @@ export function basisDetail(basis: EvidenceBasis): { label: string; value: strin
     case "read":
       return [{ label: "読んだもの", value: basis.reference }];
     case "machine":
-      return [
-        { label: "コマンド", value: basis.command },
-        { label: "検査の結果", value: basis.result },
-        { label: "対象", value: basis.target },
-      ];
+      return [{ label: "コマンド", value: basis.command }, { label: "検査の結果", value: basis.result }, { label: "対象", value: basis.target }];
     default:
       return [];
   }
@@ -262,8 +264,8 @@ export type AcceptanceOp =
   | { op: "edit"; id: string; text: string; quality?: AcceptanceCriterion["quality"] }
   | { op: "remove"; id: string }
   | { op: "order"; ids: string[] }
-  /** basis を省くと、同じ結果の前の証拠があればその根拠を引き継ぎ、無ければ既定（unverified は未確認、ほかは申告のみ） */
-  | { op: "record"; id: string; result: AcceptanceResult; evidence: string; basis?: EvidenceBasis }
+  /** basis を省くと、同じ結果の前の証拠があればその根拠を引き継ぎ、無ければ既定（unverified は未確認、ほかは根拠なし）。null は引き継がない（Markdown） */
+  | { op: "record"; id: string; result: AcceptanceResult; evidence: string; basis?: EvidenceBasis | null }
   | { op: "unrecord"; id: string };
 
 function cleanText(raw: string, label: string): string {
@@ -334,12 +336,13 @@ export function applyAcceptanceOps(
         if (op.result === "met" && !body) throw new AcceptanceInputError(`${op.id} を met にするには証拠を書いてください（通したテスト・コマンドと結果・画面の確認・リンクなど）`);
         if (body.length > ACCEPTANCE_LIMITS.evidence) throw new AcceptanceInputError(`${op.id} の証拠は ${ACCEPTANCE_LIMITS.evidence} 文字までです（${body.length} 文字）`);
         const prev = evidence.find((e) => e.criterionId === c.id);
-        // 根拠を省いた入力（古い CLI・画面）は、同じ結果の前の証拠の根拠をそのまま使う（無ければ既定）。古い証拠を開いて同じ値で
-        // 保存し直しても、根拠を足したことにはならない
-        const basis = op.basis !== undefined ? cleanBasis(op.basis) : prev && prev.result === op.result ? prev.basis : defaultBasis(op.result);
+        // 根拠を省いた入力（--evidence・画面）は、同じ結果の前の証拠の今の種類の根拠を使う（無ければ既定）。古い証拠を開いて同じ値で
+        // 保存し直しても、根拠を足したことにはならず、元の値（旧区分も）をそのまま残す
+        const prevBasis = prev?.result === op.result ? currentBasis(prev.basis) : undefined;
+        const basis = op.basis ? cleanBasis(op.basis) : (op.basis === undefined && prevBasis) || defaultBasis(op.result);
         const mismatch = basis && basisMismatch(op.result, basis);
         if (mismatch) throw new AcceptanceInputError(`${op.id}: ${mismatch}`);
-        if (prev && prev.result === op.result && prev.evidence === body && prev.criterionText === c.text && sameBasis(prev.basis, basis)) break;
+        if (prev && prev.result === op.result && prev.evidence === body && prev.criterionText === c.text && sameBasis(currentBasis(prev.basis), basis)) break;
         const entry: AcceptanceEvidence = {
           criterionId: c.id,
           criterionText: c.text,
@@ -372,8 +375,8 @@ export function applyAcceptanceOps(
 export const acceptanceSeqChanged = (a: AcceptanceState, b: AcceptanceState): boolean => (a.acceptanceSeq ?? 0) !== (b.acceptanceSeq ?? 0);
 
 /** 保存した根拠の比較の鍵（項目の順によらない） */
-const basisKey = (b: EvidenceBasis | undefined) => (b ? JSON.stringify(Object.entries(b).sort(([x], [y]) => x.localeCompare(y))) : "");
-const sameBasis = (a: EvidenceBasis | undefined, b: EvidenceBasis | undefined) => basisKey(a) === basisKey(b);
+const basisKey = (b: AcceptanceEvidence["basis"]) => (b ? JSON.stringify(Object.entries(b).sort(([x], [y]) => x.localeCompare(y))) : "");
+const sameBasis = (a: AcceptanceEvidence["basis"], b: AcceptanceEvidence["basis"]) => basisKey(a) === basisKey(b);
 
 /** 基準・証拠の中身が変わったか（並び・文言・結果・証拠・根拠。記録の日時と変更者・採番は見ない） */
 export function acceptanceChanged(a: AcceptanceState, b: AcceptanceState): boolean {
@@ -387,18 +390,16 @@ export function acceptanceChanged(a: AcceptanceState, b: AcceptanceState): boole
 
 // --- 不足を読む ----------------------------------------------------------------
 
-/** 基準1項目の今の状態。missing: 証拠なし / stale: 基準の文言が記録した後に変わった */
+/** 基準1項目の今の状態。missing: 証拠なし / stale: 基準の文言が記録した後に変わった / unverified には根拠の記録が無い met も入る */
 export type CriterionState = AcceptanceResult | "missing" | "stale";
 
 export interface AcceptanceStatus {
   /** 基準の件数 */
   total: number;
-  /** 有効な met（今の文言で記録したもの）の件数。満たしたと申告した数で、確かめた数ではない（根拠は metByBasis） */
+  /** 満たした（今の文言で、読んで確認か検査結果ありの根拠で記録した met）の件数 */
   met: number;
-  /** 有効な met の根拠ごとの件数（古い証拠は申告のみに数える。stale・orphan は入れない） */
-  metByBasis: Record<EvidenceBasisKind, number>;
-  /** 有効な met のうち根拠が申告のみの基準の ID（古い証拠を含む） */
-  declarationOnly: string[];
+  /** 満たしたの根拠ごとの件数 */
+  metByBasis: Record<MetBasisKind, number>;
   items: { id: string; text: string; state: CriterionState; evidence?: AcceptanceEvidence }[];
   /** 対応する基準のない証拠（基準を消した） */
   orphans: AcceptanceEvidence[];
@@ -415,40 +416,30 @@ export function acceptanceStatus(t: AcceptanceState & { acceptanceProblems?: str
   if (!criteria.length && !evidence.length && !problems.length) return undefined;
   const items = criteria.map((c) => {
     const e = evidence.find((x) => x.criterionId === c.id);
-    const state: CriterionState = !e ? "missing" : e.criterionText !== c.text ? "stale" : e.result;
+    const state: CriterionState = !e ? "missing" : e.criterionText !== c.text ? "stale" : e.result === "met" && !metBasis(e) ? "unverified" : e.result;
     return { id: c.id, text: c.text, state, ...(e ? { evidence: e } : {}) };
   });
   const orphans = evidence.filter((e) => !criteria.some((c) => c.id === e.criterionId));
   const ids = (s: CriterionState) => items.filter((i) => i.state === s).map((i) => i.id);
-  const metByBasis = Object.fromEntries(EVIDENCE_BASIS_KINDS.map((k) => [k, 0])) as Record<EvidenceBasisKind, number>;
-  const declarationOnly: string[] = [];
-  for (const i of items) {
-    if (i.state !== "met" || !i.evidence) continue;
-    const kind = evidenceBasisOf(i.evidence).basis.kind;
-    metByBasis[kind] += 1;
-    if (kind === "declaration") declarationOnly.push(i.id);
-  }
+  const metByBasis = { read: 0, machine: 0 };
+  for (const i of items) if (i.state === "met" && i.evidence) metByBasis[metBasis(i.evidence)!] += 1;
   const shortfalls = [
     ...(ids("missing").length ? [`証拠なし: ${ids("missing").join(", ")}`] : []),
     ...(ids("unmet").length ? [`満たせなかった: ${ids("unmet").join(", ")}`] : []),
     ...(ids("unverified").length ? [`未検証: ${ids("unverified").join(", ")}`] : []),
     ...(ids("stale").length ? [`基準を変えた後の再確認が必要: ${ids("stale").join(", ")}`] : []),
-    // 注意（完了・済みは拒まない）: 満たしたと申告しただけで、確かめた方法の記録が無い
-    ...(declarationOnly.length ? [`申告のみの met（確かめた方法の記録なし）: ${declarationOnly.join(", ")}`] : []),
     ...(orphans.length ? [`対応する基準のない証拠: ${orphans.map((e) => e.criterionId).join(", ")}`] : []),
     ...problems.map((p) => `読めない: ${p}`),
   ];
-  return { total: criteria.length, met: ids("met").length, metByBasis, declarationOnly, items, orphans, problems, shortfalls };
+  return { total: criteria.length, met: ids("met").length, metByBasis, items, orphans, problems, shortfalls };
 }
 
 /** 進捗の一覧に載せる小さな概要（本文は載せない）。基準も証拠も問題も無いタスクは undefined */
 export interface EvidenceSummary {
-  /** 有効な met の件数（満たしたと申告した数） */
+  /** 満たした（根拠の記録がある有効な met）の件数 */
   met: number;
   total: number;
-  /** 申告のみの met の件数 */
-  declarationOnly: number;
-  metByBasis: Record<EvidenceBasisKind, number>;
+  metByBasis: Record<MetBasisKind, number>;
   /** 読めない値がある */
   problems: boolean;
 }
@@ -456,7 +447,7 @@ export interface EvidenceSummary {
 export function evidenceSummary(t: AcceptanceState & { acceptanceProblems?: string[] }): EvidenceSummary | undefined {
   const s = acceptanceStatus(t);
   if (!s) return undefined;
-  return { met: s.met, total: s.total, declarationOnly: s.declarationOnly.length, metByBasis: s.metByBasis, problems: s.problems.length > 0 };
+  return { met: s.met, total: s.total, metByBasis: s.metByBasis, problems: s.problems.length > 0 };
 }
 
 // --- CLI の証拠の入力 -----------------------------------------------------------
@@ -470,7 +461,7 @@ export function parseEvidenceArg(arg: string): Extract<AcceptanceOp, { op: "reco
 
 /**
  * 証拠のファイル（Markdown）。見出し `## <基準の ID> <結果>` ごとに、次の見出しまでを証拠の本文として読む。
- * 最初の見出しの前に文があれば断る（取りこぼさない）
+ * 最初の見出しの前に文があれば断る（取りこぼさない）。根拠は書けず、前の根拠も引き継がない（met は未検証に数える）
  */
 export function parseEvidenceFile(src: string): Extract<AcceptanceOp, { op: "record" }>[] {
   const out: Extract<AcceptanceOp, { op: "record" }>[] = [];
@@ -485,7 +476,7 @@ export function parseEvidenceFile(src: string): Extract<AcceptanceOp, { op: "rec
     if (h) {
       if (!isAcceptanceResult(h[2])) throw new AcceptanceInputError(`証拠のファイルの見出しの結果は ${ACCEPTANCE_RESULTS.join(" / ")} のどれかです: ${line}`);
       flush();
-      cur = { op: "record", id: h[1], result: h[2], evidence: "" };
+      cur = { op: "record", id: h[1], result: h[2], evidence: "", basis: null };
       continue;
     }
     if (!cur && line.trim()) throw new AcceptanceInputError(`証拠のファイルは「## <基準の ID> <結果>」の見出しから始めてください: ${line}`);

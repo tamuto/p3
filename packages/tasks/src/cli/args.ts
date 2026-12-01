@@ -4,7 +4,7 @@ import { basename, resolve as resolvePath } from "node:path";
 import { parseArgs } from "node:util";
 import { ATTACHMENT_LIMITS, AttachmentError, inspectAttachment } from "../core/store/attachments.ts";
 import type { EvidenceFileInput } from "../core/store/evidenceFiles.ts";
-import { cleanBasis, EVIDENCE_BASIS_KINDS, isEvidenceBasisKind, parseEvidenceArg, parseEvidenceFile, parseEvidenceJson, type AcceptanceOp, type EvidenceBasis } from "../features/requirements/shared/acceptance.ts";
+import { cleanBasis, EVIDENCE_BASIS_KINDS, isEvidenceBasisKind, LEGACY_BASIS, LEGACY_BASIS_MESSAGE, parseEvidenceArg, parseEvidenceFile, parseEvidenceJson, type AcceptanceOp, type EvidenceBasis } from "../features/requirements/shared/acceptance.ts";
 import { type Task, TASK_STATUSES, isTaskStatus, type TaskStatus } from "../shared/types.ts";
 import { type P3Context } from "../core/context.ts";
 import { repoArg } from "../core/workTargets.ts";
@@ -241,8 +241,8 @@ export function basisFromOptions(o: { basis?: string; reference?: string; comman
     if (present.length) throw new UsageError(`${present.map((k) => names[k]).join("・")} を使うときは --basis（${EVIDENCE_BASIS_KINDS.join("|")}）も指定してください`);
     return undefined;
   }
-  if (!isEvidenceBasisKind(o.basis)) throw new UsageError(`--basis は ${EVIDENCE_BASIS_KINDS.join(" / ")} のどれかです: ${o.basis}`);
-  const allowed: Record<string, (keyof typeof given)[]> = { unverified: [], declaration: [], read: ["reference"], machine: ["command", "result", "target"] };
+  if (!isEvidenceBasisKind(o.basis)) throw new UsageError(o.basis === LEGACY_BASIS ? LEGACY_BASIS_MESSAGE : `--basis は ${EVIDENCE_BASIS_KINDS.join(" / ")} のどれかです: ${o.basis}`);
+  const allowed: Record<string, (keyof typeof given)[]> = { unverified: [], read: ["reference"], machine: ["command", "result", "target"] };
   const extra = present.filter((k) => !allowed[o.basis!].includes(k));
   if (extra.length) throw new UsageError(`--basis ${o.basis} には ${extra.map((k) => names[k]).join("・")} を使いません`);
   if ((given.target?.length ?? 0) > 1) throw new UsageError("--target は1つだけ指定できます");

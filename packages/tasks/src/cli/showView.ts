@@ -1,7 +1,7 @@
 import { ANSWER_STATE_LABEL, requestRequirementView, type RequestRequirementView } from "../features/requirements/shared/clarify.ts";
 import { absRef, parseRef } from "../shared/refs.ts";
 import type { Request, Task } from "../shared/types.ts";
-import { acceptanceStatus, basisDetail, basisLabel, EVIDENCE_BASIS_KINDS, EVIDENCE_BASIS_LABEL, evidenceBasisOf, type AcceptanceEvidence, type CriterionState } from "../features/requirements/shared/acceptance.ts";
+import { acceptanceStatus, basisDetail, basisLabel, MET_BASIS_KINDS, EVIDENCE_BASIS_LABEL, evidenceBasisOf, type AcceptanceEvidence, type CriterionState } from "../features/requirements/shared/acceptance.ts";
 import { blockWarnings } from "../shared/taskBlock.ts";
 import { REWORK_CAUSE_LABEL, reworkLine } from "../features/records/shared/reworkHistory.ts";
 import type { P3Context } from "../core/context.ts";
@@ -78,9 +78,9 @@ export function formatBlock(task: Pick<Task, "status" | "block" | "blockHistory"
 export function formatAcceptance(task: Task, { emptyLine = true } = {}): string[] {
   const acc = acceptanceStatus(task);
   if (!acc) return emptyLine ? ["受け入れ基準なし"] : [];
-  const kinds = EVIDENCE_BASIS_KINDS.filter((k) => acc.metByBasis[k] > 0).map((k) => `${EVIDENCE_BASIS_LABEL[k]} ${acc.metByBasis[k]}`);
-  const lines = [`受け入れ基準（${acc.met}/${acc.total} を満たしたと申告${kinds.length ? `。根拠: ${kinds.join("・")}` : ""}）:`];
-  // 根拠の行: 結果と別に、種類（古い証拠は「種類未記録」）と、読んだもの・検査のコマンド・結果・対象
+  const kinds = MET_BASIS_KINDS.filter((k) => acc.metByBasis[k] > 0).map((k) => `${EVIDENCE_BASIS_LABEL[k]} ${acc.metByBasis[k]}`);
+  const lines = [`受け入れ基準（満たした ${acc.met}/${acc.total}${kinds.length ? `。根拠: ${kinds.join("・")}` : ""}）:`];
+  // 根拠の行: 結果と別に、種類（記録の無い証拠は「根拠の記録なし」）と、読んだもの・検査のコマンド・結果・対象
   const basisLines = (e: AcceptanceEvidence) => [`      根拠: ${basisLabel(e)}`, ...basisDetail(evidenceBasisOf(e).basis).map((d) => `        ${d.label}: ${d.value.split("\n").join("\n          ")}`)];
   for (const i of acc.items) {
     lines.push(`  ${i.id}  ${i.text}`, `      ${STATE_MARK[i.state]}`);
