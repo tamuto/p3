@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { dataFs } from "@infodb/p3-shared/node/fsutil.ts";
 import { join, relative, resolve as resolvePath } from "node:path";
 import { FILE_FORMATS, formatBytes, relationRole, type ArchivedTask, type EvidenceFile, type ProposedTask, type Task } from "../shared/types.ts";
 import { safeFileName } from "../core/store/attachments.ts";
@@ -471,7 +471,7 @@ async function evidenceFileCommand(env: CommandEnv): Promise<number> {
     if (rest.length !== 1) throw new UsageError(usage);
     const got = await evidenceFileContent(ctx, rid, tid, rest[0], !!o.archived);
     const file = resolvePath(cwd, o.out ?? safeFileName(got.file.name, got.file.format));
-    await writeFile(file, got.data, { flag: "wx" }).catch((e: NodeJS.ErrnoException) => {
+    await dataFs.writeFile(file, got.data, { flag: "wx" }).catch((e: NodeJS.ErrnoException) => {
       throw e.code === "EEXIST" ? new UsageError(`${file} は既にあります（--out で別の名前に）`) : e;
     });
     return out.result({ ...got.file, file }, () => `書き出しました: ${file}`);

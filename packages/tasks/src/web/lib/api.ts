@@ -74,8 +74,8 @@ export function failureOf(e: unknown): ApiFailure {
   if (e.status === 404) return "not_found";
   if (e.status !== 409) return "other";
   const code = (e.body as { code?: string } | null)?.code;
-  // 止まったままの移動（解除してから動かす）は rev の競合ではない
-  if (code === "blocked") return "other";
+  // 止まったままの移動（解除してから動かす）・新しい形のデータ（p3 を新しくする。message に案内）は rev の競合ではない
+  if (code === "blocked" || code === "data_format_newer") return "other";
   return code === "stale_input" ? "stale_input" : "rev_conflict";
 }
 

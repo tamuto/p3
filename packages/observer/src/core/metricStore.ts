@@ -1,6 +1,7 @@
-import { readdir, readFile, unlink } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createExclusive, nowIso, withFileLock, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
+import { protectDataDir } from "@infodb/p3-shared/node/dataFormat.ts";
+import { dataFs, createExclusive, nowIso, withFileLock, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
 import { byNewest, cardOf, checkKeyInput, checkValueInput, keyProblem, SYSTEM_KEYS, SYSTEM_PREFIX, systemKey, type KeySummary, type MetricKey, type MetricValue, type Problem, type SystemKey } from "../shared/metric.ts";
 
 /**
@@ -36,6 +37,8 @@ export class MetricStore {
   readonly dir: string;
   constructor(dataDir: string) {
     this.dir = join(dataDir, "observer", "metrics");
+    // データのフォルダへの書き込みはデータの形の版を確かめてから（観測だけで開いたときも）
+    protectDataDir(dataDir);
   }
   private keyPath = (key: string) => join(this.dir, "keys", `${key}.json`);
   private valuesPath = (key: string) => join(this.dir, "values", `${key}.json`);
@@ -113,8 +116,8 @@ export class MetricStore {
       if (cur.rev !== rev) throw new MetricError("conflict", `項目キー ${key} はほかで変わりました（今の版 ${cur.rev}）。読み直してやり直してください`, [], cur);
       const n = (await this.readValues(key)).values.length;
       if (n) throw new MetricError("in_use", `項目キー ${key} には値が ${n} 件あるので消せません（先に値を消す）`);
-      await unlink(this.keyPath(key));
-      await unlink(this.valuesPath(key)).catch(() => {});
+      await dataFs.unlink(this.keyPath(key));
+      await dataFs.unlink(this.valuesPath(key)).catch(() => {});
     });
   }
 

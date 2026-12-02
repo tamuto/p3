@@ -1,6 +1,7 @@
 import { spawn, execFile } from "node:child_process";
+import { dataFs } from "@infodb/p3-shared/node/fsutil.ts";
 import { createHash, randomBytes } from "node:crypto";
-import { chmod, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -243,12 +244,12 @@ export async function renderHtml(jobs: RenderJob[], workDir: string, outDir: str
     const tmp = join(workDir, `.render-${randomBytes(4).toString("hex")}`);
     const name = `p3-render-${randomBytes(4).toString("hex")}`;
     try {
-      await mkdir(join(tmp, "in"), { recursive: true });
-      await mkdir(join(tmp, "out"), { recursive: true });
+      await dataFs.mkdir(join(tmp, "in"), { recursive: true });
+      await dataFs.mkdir(join(tmp, "out"), { recursive: true });
       // コンテナの中の利用者（root ではない）が書けるように
       await chmod(join(tmp, "out"), 0o777);
-      for (const j of ok) await writeFile(join(tmp, "in", `${j.id}.html`), j.html);
-      await writeFile(join(tmp, "in", "jobs.json"), JSON.stringify(ok.map((j) => ({ id: j.id, file: `${j.id}.html`, width: j.width }))));
+      for (const j of ok) await dataFs.writeFile(join(tmp, "in", `${j.id}.html`), j.html);
+      await dataFs.writeFile(join(tmp, "in", "jobs.json"), JSON.stringify(ok.map((j) => ({ id: j.id, file: `${j.id}.html`, width: j.width }))));
       // 実際にマウントする一時の in / out を、描画のコンテナを起こす前に決める（1つでも決まらなければ起こさない）
       let paths: Awaited<ReturnType<typeof resolveHostPaths>>;
       try {
@@ -273,7 +274,7 @@ export async function renderHtml(jobs: RenderJob[], workDir: string, outDir: str
       if (out.stopped === "timeout") throw new RenderError(`描画が ${Math.round(timeoutMs / 1000)} 秒で終わりませんでした`, "timeout");
       if (out.code !== 0) throw new RenderError(diagnoseRender(out.stderr, opts.pathMap ?? [], workDir), "run");
       const reported = parseReport(out.stdout);
-      await mkdir(outDir, { recursive: true });
+      await dataFs.mkdir(outDir, { recursive: true });
       for (const j of ok) {
         const r = reported.find((x) => x.id === j.id);
         if (!r?.ok) {
@@ -281,11 +282,11 @@ export async function renderHtml(jobs: RenderJob[], workDir: string, outDir: str
           continue;
         }
         const file = join(outDir, `${j.id}.png`);
-        await copyFile(join(tmp, "out", `${j.id}.png`), file);
+        await dataFs.copyFile(join(tmp, "out", `${j.id}.png`), file);
         results.set(j.id, { id: j.id, ok: true, file, clipped: !!r.clipped, blocked: r.blocked ?? [] });
       }
     } finally {
-      await rm(tmp, { recursive: true, force: true });
+      await dataFs.rm(tmp, { recursive: true, force: true });
     }
   }
   return jobs.map((j) => results.get(j.id)!);

@@ -1,7 +1,7 @@
-import { access, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { nowIso } from "@infodb/p3-shared/node/fsutil.ts";
+import { dataFs, nowIso } from "@infodb/p3-shared/node/fsutil.ts";
 import { EVIDENCE_FILE_FORMAT_LIST, type EvidenceFile } from "../../shared/types.ts";
 import { EVIDENCE_FILE_ID, EvidenceFileError, type EvidenceFileOp } from "../../features/requirements/shared/evidenceFiles.ts";
 import { AttachmentError, extOf, inspectAttachment, newFileId, sha256 } from "./attachments.ts";
@@ -69,10 +69,10 @@ export class EvidenceFileStore {
     try {
       for (const { data, file } of checked) {
         const tmp = join(this.dir(rid, tid), `.tmp-${file.id}`);
-        await mkdir(tmp, { recursive: true });
-        await writeFile(join(tmp, `file.${extOf(file.format)}`), data);
-        await writeFile(join(tmp, "meta.json"), JSON.stringify({ id: file.id, format: file.format, bytes: file.bytes, sha256: sha256(data) }, null, 2) + "\n");
-        await rename(tmp, join(this.dir(rid, tid), file.id));
+        await dataFs.mkdir(tmp, { recursive: true });
+        await dataFs.writeFile(join(tmp, `file.${extOf(file.format)}`), data);
+        await dataFs.writeFile(join(tmp, "meta.json"), JSON.stringify({ id: file.id, format: file.format, bytes: file.bytes, sha256: sha256(data) }, null, 2) + "\n");
+        await dataFs.rename(tmp, join(this.dir(rid, tid), file.id));
         placed.push(file.id);
       }
     } catch (e) {
@@ -87,7 +87,7 @@ export class EvidenceFileStore {
     for (const id of ids) {
       const from = join(this.dir(rid, tid), id);
       const del = join(this.dir(rid, tid), `.del-${id.replace(/^\./, "")}-${randomBytes(2).toString("hex")}`);
-      if (await rename(from, del).then(() => true, () => false)) await rm(del, { recursive: true, force: true });
+      if (await dataFs.rename(from, del).then(() => true, () => false)) await dataFs.rm(del, { recursive: true, force: true });
     }
   }
 

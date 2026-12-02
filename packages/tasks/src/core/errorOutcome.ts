@@ -1,3 +1,4 @@
+import { DataFormatNewerError } from "@infodb/p3-shared/node/dataFormat.ts";
 import { UsageError } from "@infodb/p3-shared/node/usage.ts";
 import { AcceptanceInputError } from "../features/requirements/shared/acceptance.ts";
 import { EvidenceFileError } from "../features/requirements/shared/evidenceFiles.ts";
@@ -42,6 +43,8 @@ const conflict = (e: Error) => `競合: ${e.message}`;
 export function errorOutcome(e: unknown): ErrorOutcome | undefined {
   if (!(e instanceof Error)) return undefined;
   const coded = (status: ErrorOutcome["status"], code: string, extra: Record<string, unknown> = {}) => ({ status, body: { code, ...extra } });
+  // 自分より新しい形のデータ（何も書いていない。更新の案内は message）
+  if (e instanceof DataFormatNewerError) return { exit: 1, cli: e.message, ...coded(409, e.code, { dataFormat: e.dataFormat, supported: e.supported, version: e.version }) };
   if (e instanceof ConflictError) return { exit: 3, cli: `競合: ${e.message}。最新を取得してやり直してください`, status: 409, body: { code: "rev_conflict" } };
   if (e instanceof NotFoundError) return { exit: 2, cli: `見つかりません: ${e.id}`, status: 404 };
   if (e instanceof UserConfigError) return { exit: 1, cli: e.message, status: 500 };

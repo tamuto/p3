@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { DataFormatNewerError } from "@infodb/p3-shared/node/dataFormat.ts";
 import { observerStatus } from "../../core/status.ts";
 import { MetricError, MetricStore, type MetricErrorCode } from "../../core/metricStore.ts";
 import type { MetricTarget } from "../../shared/status.ts";
@@ -22,6 +23,8 @@ const STATUS: Record<MetricErrorCode, 400 | 403 | 404 | 409 | 422> = { invalid: 
 export function observerRoutes(opts: { products?: readonly string[]; target?: MetricTarget } = {}) {
   const app = new Hono();
   app.onError((e, c) => {
+    // 自分より新しい形のデータ（tasks の errorOutcome と同じ形）
+    if (e instanceof DataFormatNewerError) return c.json({ error: e.message, code: e.code, dataFormat: e.dataFormat, supported: e.supported, version: e.version }, 409);
     if (!(e instanceof MetricError)) throw e;
     return c.json({ error: e.message, code: e.code, ...(e.problems.length ? { problems: e.problems } : {}), ...(e.current ? { current: e.current } : {}) }, STATUS[e.code]);
   });

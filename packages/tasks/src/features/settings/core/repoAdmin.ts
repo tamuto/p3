@@ -15,7 +15,8 @@ export class RepoAdminError extends Error {}
 /** 共有の定義のうち、変えてよい項目 */
 export type RepoPatch = Partial<Pick<RepoRef, "role" | "readFirst" | "writable" | "map">>;
 
-const file = (ws: Workspace) => join(ws.dataDir, "project.yaml");
+/** repos の1件を書く（設定の保存と同じロックの中で） */
+const writeEntry = (ws: Workspace, name: string, entry: RepoRef | null) => ws.lockProject(() => writeRepoEntry(join(ws.dataDir, "project.yaml"), name, entry));
 
 function cleanMap(map: CodeMapEntry[]): CodeMapEntry[] {
   return map
@@ -28,7 +29,7 @@ export async function addRepo(ws: Workspace, name: string, patch: RepoPatch = {}
   if (problem) throw new RepoAdminError(`参照先の名前: ${problem}`);
   if (ws.project.repos.some((r) => r.name === name)) throw new RepoAdminError(`「${name}」は既にあります`);
   const entry: RepoRef = { name, role: patch.role?.trim() ?? "", readFirst: !!patch.readFirst, writable: !!patch.writable, map: cleanMap(patch.map ?? []) };
-  await writeRepoEntry(file(ws), name, entry);
+  await writeEntry(ws, name, entry);
   await ws.refreshProject();
   return entry;
 }
@@ -43,7 +44,7 @@ export async function updateRepo(ws: Workspace, name: string, patch: RepoPatch):
     ...(patch.writable !== undefined ? { writable: patch.writable } : {}),
     ...(patch.map !== undefined ? { map: cleanMap(patch.map) } : {}),
   };
-  await writeRepoEntry(file(ws), name, next);
+  await writeEntry(ws, name, next);
   await ws.refreshProject();
   return next;
 }
@@ -51,7 +52,7 @@ export async function updateRepo(ws: Workspace, name: string, patch: RepoPatch):
 /** 共有の定義を消す（ほかの人の Preflight でも読まなくなる。フォルダは消さない）。このマシンのパスも外す */
 export async function removeRepo(ws: Workspace, projectName: string | undefined, name: string) {
   if (!ws.project.repos.some((r) => r.name === name)) throw new RepoAdminError(`「${name}」はありません`);
-  await writeRepoEntry(file(ws), name, null);
+  await writeEntry(ws, name, null);
   if (projectName) await setLocalRepoPath(ws, projectName, name, null).catch(() => undefined);
   await ws.refreshProject();
 }

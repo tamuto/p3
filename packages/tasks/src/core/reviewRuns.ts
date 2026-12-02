@@ -1,4 +1,5 @@
 import { readdir } from "node:fs/promises";
+import { DataFormatNewerError } from "@infodb/p3-shared/node/dataFormat.ts";
 import type { PreflightLogEntry, RunOwner } from "../shared/types.ts";
 import { ownerState, systemProbe, type OwnerProbe, type OwnerState } from "./preflight/owner.ts";
 import { readJsonRecord, writeJsonRecord } from "./store/jsonRecord.ts";
@@ -229,6 +230,11 @@ export class RunControl<R extends RunLike, Res> {
       this.onChange(key, fin);
       return fin;
     } catch (e) {
+      // 実行中に別の p3 がデータの形を上げた: 終わりを書かずに残す（新しい p3 が回復する。止めずにログに残す）
+      if (e instanceof DataFormatNewerError) {
+        console.error(`[review] ${key}/${run}: 終わりを記録できません: ${e.message}`);
+        return this.store.readRun(key, run);
+      }
       if (!(e instanceof ReviewStoreError && e.code === "finished")) throw e;
       const cur = await this.store.readRun(key, run);
       this.onChange(key, cur);
@@ -315,7 +321,11 @@ export class ReviewRunner<R extends RunLike, Res, Rec extends { run: R }> {
 
   /** 死んだ所有者の run を回復する（一覧・取得の前に） */
   async recover(key: string): Promise<void> {
-    if (await this.store.hasHistory(key)) await this.store.withLock(key, () => this.control.recoverLocked(key));
+    if (!(await this.store.hasHistory(key))) return;
+    // 自分より新しい形のデータでは回復を書かず、今の記録をそのまま見せる（ロックも作らない）
+    await this.store.withLock(key, () => this.control.recoverLocked(key)).catch((e: unknown) => {
+      if (!(e instanceof DataFormatNewerError)) throw e;
+    });
   }
 
   /** 記録（実行中なら所有者の状態を添える） */

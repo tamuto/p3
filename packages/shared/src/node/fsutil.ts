@@ -1,9 +1,39 @@
-import { mkdir, rename, writeFile, open, stat, unlink } from "node:fs/promises";
-import { dirname } from "node:path";
+import { copyFile, mkdir, readFile, rename, rm, writeFile, open, stat, unlink } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { randomBytes, randomInt } from "node:crypto";
+import { checkDataWrite, PROJECT_FILE, PROJECT_LOCK, stampedProjectText } from "./dataFormat.ts";
+
+/**
+ * データのフォルダへの書き込みの前に呼ぶ（下の書き込み・ロックと dataFs が呼ぶ。dataFormat.ts の checkDataWrite）。新しい形なら断り、
+ * 形の版の記録が要れば project.yaml のロックの中で先に書く（project.yaml が無ければ作らない）
+ */
+async function guardDataWrite(path: string): Promise<void> {
+  const c = checkDataWrite(path);
+  if (!c?.stamp) return;
+  await withFileLock(join(c.dataDir, PROJECT_LOCK), async () => {
+    const file = join(c.dataDir, PROJECT_FILE);
+    const text = await readFile(file, "utf8").catch(() => undefined);
+    const next = text === undefined ? undefined : stampedProjectText(text);
+    if (next !== undefined) await writeFileAtomic(file, next);
+  });
+}
+
+/**
+ * データのフォルダに書くときの fs の操作。どれも先に guardDataWrite（データの形の版）を通す。ストアは node:fs の書き込みを直接使わず、
+ * これか下の writeFileAtomic・withFileLock・createExclusive を使う（test/dataFormat.test.ts が確かめる）
+ */
+export const dataFs = {
+  mkdir: async (path: string, opts?: Parameters<typeof mkdir>[1]) => (await guardDataWrite(path), mkdir(path, opts)),
+  writeFile: async (path: string, data: Parameters<typeof writeFile>[1], opts?: Parameters<typeof writeFile>[2]) => (await guardDataWrite(path), writeFile(path, data, opts)),
+  rename: async (from: string, to: string) => (await guardDataWrite(from), await guardDataWrite(to), rename(from, to)),
+  rm: async (path: string, opts?: Parameters<typeof rm>[1]) => (await guardDataWrite(path), rm(path, opts)),
+  unlink: async (path: string) => (await guardDataWrite(path), unlink(path)),
+  copyFile: async (from: string, to: string) => (await guardDataWrite(to), copyFile(from, to)),
+};
 
 /** tmp に書いてから rename する。外部エディタ/AI が途中状態を読まないように。 */
 export async function writeFileAtomic(path: string, content: string): Promise<void> {
+  await guardDataWrite(path);
   await mkdir(dirname(path), { recursive: true });
   const tmp = `${path}.${randomBytes(4).toString("hex")}.tmp`;
   await writeFile(tmp, content, "utf8");
@@ -20,6 +50,7 @@ export async function withFileLock<T>(
   opts: { timeoutMs?: number; staleMs?: number; busyMessage?: string; mode?: number } = {},
 ): Promise<T> {
   const { timeoutMs = 30_000, staleMs = 60_000, busyMessage = `${lock} を待ちきれませんでした（別のプロセスが使っています）` } = opts;
+  await guardDataWrite(lock);
   await mkdir(dirname(lock), { recursive: true, mode: 0o700 });
   const until = Date.now() + timeoutMs;
   for (;;) {
@@ -48,6 +79,7 @@ export async function withFileLock<T>(
 
 /** 既に存在する場合は false を返す（ID 採番の競合検出用） */
 export async function createExclusive(path: string, content: string): Promise<boolean> {
+  await guardDataWrite(path);
   await mkdir(dirname(path), { recursive: true });
   try {
     const fh = await open(path, "wx");

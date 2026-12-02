@@ -321,6 +321,10 @@ importers:
         version: link:../tasks
 
   packages/shared:
+    dependencies:
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
     devDependencies:
       react:
         specifier: ^19.3.0
