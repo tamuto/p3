@@ -1,4 +1,4 @@
-import { readdir, readFile, mkdir, rm, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { PreflightRun, ProposedChild, ProposedTask, RunPulse } from "../../shared/types.ts";
 import { readDraftCriteria } from "../../features/requirements/shared/acceptance.ts";
@@ -9,7 +9,7 @@ function draftCriteriaOf(raw: unknown): Pick<ProposedTask, "acceptanceCriteria" 
   const { criteria, problems = [] } = readDraftCriteria(raw);
   return { ...(criteria ? { acceptanceCriteria: criteria } : {}), ...(problems.length ? { acceptanceProblems: problems } : {}) };
 }
-import { withFileLock, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
+import { dataFs, withFileLock, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
 import { writeJsonRecord } from "./jsonRecord.ts";
 
 /** 案のファイル1つを読む（f: ファイル名。key が無い古い案はファイル名から） */
@@ -52,8 +52,8 @@ export class PreflightStore {
 
   async saveDrafts(requestId: string, runId: string, drafts: ProposedTask[]): Promise<void> {
     const dir = join(this.runDir(requestId, runId), "drafts");
-    await rm(dir, { recursive: true, force: true });
-    await mkdir(dir, { recursive: true });
+    await dataFs.rm(dir, { recursive: true, force: true });
+    await dataFs.mkdir(dir, { recursive: true });
     for (const d of drafts) await this.saveDraft(requestId, runId, d);
   }
 

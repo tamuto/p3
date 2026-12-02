@@ -1,7 +1,7 @@
-import { access, mkdir, readFile, readdir, rename } from "node:fs/promises";
+import { access, readFile, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseFrontmatter, stringifyFrontmatter } from "./frontmatter.ts";
-import { createExclusive, nowIso, withFileLock, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
+import { dataFs, createExclusive, nowIso, withFileLock, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
 
 export interface Entity {
   id: string;
@@ -306,16 +306,16 @@ export class MarkdownCollection<T extends Entity> {
     const exists = (p: string) => access(p).then(() => true, () => false);
     // 既にアーカイブに同じ ID があれば上書きしない（rename は黙って置き換えるので先に確かめる）
     for (const t of [to, ...also.map((a) => a.to)]) if (await exists(t)) throw new Error(`${id} は既にアーカイブにあります（${t}）。上書きしません`);
-    await mkdir(dirname(to), { recursive: true });
-    await rename(from, to);
+    await dataFs.mkdir(dirname(to), { recursive: true });
+    await dataFs.rename(from, to);
     // 一緒に移すもの。移せなければエンティティも戻して投げる（通常の側に原本だけを残さない）。途中で止まったときは、
     // アーカイブした側を読むとき通常の側の残りも読む（core/store/evidenceFiles.ts の content）
     for (const a of also) {
       if (!(await exists(a.from))) continue;
       try {
-        await rename(a.from, a.to);
+        await dataFs.rename(a.from, a.to);
       } catch (e) {
-        await rename(to, from);
+        await dataFs.rename(to, from);
         throw e;
       }
     }

@@ -1,6 +1,6 @@
 import { serve, type ServerType } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { existsSync } from "node:fs";
 import { relative } from "node:path";
 import { apiRoutes } from "@infodb/p3-tasks/server/api/routes.ts";
@@ -11,6 +11,7 @@ import { machineSettingsSource, type MachineSettings, type SettingsSource } from
 import { ProjectRegistry } from "../core/projectRegistry.ts";
 import { observerRoutes } from "@infodb/p3-observer/server/api/routes.ts";
 import { PRODUCTS, type Product } from "../core/products.ts";
+import { appVersion } from "@infodb/p3-shared/node/appInfo.ts";
 
 
 export interface ServeOptions {
@@ -51,6 +52,28 @@ export function singleProjectApp(ctx: P3Context, products: readonly Product[] = 
   return app;
 }
 
+/** 画面とサーバの版（画面は web の version.ts で同じ名前を使う） */
+export const VERSION_HEADER = "x-p3-version";
+
+/**
+ * 画面とサーバの版の照合（/api の下の全部。通常・プロジェクトを跨ぐ serve、tasks・観測・共通の API）:
+ *   - 応答（成功もエラーも）に実行中の p3 の版を x-p3-version で返す
+ *   - x-p3-version が付いていて版が違う変更の要求（GET・HEAD 以外）は、処理の前に 409 client_outdated で断る（開いたままの古い画面の
+ *     保存。何も書かない）。付いていない要求（CLI・AI からの API の呼び出し）と GET・HEAD は照合しない
+ */
+export function versionCheck(version: () => string = appVersion): MiddlewareHandler {
+  return async (c, next) => {
+    const v = version();
+    const sent = c.req.header(VERSION_HEADER);
+    if (sent !== undefined && sent !== v && c.req.method !== "GET" && c.req.method !== "HEAD") {
+      c.header(VERSION_HEADER, v);
+      return c.json({ error: `p3 が更新されました（画面 ${sent} → ${v}）。ページを再読み込みしてください（この操作は保存していません）`, code: "client_outdated", version: v }, 409);
+    }
+    await next();
+    c.res.headers.set(VERSION_HEADER, v);
+  };
+}
+
 /** ブラウザ用のローカルサーバ。ファイルを監視して画面へ流すビューア兼エディタ */
 export async function startServer(opts: ServeOptions): Promise<RunningServer> {
   const app = new Hono();
@@ -58,6 +81,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
   const products = PRODUCTS;
   let ctx: P3Context | undefined;
   let registry: ProjectRegistry | undefined;
+  app.use("/api/*", versionCheck());
   // observer の API は tasks の API（/api の下の 404 の JSON）より先に付ける
   if (opts.allProjects) {
     const settings = !opts.settings ? machineSettingsSource() : "get" in opts.settings ? opts.settings : { path: "", get: async () => opts.settings as MachineSettings };

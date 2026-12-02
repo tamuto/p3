@@ -1,4 +1,5 @@
-import { lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
+import { DataFormatNewerError, readDataFormat } from "@infodb/p3-shared/node/dataFormat.ts";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
@@ -24,7 +25,7 @@ import { REQUEST_ID } from "../../shared/refs.ts";
 import { AcceptanceInputError, applyAcceptanceOps, criteriaForTask, readDraftCriteria, sameCriteria, tidyDraftCriteria, type AcceptanceCriterion } from "../../features/requirements/shared/acceptance.ts";
 import { readClarifications, RequirementInputError, requirementInputOf } from "../../features/requirements/shared/clarify.ts";
 import { qualityCriteria, QualityInputError, qualitySnapshot, type QualityConfig } from "../../features/quality/shared/quality.ts";
-import { newRequestId, nowIso, withFileLock, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
+import { dataFs, newRequestId, nowIso, withFileLock, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
 import { NotFoundError } from "../store/collection.ts";
 import type { Workspace } from "../store/workspace.ts";
 import { hierarchyNow, reopenAncestors } from "../requestStatus.ts";
@@ -454,6 +455,8 @@ export class PreflightService {
     const log = opts.log ?? ((m: string) => console.error(m));
     const recovered: string[] = [];
     const errors: string[] = [];
+    // 自分より新しい形のデータは書かない（残った run はそのまま見せる）
+    if (!readDataFormat(this.ws.dataDir).writable) return { recovered, errors };
     for (const req of this.ws.requests.list()) {
       try {
         // ロックを取る前に、候補（running の codex / mock で、終わっていると確かめられる）があるかだけを見る
@@ -544,7 +547,7 @@ export class PreflightService {
       const fixedAttachments = await this.ws.attachments.snapshot(requestId, runDir);
       if (fixedAttachments.length) run.attachments = fixedAttachments;
     } catch (e) {
-      await rm(runDir, { recursive: true, force: true });
+      await dataFs.rm(runDir, { recursive: true, force: true });
       throw e;
     }
     await this.ws.preflight.save(run);
@@ -669,6 +672,12 @@ export class PreflightService {
       await this.locked(run.requestId, () => this.finishLocked(run, before));
     } catch (e) {
       if (!this.active.has(run.id)) return; // 終えた後に失敗した
+      // 実行中に別の p3 がデータの形を上げた: 結果を書かずに残す（新しい p3 が回復する。serve は止めない）
+      if (e instanceof DataFormatNewerError) {
+        this.active.delete(run.id);
+        console.error(`[preflight] ${run.requestId}/${run.id}: 結果を記録できません: ${e.message}`);
+        return;
+      }
       console.error(`[preflight] ${run.requestId}/${run.id}: ロックを取れないまま終えます: ${(e as Error).message}`);
       await this.finishLocked(run, before);
     }
@@ -803,8 +812,8 @@ export class PreflightService {
         const images = [];
         for (const [i, img] of x.images.entries()) {
           const file = `spec/${a.id}-${i + 1}.${img.format === "png" ? "png" : "jpg"}`;
-          await mkdir(join(runDir, UI_DIR, "spec"), { recursive: true });
-          await writeFile(join(runDir, UI_DIR, file), img.data);
+          await dataFs.mkdir(join(runDir, UI_DIR, "spec"), { recursive: true });
+          await dataFs.writeFile(join(runDir, UI_DIR, file), img.data);
           images.push({ id: `${a.id}-${i + 1}`, file, sheet: img.sheet, anchor: img.anchor, format: img.format, width: img.width, height: img.height, bytes: img.data.length });
         }
         a.extract = { text, sheets: x.sheets, cells: x.cells, unknownCells: x.unknownCells, images, truncated: x.truncated, unsupported: x.unsupported };

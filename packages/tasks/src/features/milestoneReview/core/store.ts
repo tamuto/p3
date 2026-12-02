@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { mkdir } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import {
   REVIEW_STATUSES,
@@ -12,7 +11,7 @@ import {
   type ReviewVerdict,
 } from "../shared/milestoneReview.ts";
 import { dirs, finishRunFile, readJson, ReviewStoreError, runStamp, updateRunFile, writeJson, type RunEnd, type RunStore } from "../../../core/reviewRuns.ts";
-import { withFileLock } from "@infodb/p3-shared/node/fsutil.ts";
+import { dataFs, withFileLock } from "@infodb/p3-shared/node/fsutil.ts";
 
 export { ReviewStoreError };
 
@@ -104,9 +103,9 @@ export class MilestoneReviewStore implements RunStore<ReviewRun, ReviewResult> {
    */
   async create(input: ReviewInput, run: ReviewRun): Promise<void> {
     const dir = this.runDir(run.milestone, run.id);
-    await mkdir(this.milestoneDir(run.milestone), { recursive: true });
+    await dataFs.mkdir(this.milestoneDir(run.milestone), { recursive: true });
     try {
-      await mkdir(dir);
+      await dataFs.mkdir(dir);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "EEXIST") throw new ReviewStoreError("exists", `既にある run です: ${run.milestone}/${run.id}`);
       throw e;

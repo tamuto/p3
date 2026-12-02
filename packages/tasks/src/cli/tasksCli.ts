@@ -10,6 +10,8 @@ import { table } from "./format.ts";
 import { cliExit } from "../core/errorOutcome.ts";
 import { config, currentRequest, locateHere, repoCommand, resolveActor } from "../features/settings/cli/projectSettings.ts";
 import { UsageError } from "@infodb/p3-shared/node/usage.ts";
+import { appVersion } from "@infodb/p3-shared/node/appInfo.ts";
+import { DATA_FORMAT, readDataFormat, UPDATE_HINT, type DataFormatState } from "@infodb/p3-shared/node/dataFormat.ts";
 import { sortMilestones } from "../shared/milestoneOrder.ts";
 import type { CommandEnv } from "./args.ts";
 import { Output, bar } from "./output.ts";
@@ -92,9 +94,15 @@ export async function runTasksCommand(r: TasksRun): Promise<number> {
       // 置いた AI 向けの入口の状態（読むだけ。古くても操作は断らない）
       const { status: agents, lines: agentLines } = r.agents();
       const others = target.alsoReferencedBy ?? [];
-      return out.result({ project: target.name ?? null, dataDir: target.dataDir, via: target.via, alsoReferencedBy: others, here: here.repos, branch: here.branch ?? null, actor, request: current ?? null, preflight, agents }, () =>
+      // 実行中の p3 の版と、データの形の版（読むだけ。記録や回復はしない）
+      const version = appVersion();
+      const format = readDataFormat(target.dataDir);
+      const dataFormat = { recorded: format.recorded ?? null, effective: format.effective, supported: DATA_FORMAT, writable: format.writable, ...(format.unreadable ? { unreadable: true } : {}) };
+      return out.result({ project: target.name ?? null, dataDir: target.dataDir, via: target.via, alsoReferencedBy: others, here: here.repos, branch: here.branch ?? null, actor, request: current ?? null, version, dataFormat, preflight, agents }, () =>
         [
+          `p3 の版       ${version}`,
           `プロジェクト  ${target.name ?? "（未登録）"}  ${target.dataDir}`,
+          ...formatLines(format),
           `決まり方      ${target.via}（${VIA_LABEL[target.via]}）`,
           ...(others.length ? [`ほかの登録    ${others.join(", ")} もここを参照先にしています（そちらを操作するなら p3 --project ${others[0]} <コマンド>）`] : []),
           `今いる参照先  ${here.repos.length ? here.repos.join(", ") : "（どの参照先の中でもない。p3 repo ls）"}${here.branch ? `  ブランチ ${here.branch}` : ""}`,
@@ -164,6 +172,13 @@ export async function runTasksCommand(r: TasksRun): Promise<number> {
 
 /** エラーを標準エラーに出し、終了コードを返す（競合 3・見つからない 2・ほか 1。対応の表は core/errorOutcome.ts） */
 export const reportError = (e: unknown): number => cliExit(e, (t) => process.stderr.write(t));
+
+/** whoami のデータの形の行（書けなければ更新の案内を続ける） */
+function formatLines(f: DataFormatState): string[] {
+  if (!f.writable) return [`データの形    ${f.effective}（この p3 が扱えるのは ${DATA_FORMAT} まで。読むだけで、書き込みは断ります）`, `              ${UPDATE_HINT}`];
+  const note = f.unreadable ? "読めない値。1 と扱い、書き換えません" : f.recorded === undefined ? "記録なし。最初の書き込みで記録します" : "この p3 で書けます";
+  return [`データの形    ${f.effective}（${note}）`];
+}
 
 /**
  * whoami の Preflight の行: このマシンで Codex の Preflight を使えるか（Codex の診断をそのまま使う）。

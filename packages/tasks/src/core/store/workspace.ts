@@ -8,6 +8,7 @@ import { qualityPlain, type QualityConfig } from "../../features/quality/shared/
 import type { Milestone, ProjectConfig, Request, ServerEvent, Task } from "../../shared/types.ts";
 import { fileLayout, folderLayout, MarkdownCollection, NotFoundError, type PreparedLoad } from "./collection.ts";
 import { newRequestId, withFileLock } from "@infodb/p3-shared/node/fsutil.ts";
+import { PROJECT_LOCK, protectDataDir } from "@infodb/p3-shared/node/dataFormat.ts";
 import { normalizeProject, normalizeRequest, normalizeTaskIn, REQUEST_KEY_ORDER, REQUEST_DERIVED, requestKeepRaw, TASK_DERIVED, TASK_KEY_ORDER, taskKeepRaw } from "./normalize.ts";
 import { AttachmentStore } from "./attachments.ts";
 import { EvidenceFileStore } from "./evidenceFiles.ts";
@@ -132,6 +133,8 @@ export class Workspace {
     readonly dataDir: string,
     private localRepos: Record<string, string> = {},
   ) {
+    // このフォルダへの書き込みはデータの形の版を確かめてから（dataFormat.ts）
+    protectDataDir(dataDir);
     this.requests = new MarkdownCollection<Request>({
       layout: folderLayout(this.requestsDir, "request.md", REQUEST_ID, () => newRequestId()),
       normalize: normalizeRequest,
@@ -336,13 +339,18 @@ export class Workspace {
    */
   async writeQuality(make: (cur: ProjectConfig) => QualityConfig): Promise<ProjectConfig> {
     const path = join(this.dataDir, "project.yaml");
-    await withFileLock(join(this.dataDir, ".project.yaml.lock"), async () => {
+    await this.lockProject(async () => {
       await this.loadProject();
       await writeQualityFile(path, qualityPlain(make(this.project)));
       await this.loadProject();
     });
     this.emit({ type: "changed", kind: "project" });
     return this.project;
+  }
+
+  /** project.yaml を読み直して書くまでを、別のプロセス（CLI・serve）の保存と1つずつにする（設定・品質基準・参照先・形の版の記録で共有） */
+  lockProject<T>(fn: () => Promise<T>): Promise<T> {
+    return withFileLock(join(this.dataDir, PROJECT_LOCK), fn, { busyMessage: "project.yaml を保存できませんでした（別のプロセスが保存中です。少し待ってやり直してください）" });
   }
 
   /**
@@ -355,7 +363,7 @@ export class Workspace {
 
   private async writeProject(make: (cur: ProjectConfig) => ProjectConfig, opts: MilestoneSaveOpts): Promise<ProjectConfig> {
     const path = join(this.dataDir, "project.yaml");
-    await withFileLock(join(this.dataDir, ".project.yaml.lock"), async () => {
+    await this.lockProject(async () => {
       await this.loadProject();
       const now = milestonesVersion(this.project.milestones);
       if (opts.milestonesVersion !== undefined && opts.milestonesVersion !== now) throw new MilestonesConflictError(opts.milestonesVersion, now);
@@ -365,7 +373,7 @@ export class Workspace {
       if (problems.length) throw new ProjectInputError(problems.join(" / "));
       await writeProjectFile(path, next);
       await this.loadProject();
-    }, { busyMessage: "project.yaml を保存できませんでした（別のプロセスが保存中です。少し待ってやり直してください）" });
+    });
     this.emit({ type: "changed", kind: "project" });
     return this.project;
   }

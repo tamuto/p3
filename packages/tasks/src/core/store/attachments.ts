@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ATTACHMENT_FILE_LIMITS, ATTACHMENT_FORMAT_LIST, FILE_EXTENSIONS, formatOfName, type Attachment, type FileFormat, type FixedAttachment } from "../../shared/types.ts";
 import { imageInfo, UI_LIMITS } from "../preflight/uiMaterials.ts";
-import { nowIso } from "@infodb/p3-shared/node/fsutil.ts";
+import { dataFs, nowIso } from "@infodb/p3-shared/node/fsutil.ts";
 import { writeJsonRecord } from "./jsonRecord.ts";
 
 export const ATTACHMENT_ID = /^A-\d{8}-\d{6}-[0-9a-f]{4}$/;
@@ -172,13 +172,13 @@ export class AttachmentStore {
     };
     // 書きかけのフォルダに全部書いてから名前を変える（途中で止まっても一覧に半端なものが出ない）
     const tmp = join(this.dir(requestId), `.tmp-${id}`);
-    await mkdir(tmp, { recursive: true });
+    await dataFs.mkdir(tmp, { recursive: true });
     try {
-      await writeFile(join(tmp, `file.${extOf(a.format)}`), input.data);
-      await writeFile(join(tmp, "meta.json"), JSON.stringify(withoutRequest(a), null, 2) + "\n");
-      await rename(tmp, join(this.dir(requestId), id));
+      await dataFs.writeFile(join(tmp, `file.${extOf(a.format)}`), input.data);
+      await dataFs.writeFile(join(tmp, "meta.json"), JSON.stringify(withoutRequest(a), null, 2) + "\n");
+      await dataFs.rename(tmp, join(this.dir(requestId), id));
     } catch (e) {
-      await rm(tmp, { recursive: true, force: true });
+      await dataFs.rm(tmp, { recursive: true, force: true });
       throw e;
     }
     return a;
@@ -233,8 +233,8 @@ export class AttachmentStore {
     if (!(await this.get(requestId, id))) throw new AttachmentError(`添付 ${id} がありません`);
     // 先に名前を変えて一覧から外してから消す（消しかけを開始時のコピーが読まない）
     const del = join(this.dir(requestId), `.del-${id}-${randomBytes(2).toString("hex")}`);
-    await rename(join(this.dir(requestId), id), del);
-    await rm(del, { recursive: true, force: true });
+    await dataFs.rename(join(this.dir(requestId), id), del);
+    await dataFs.rm(del, { recursive: true, force: true });
   }
 
   /**
@@ -253,8 +253,8 @@ export class AttachmentStore {
         throw new AttachmentError(`添付を固定できません（始める間に添付が変わりました。もう一度始めてください）: ${(e as Error).message}`);
       }
       const path = a.format === "xlsx" ? `attachments/${a.id}.xlsx` : `ui/current/${a.id}.${extOf(a.format)}`;
-      await mkdir(join(runDir, path, ".."), { recursive: true });
-      await writeFile(join(runDir, path), data);
+      await dataFs.mkdir(join(runDir, path, ".."), { recursive: true });
+      await dataFs.writeFile(join(runDir, path), data);
       const { requestId: _, ...rest } = a;
       fixed.push({ ...rest, path });
     }

@@ -1,4 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
+import { dataFs } from "@infodb/p3-shared/node/fsutil.ts";
 import { basename, join, relative, resolve as resolvePath } from "node:path";
 import { AttachmentError, safeFileName } from "../core/store/attachments.ts";
 import { type AdoptionResult, type PreflightRun, type InputMatch, type MaterializeResult, type UiMaterialsStatus, UI_MATERIAL_KINDS, type Attachment, FILE_FORMATS } from "../shared/types.ts";
@@ -88,7 +89,7 @@ export async function preflightCommand(cmd: string, env: CommandEnv): Promise<nu
           throw e instanceof AttachmentError ? new NotFoundError(e.message) : e;
         });
         const file = resolvePath(cwd, o.out ?? safeFileName(got.meta.name, got.meta.format));
-        await writeFile(file, got.data, { flag: "wx" }).catch((e: NodeJS.ErrnoException) => {
+        await dataFs.writeFile(file, got.data, { flag: "wx" }).catch((e: NodeJS.ErrnoException) => {
           throw e.code === "EEXIST" ? new UsageError(`${file} は既にあります（--out で別の名前に）`) : e;
         });
         return out.result({ ...got.meta, file }, () => `書き出しました: ${file}`);

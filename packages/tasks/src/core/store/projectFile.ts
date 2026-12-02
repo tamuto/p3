@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import YAML from "yaml";
 import type { RepoRef } from "../../shared/repos.ts";
 import type { ProjectConfig } from "../../shared/types.ts";
+import { stampDataFormat } from "@infodb/p3-shared/node/dataFormat.ts";
 import { writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
 
 /** 設定の保存（画面・p3 config）で書き換える項目。repos は p3 repo だけが項目ごとに書く（writeRepoEntry） */
@@ -35,6 +36,7 @@ function toPlain(cfg: ProjectConfig): Partial<Record<keyof ProjectConfig, unknow
 
 /**
  * project.yaml を書く。既存のファイルがあれば YAML の文書として更新し、人が書いたコメントを残す。
+ * project.yaml のどの書き手も、データの形の版（dataFormat）を書く（無い・小さいとき。新しければ断る。dataFormat.ts）
  */
 export async function writeProjectFile(path: string, cfg: ProjectConfig): Promise<void> {
   const text = await readFile(path, "utf8").catch(() => "");
@@ -48,6 +50,7 @@ export async function writeProjectFile(path: string, cfg: ProjectConfig): Promis
     else if (value === undefined) doc.delete(key);
     else doc.set(key, doc.createNode(value));
   }
+  stampDataFormat(doc);
   sortKeys(doc);
   await writeFileAtomic(path, doc.toString({ lineWidth: 0 }));
 }
@@ -124,6 +127,7 @@ export async function writeRepoEntry(path: string, name: string, entry: RepoRef 
       }
     } else doc.setIn(["repos", name], doc.createNode(plain));
   }
+  stampDataFormat(doc);
   sortKeys(doc);
   await writeFileAtomic(path, doc.toString({ lineWidth: 0 }));
 }
@@ -136,5 +140,6 @@ export async function writeQualityFile(path: string, plain: Record<string, unkno
   const text = await readFile(path, "utf8").catch(() => "");
   const doc = text.trim() ? YAML.parseDocument(text) : new YAML.Document({});
   doc.set("quality", doc.createNode(plain));
+  stampDataFormat(doc);
   await writeFileAtomic(path, doc.toString({ lineWidth: 0 }));
 }

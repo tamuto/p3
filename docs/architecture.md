@@ -92,7 +92,8 @@ tags: [feature]
 - `parent` の無い今のファイルはそのまま読め、書き換えない。保存のキーの順は `status` の後
 - frontmatter のうち、その版が知らない項目（新しい版が足した項目）は、更新しても消さずに書き戻す（既知の項目の後ろ。要望とタスク。
   読んだ結果・API・CLI には出さない）。0.4.x 以前は知らない項目を書き戻さなかったので、その版で更新すると `parent`・`splitFrom`・
-  `childOrder` が消える。データを共有する人と AI は、0.5.0 以降の版で操作する
+  `childOrder` が消える。データを共有する人と AI は、0.5.0 以降の版で操作する（データの形の版を持つ版からは、古い版の書き込みを
+  p3 が断る。下の「データの形の版」）
 - 既存のタスク・履歴・添付・Preflight の run は親から子へ動かさない。タスクの ID も振り直さない
 - 子の `due`・`milestone`・`tags` は作るときだけ親から写し、後で親を変えても子は変えない（逆も）。`areas`・`workstreams` は写さない
   （子のブランチは子のタスク化で、子の ID から `branchPattern` どおりに割り当てる）。添付は写さず、子の本文に出典（親の ID）を書く
@@ -336,6 +337,35 @@ include: true
   ChatGPT の接続（`chatgpt.json`）は別のファイル・別のロックのまま
 - 1人1つのサーバで画面からプロジェクトを切り替える形は `p3 serve --all-projects` で入れた（下の「プロジェクトを跨ぐ serve」）
 
+### データの形の版
+
+古い p3 が新しい形のデータを書き換えて項目を消さないよう、データのフォルダに「データの形の版」を持つ（`@infodb/p3-shared/node/dataFormat.ts`）。
+
+- project.yaml の `dataFormat`（正の整数）。p3 は自分が扱える形の版（`DATA_FORMAT`。今は 1）を持つ。semver とは別で、**古い版で書くと
+  データが壊れる変更をしたときだけ上げる**（項目を足すだけで、古い版が知らない項目を書き戻す変更では上げない）
+- 無いデータは 1 と扱う。p3 がデータのフォルダに書くとき、`dataFormat` が無い・自分より小さければ、先に自分の版を書く（`init` も書く。
+  コメント・ほかの項目は残す）。正の整数でない値・YAML として壊れた project.yaml は 1 と扱い、書き換えない。読むだけでは書かない
+- データの `dataFormat` が自分より大きいとき、そのデータのフォルダへの書き込みは全部断る（`DataFormatNewerError`。CLI は終了コード 1、
+  API は 409 `data_format_newer` と `dataFormat`・`supported`・`version`。どちらも更新の案内を出す）。読むことはできる。個人設定は対象外
+- 断る場所は1か所: `Workspace` と観測の `MetricStore` が開いたときにデータのフォルダを登録し（`protectDataDir`）、`fsutil.ts` の
+  `writeFileAtomic`・`withFileLock`・`createExclusive` と `dataFs`（mkdir・writeFile・rename・rm・unlink・copyFile）が、最初の副作用
+  （ロック・一時ファイルを含む）の前に `guardDataWrite` で確かめる。判定は書き込みのたびに project.yaml を確かめる（中身が同じなら前の
+  結果）ので、起動中の serve もほかのプロセスの引き上げを見落とさない。データのフォルダに書くコードは node:fs の書き込みを直接使わない
+  （`test/dataFormat.test.ts` が確かめる）
+- 読むときの回復（serve の起動時の Preflight の回復、マイルストーンレビューの一覧・取得の前の回復）は、新しい形のデータでは書かずに今の
+  記録を見せる。実行中に形が上がったら、Preflight・レビューの結果は書かずに残す（serve は止めない。新しい p3 が回復する）
+- 限界: 形の版を持たない p3（0.19.0 以前）は確かめないので止められない。導入した後は、共有している人がそろって新しくする。
+  p3 の外の書き込み（エディタ、手元の Preflight を頼まれた AI が run のフォルダに直接書く成果物、Codex のコンテナの中の書き込み）は
+  止められない。形の版を上げる変更を入れる前に、準備済みの手元の評価（`--prepare` の run）と実行中の Preflight・レビューを終えてから
+  全員が新しくする
+- 開いたままの画面（古い JS）からの保存は、画面とサーバの版の照合で止める（`app/src/server/server.ts` の `versionCheck`・
+  `shared/src/web/version.ts`）。/api の下の応答は、成功もエラーも実行中の p3 の版を `x-p3-version` で返す（通常・プロジェクトを跨ぐ serve、
+  tasks・観測・共通の API）。画面はビルドした版（`vite.config.ts` の define。サーバと同じ `packages/p3/package.json`）を全部の API の
+  呼び出し（`p3Fetch`）に `x-p3-version` で付け、応答の版が違う・`client_outdated` を受けたら、外枠に「p3 が更新されました。
+  再読み込みしてください」とページの再読み込みの操作を出す（自動で読み込み直さず、保存も送り直さない。入力は残る）。サーバは
+  `x-p3-version` が付いていて版が違う変更の要求（GET・HEAD 以外）を、処理の前（登録世代の照合より前）に 409 `client_outdated` で断る。
+  付けない要求（CLI・AI からの API の呼び出し）と GET・HEAD は照合しない。EventSource と原本の表示（画像の URL）は読むだけなので付けない
+
 ### 要望・タスクのデータ
 
 - タグ（要望の `tags`）は外部 ID・分類のための自由な文字列。仕様（用途・対象外・入力の決まり・絞り込み・URL）は
@@ -375,8 +405,8 @@ include: true
 - 版の無い古い道（目的を知らない画面・API の呼び出し）が `purpose` / `goals` のキーの無い項目を送ったら、同じ ID の今の値を残す
   （消すには空か null を送る）。ID を変えた項目は引き継がない
 - 限界: ロックと版は p3 を通した保存どうしの競合を防ぐだけで、エディタで project.yaml を直接書き換えるのは防げない（画面は外の変更を
-  知らせ、次の保存で版が合わずに断る）。目的・予定機能を知らない古い p3 で保存すると、どちらも project.yaml から消える。データを
-  共有する人は p3 の版をそろえる
+  知らせ、次の保存で版が合わずに断る）。目的・予定機能を知らない古い p3（データの形の版を持たない版）で保存すると、どちらも
+  project.yaml から消える。データの形の版を持つ版どうしは、古い版の書き込みを p3 が断る（上の「データの形の版」）
 
 ### マイルストーンレビューのデータ
 
@@ -842,6 +872,7 @@ src は5つの層に分け、依存の向きを `test/layers.test.ts` で確か�
 | Preflight の分割（子の案の検証・子の本文・案の版・採用） | `core/preflight/split.ts`・`core/preflight/service.ts` の `adopt` |
 | 個々の規則（対応済・作業先とブランチ・評価対象の比べ方・タスク化した後の再評価） | `core/requestStatus.ts`・`core/workTargets.ts`・`shared/preflightInput.ts`・`shared/preflightClosed.ts` |
 | サーバと画面の両方で使う判定・表示名 | `shared/` |
+| データの形の版（記録・新しい形への書き込みの拒否・データのフォルダの書き込み口） | `@infodb/p3-shared/node/dataFormat.ts`（書き込み口は `node/fsutil.ts` の `dataFs` と各関数） |
 | エラーから CLI の終了コード・標準エラーと API の状態・code への対応 | `core/errorOutcome.ts` の `errorOutcome`（CLI は `cliExit`、API の各アプリは `apiError` で写す。契約は `test/errorContract.test.ts`） |
 | 画面の API の失敗の扱い（rev の競合・評価対象の変更・無い） | `web/lib/api.ts` の `failureOf` |
 | リリースノートの本文の下書き（外の変更・削除・読めないときに入力を残す・編集を始めた版で保存） | `features/releaseNotes/web/lib/releaseNoteDraft.ts` |

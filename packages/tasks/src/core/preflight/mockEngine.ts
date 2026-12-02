@@ -1,11 +1,11 @@
 import { ASK_UNKNOWN } from "../../features/requirements/shared/clarify.ts";
 import { writableRepos } from "../../shared/workTarget.ts";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { PreflightAssessment, ProposedChild, ProposedTask } from "../../shared/types.ts";
 import { SPLIT_HINT_TASKS } from "../../shared/hierarchy.ts";
 import { stringifyFrontmatter } from "../store/frontmatter.ts";
-import { writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
+import { dataFs, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
 import { writeJsonRecord } from "../store/jsonRecord.ts";
 import type { EngineOutcome, PreflightEngine, PreflightJob } from "./engine.ts";
 
@@ -178,9 +178,9 @@ async function writeMockUi(job: PreflightJob, drafts: ProposedTask[]): Promise<s
   }
   const target = drafts[0].key;
   // 決まった原稿と、それを描画のコンテナで描いておいた画像（Mock は Docker を使わない。原稿と画像は同じもの）
-  await mkdir(join(ui, "src"), { recursive: true });
-  await writeFile(join(ui, "src", "U1.html"), await readFile(MOCK_HTML));
-  await writeFile(join(ui, "U1.png"), await readFile(MOCK_PNG));
+  await dataFs.mkdir(join(ui, "src"), { recursive: true });
+  await dataFs.writeFile(join(ui, "src", "U1.html"), await readFile(MOCK_HTML));
+  await dataFs.writeFile(join(ui, "U1.png"), await readFile(MOCK_PNG));
   const index = {
     needed: true,
     targets: [target],

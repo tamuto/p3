@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { MachineSettings } from "../core/machineSettings.ts";
 import { ensureRenderImage, RenderError, renderHtml } from "../core/preflight/render.ts";
+import { dataFs } from "@infodb/p3-shared/node/fsutil.ts";
 import { UsageError } from "@infodb/p3-shared/node/usage.ts";
 
 const USAGE = [
@@ -38,12 +39,11 @@ export async function renderCommand(
       onProgress: progress,
     }).then(async (rs) => {
       // 一時の出力から、指定の名前に移す
-      const { rename, rm } = await import("node:fs/promises");
       const tmp = join(dirname(out), `.p3-render-out-${process.pid}`);
       try {
-        if (rs[0].ok) await rename(rs[0].file!, out);
+        if (rs[0].ok) await dataFs.rename(rs[0].file!, out);
       } finally {
-        await rm(tmp, { recursive: true, force: true });
+        await dataFs.rm(tmp, { recursive: true, force: true });
       }
       return rs;
     });
