@@ -197,6 +197,19 @@ export function Alert({ tone = "danger", live = "alert", box, className, ...p }:
   return <div role={live === "off" ? undefined : live} {...p} className={cx("text-base break-words whitespace-pre-wrap", box ? cx("rounded-md px-3 py-2 ring-1 ring-inset", t[1]) : t[0], className)} />;
 }
 
+/**
+ * 開け閉めする欄（details / summary）。open を渡すと外から開け閉めし（選んでいる行を見せるときなど）、onToggle で人の操作を受け取る。
+ * 閉じても中身は描いたまま（入力は残る）
+ */
+export function Disclosure({ summary, open, onToggle, className, children }: { summary: ReactNode; open?: boolean; onToggle?: (open: boolean) => void; className?: string; children: ReactNode }) {
+  return (
+    <details open={open} onToggle={(e) => onToggle?.(e.currentTarget.open)} className={cx("text-base", className)}>
+      <summary className={cx("cursor-pointer rounded-md py-1 font-medium text-fg-3 hover:text-fg", FOCUS)}>{summary}</summary>
+      <div className="mt-2">{children}</div>
+    </details>
+  );
+}
+
 /** 読み込み中の表示 */
 export const Loading = ({ children = "読み込み中…" }: { children?: ReactNode }) => <p className="text-fg-4">{children}</p>;
 

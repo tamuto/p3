@@ -5,7 +5,7 @@ import { MilestoneEditor } from "../components/releaseNotes/MilestoneEditor.tsx"
 import { MilestoneReviewPanel } from "../../features/milestoneReview/web/MilestoneReview.tsx";
 import { useServerEvents } from "../lib/live.ts";
 import { ReleaseNotePanel } from "../../features/releaseNotes/web/ReleaseNotePanel.tsx";
-import { Heading, Alert, Button, cx, Empty, TabPanel, Tabs } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Alert, Button, cx, Disclosure, Empty, TabPanel, Tabs } from "@infodb/p3-shared/web/ui.tsx";
 import { api } from "../lib/api.ts";
 import { useAppData } from "../lib/appData.tsx";
 import { latestOnly, STALE } from "../lib/latest.ts";
@@ -66,7 +66,6 @@ function ReleaseNotesPage() {
     if (e.type === "milestone-review") loadReviewed();
   });
 
-  const selected = m ?? list?.milestones[0]?.milestone;
   const noteIds = useMemo(() => new Set(list?.milestones.filter((x) => x.note.state !== "none").map((x) => x.milestone)), [list]);
   const unknownNotes = useMemo(() => list?.milestones.filter((x) => !x.known).map((x) => x.milestone) ?? [], [list]);
   const reviewIds = useMemo(() => new Set(reviewed), [reviewed]);
@@ -78,6 +77,9 @@ function ReleaseNotesPage() {
     ],
     [list, reviewed],
   );
+  /** 指定（?m=）が無いときにタブごとに選ぶもの（defaultSelection） */
+  const selected = m ?? defaultSelection(list?.milestones ?? []);
+  const reviewSelected = m ?? defaultSelection(reviewItems);
   const selectTab = (t: Tab) => void navigate({ search: (prev) => ({ ...prev, tab: t === "milestones" ? undefined : t, run: undefined }), replace: true });
   return (
     <div className="w-full space-y-6 px-4 pt-6 pb-10 sm:px-6 lg:px-8 lg:pt-8">
@@ -112,11 +114,11 @@ function ReleaseNotesPage() {
           </Empty>
         ) : (
           <div className="grid gap-6 lg:grid-cols-[16rem_minmax(0,1fr)]">
-            <MilestoneList items={reviewItems} warnings={[]} selected={selected} tab="review" label="レビューするマイルストーン" />
-            {selected && (
+            <MilestoneList items={reviewItems} warnings={[]} selected={reviewSelected} tab="review" label="レビューするマイルストーン" />
+            {reviewSelected && (
               <MilestoneReviewPanel
-                key={selected}
-                milestone={selected}
+                key={reviewSelected}
+                milestone={reviewSelected}
                 run={run}
                 milestonesDirty={unsaved.milestones}
                 onSelectRun={(r) => void navigate({ search: (prev) => ({ ...prev, run: r }) })}
@@ -169,37 +171,57 @@ function MilestoneList({
   tab: "notes" | "review";
   label?: string;
 }) {
+  const shown = items.filter((m) => !(m.known && m.done));
+  const released = items.filter((m) => m.known && m.done);
+  // リリース済みは閉じた欄にまとめる。選んでいるものがリリース済みなら開く（URL の ?m=・既定の選択・選び直し）
+  const selectedReleased = released.some((m) => m.milestone === selected);
+  const [open, setOpen] = useState(selectedReleased);
+  useEffect(() => {
+    if (selectedReleased) setOpen(true);
+  }, [selectedReleased, selected]);
+  const link = (m: ReleaseNoteSummary) => (
+    <li key={m.milestone}>
+      <Link
+        to="/release-notes"
+        search={{ m: m.milestone, tab }}
+        aria-current={m.milestone === selected ? "page" : undefined}
+        className={cx(
+          "block rounded-md px-3 py-2 focus-visible:ring-2 focus-visible:ring-accent-solid focus-visible:outline-none",
+          m.milestone === selected ? "bg-accent-soft text-accent-strong" : "hover:bg-surface-2",
+        )}
+      >
+        <span className="block font-medium break-words">
+          {m.title} <span className="font-mono text-sm text-fg-4">{m.milestone}</span>
+        </span>
+        <span className="block text-base text-fg-4">
+          {tab === "review" ? "" : `${noteLabel(m)}・`}要望 {m.requests} 件{m.done ? "・リリース済み" : ""}
+        </span>
+        {!m.known && <span className="block text-base text-warn">⚠ project.yaml にありません</span>}
+      </Link>
+    </li>
+  );
   return (
     <nav aria-label={label} className="space-y-2">
       <Heading level={2} className="text-fg">マイルストーン</Heading>
-      <ul className="space-y-1">
-        {items.map((m) => (
-          <li key={m.milestone}>
-            <Link
-              to="/release-notes"
-              search={{ m: m.milestone, tab }}
-              aria-current={m.milestone === selected ? "page" : undefined}
-              className={cx(
-                "block rounded-md px-3 py-2 focus-visible:ring-2 focus-visible:ring-accent-solid focus-visible:outline-none",
-                m.milestone === selected ? "bg-accent-soft text-accent-strong" : "hover:bg-surface-2",
-              )}
-            >
-              <span className="block font-medium break-words">
-                {m.title} <span className="font-mono text-sm text-fg-4">{m.milestone}</span>
-              </span>
-              <span className="block text-base text-fg-4">
-                {tab === "review" ? "" : `${noteLabel(m)}・`}要望 {m.requests} 件{m.done ? "・リリース済み" : ""}
-              </span>
-              {!m.known && <span className="block text-base text-warn">⚠ project.yaml にありません</span>}
-            </Link>
-          </li>
-        ))}
-      </ul>
+      {shown.length > 0 ? <ul className="space-y-1">{shown.map(link)}</ul> : <p className="text-base text-fg-4">未リリースのマイルストーンはありません。</p>}
+      {released.length > 0 && (
+        <Disclosure summary={`リリース済み（${released.length}件）`} open={open} onToggle={setOpen}>
+          <ul className="space-y-1">{released.map(link)}</ul>
+        </Disclosure>
+      )}
       {warnings.map((w) => (
         <Alert key={`${w.code}:${w.target}`} tone="warn" live="off">⚠ {w.message}</Alert>
       ))}
     </nav>
   );
+}
+
+/**
+ * ?m= が無いときに選ぶマイルストーン: 先頭の定義済みの未リリース → 無ければ最も新しいリリース済み（一覧は ID の降順）→ 無ければ先頭
+ * （project.yaml に無いノート・レビューの履歴だけのとき）
+ */
+function defaultSelection(items: readonly ReleaseNoteSummary[]): string | undefined {
+  return (items.find((m) => m.known && !m.done) ?? items.find((m) => m.known && m.done) ?? items[0])?.milestone;
 }
 
 const noteLabel = (m: ReleaseNoteSummary) => (m.note.state === "ok" ? "保存済み" : m.note.state === "invalid" ? "ノートを読めません" : "ノートなし");

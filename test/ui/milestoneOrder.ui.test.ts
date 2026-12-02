@@ -1,6 +1,6 @@
 // マイルストーンの並び: 新しい要望と要望の管理情報の選ぶ欄・リリースノートの一覧・設定の一覧を ID のバージョンの降順で出す。
 // 選んだ ID は保ち、表示だけでは project.yaml を書き換えない。リリースノートの「マイルストーン」タブは編集の間は行を動かさず、
-// 保存した後に降順に並べ直す。
+// 保存した後に降順に並べ直す。要望の選ぶ欄はリリース済みを出さない（その要望の今の値なら、その1件は残す）。
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator } from "playwright-core";
@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { openScenario, until, type Scenario } from "./scenario.ts";
 import type { UiEnv } from "./env.ts";
 
-const ids = { request: "" };
+const ids = { request: "", created: "" };
 
 async function prepare(env: UiEnv) {
   // 登録の順は降順ではない（桁の違う ID を混ぜる）
@@ -51,6 +51,7 @@ describe.skipIf(!inject("chromium").available)("マイルストーンの並び�
       await until.url(page, /\/requests\/\d{6}-[a-z0-9]{5}$/);
       created = new URL(page.url()).pathname.split("/").pop()!;
       expect(await milestoneOf(created)).toBe("v0.9");
+      ids.created = created;
     });
     await step("既存の要望の管理情報", async () => {
       await page.goto(`/requests/${ids.request}`);
@@ -132,6 +133,37 @@ describe.skipIf(!inject("chromium").available)("マイルストーンの並び�
       const at = (id: string) => saved.indexOf(`id: ${id}\n`);
       expect([at("v0.9"), at("v0.11"), at("v0.10"), at("v1.0")].every((x, i, a) => x >= 0 && (i === 0 || a[i - 1] < x)), saved).toBe(true);
       expect(saved).not.toContain("id: v0.1\n");
+    });
+  });
+
+  it("要望の選ぶ欄はリリース済みを出さない。今の値がリリース済みならその1件を選んだまま出し、変えると候補から外れる", async () => {
+    const { page, step } = s;
+    // 今: v1.0・v0.11・v0.10・v0.9。created は v0.9 に入っている
+    await s.env.p3(["milestone", "set", "v0.9", "--done"]);
+    const meta = page.locator("label").filter({ has: page.getByText("マイルストーン", { exact: true }) }).locator("select");
+    await step("新しい要望には未リリースだけ", async () => {
+      await page.goto("/requests/new");
+      const select = page.getByLabel("マイルストーン（任意）");
+      await until.count(select.locator("option"), 4);
+      expect(await optionValues(select)).toEqual(["", "v1.0", "v0.11", "v0.10"]);
+    });
+    await step("リリース済みに入っている要望の概要は、その1件を選んだまま出す", async () => {
+      await page.goto(`/requests/${ids.created}`);
+      await until.value(meta, "v0.9");
+      expect(await optionValues(meta)).toEqual(["", "v1.0", "v0.11", "v0.10", "v0.9"]);
+    });
+    await step("未リリースに変えて保存すると、元のリリース済みは候補から外れる", async () => {
+      await meta.selectOption("v0.10");
+      await expect.poll(() => milestoneOf(ids.created)).toBe("v0.10");
+      await until.count(meta.locator("option"), 4);
+      expect(await optionValues(meta)).toEqual(["", "v1.0", "v0.11", "v0.10"]);
+    });
+    await step("全部リリース済みなら「（なし）」だけ", async () => {
+      for (const id of ["v1.0", "v0.11", "v0.10"]) await s.env.p3(["milestone", "set", id, "--done"]);
+      await page.goto("/requests/new");
+      const select = page.getByLabel("マイルストーン（任意）");
+      await until.count(select.locator("option"), 1);
+      expect(await optionValues(select)).toEqual([""]);
     });
   });
 });
