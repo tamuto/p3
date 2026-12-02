@@ -56,7 +56,7 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
                                できるか・対象・hash は show で見る。材料が変わっていれば何も変えずに終了コード 3、途中で止まったら非ゼロ
                                例: p3 release-notes generate v0.2 > draft.md → 直す → p3 release-notes save v0.2 --file draft.md
                                    p3 release-notes export v0.2 > RELEASE.md
-  whoami                       操作するプロジェクト・変更者・今の要望・このマシンで Codex の Preflight を使えるか
+  whoami                       実行中の p3 の版・操作するプロジェクト・データの形（この p3 で書けるか）・変更者・今の要望・このマシンで Codex の Preflight を使えるか
   serve [--port] [--host]      ブラウザ用のビューアを起動（既定は個人設定の serve.port / serve.host か $P3_PORT / $P3_HOST）。
                                常にタスク管理（tasks）と観測基盤（observer。/observer）の両方を起動し、画面のナビゲーションで行き来する
                                --all-projects  個人設定に登録したプロジェクトを跨いで扱う（画面で選ぶ。--project / --dir とは一緒に使えない）

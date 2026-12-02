@@ -220,6 +220,11 @@ p3 request set k7m3x status=done               # 要望を完了済にする（�
 **操作するプロジェクト** は、今いる場所と個人設定から決まる（環境変数では決めない）。上から順に見て、最初に当たったもの。
 どれで決まったかは `p3 whoami` の「決まり方」（`--json` の `via`）に出る。
 
+`p3 whoami` は、実行中の p3 の版（「p3 の版」。`--json` の `version`）と、データの形（「データの形」。`--json` の `dataFormat`:
+`recorded` 書いてある値（無ければ null）・`effective` 判定に使う値・`supported` この p3 が扱える版・`writable` この p3 で書けるか）も出す。
+書けない（ほかの人が新しい p3 でデータを書いた）ときは、更新のしかたも出る（[導入ガイド](installation.md#補足-nodejs-の版と同じ版で動かすこと)）。
+`whoami` は読むだけで、データの形を記録しない。版を見るコマンドは `whoami` だけ（`--version` はマイルストーン・リリースノートの更新の版の指定）
+
 | 順 | `via` | 決まり方 |
 | --- | --- | --- |
 | 1 | `dir` | `--dir <データのフォルダ>` を付けた |
@@ -1263,7 +1268,7 @@ CLI が返す手順（下の `p3 guide`）にある。CLI が新しくなれば�
 
 | コマンド | 内容 |
 | --- | --- |
-| `p3 init` / `p3 join` / `p3 project` / `p3 whoami` | 新しく作る / 共有されたものに参加する / 個人設定のプロジェクト / 今の判定 |
+| `p3 init` / `p3 join` / `p3 project` / `p3 whoami` | 新しく作る / 共有されたものに参加する / 個人設定のプロジェクト / 今の判定（実行中の p3 の版・データの形も） |
 | `p3 config` / `p3 repo` / `p3 user-config` | プロジェクトの設定 / 参照先 / 個人設定（テーマ・マシンごとの設定）。`p3 user-config paths <フォルダ>` は Docker にマウントするときのホストのパスと決め方を見る（変えない。[導入ガイド](installation.md#3-パスを確かめるdevcontainer-のときだけ)） |
 | `p3 progress` | 要望ごとの進捗（マイルストーンごと。`--all` で完了・見送りも） |
 | `p3 milestone ls\|show\|add\|set\|rm\|purpose\|goal` | マイルストーン（目的・予定している機能も） |

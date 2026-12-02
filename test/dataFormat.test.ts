@@ -205,6 +205,35 @@ describe("閲覧と起動", () => {
   });
 });
 
+describe("whoami", () => {
+  it("実行中の版とデータの形を出し、欠落・同じ版・新しい版のどれでも読むだけで書かない", async () => {
+    const { root } = await initialized();
+    const dataDir = join(root, ".p3");
+    const file = join(dataDir, "project.yaml");
+    const version = JSON.parse(readFileSync(new URL("../packages/p3/package.json", import.meta.url), "utf8")).version as string;
+    const yaml = await readFile(file, "utf8");
+    const cases = [
+      { yaml, json: { recorded: 1, effective: 1, writable: true }, text: /データの形 {4}1（この p3 で書けます）/ },
+      { yaml: yaml.replace(/^dataFormat: 1\n/m, ""), json: { recorded: null, effective: 1, writable: true }, text: /1（記録なし。最初の書き込みで記録します）/ },
+      { yaml: yaml.replace(/^dataFormat: 1$/m, `dataFormat: ${DATA_FORMAT + 1}`), json: { recorded: DATA_FORMAT + 1, effective: DATA_FORMAT + 1, writable: false }, text: /読むだけで、書き込みは断ります[\s\S]*npx @infodb\/p3@latest/ },
+    ];
+    for (const c of cases) {
+      await writeFile(file, c.yaml);
+      const before = snapshot(dataDir);
+      const who = p3(root, ["whoami", "--json"]);
+      expect(who.code, who.err).toBe(0);
+      const j = who.json();
+      expect(j).toMatchObject({ version, dataFormat: { ...c.json, supported: DATA_FORMAT }, via: expect.any(String), agents: expect.any(Object) });
+      const text = p3(root, ["whoami"]);
+      expect(text.out).toContain(`p3 の版       ${version}`);
+      expect(text.out).toMatch(c.text);
+      expect(snapshot(dataDir)).toEqual(before);
+    }
+    // --version は今までどおりマイルストーンの更新の版の指定（値が要る）
+    expect(p3(root, ["--version"]).err).toContain("--version");
+  });
+});
+
 describe("書き込み口", () => {
   it("データのフォルダに書くコードは node:fs の書き込みを直接使わない（fsutil の dataFs・writeFileAtomic・withFileLock・createExclusive を通す）", () => {
     const root = new URL("../packages/", import.meta.url).pathname;
