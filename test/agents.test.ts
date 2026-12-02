@@ -52,6 +52,18 @@ describe("作業の手順の決まり（guide の原本 src/cli/guide.md）", ()
     for (const text of procedures) expect(text).toContain("request new");
   });
 
+  it("要望の登録: 先に調べ、決まらないことはユーザーに聞いて決めてから書き、判断を Preflight や後の工程に任せない", () => {
+    for (const text of procedures) {
+      const section = text.slice(text.indexOf("## 要望を登録する"), text.indexOf("\n## ", text.indexOf("## 要望を登録する") + 1));
+      expect(section).toMatch(/登録する前に、関係するコード・文書・既存の要望（`list`・`show`）を調べる/);
+      expect(section).toMatch(/チャットでユーザーに聞き、決めてから書く。決めきれないことが\n\s*残るあいだは登録しない/);
+      expect(section).toMatch(/判断を Preflight や後の工程に任せる書き方は\n\s*しない/);
+      for (const w of ["「Preflight で決める」", "「Preflight に任せる」", "「実装時に判断する」", "「要検討」", "「TBD」"]) expect(section).toContain(w);
+      expect(section).toContain('--body "<背景・決めたこと・直す場所・完了条件>"');
+      expect(section).not.toContain("やりたいこと");
+    }
+  });
+
   it("Preflight を頼まれたときは担当で分けず、人に頼まれたら手元で評価し、AI は通常の実行をしないと書く", () => {
     for (const text of procedures) {
       expect(text).not.toContain("preflight.runner");
