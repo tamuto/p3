@@ -1,4 +1,5 @@
 import type { KeySummary, MetricKey, MetricValue, Problem } from "../../shared/metric.ts";
+import { p3Fetch } from "@infodb/p3-shared/web/version.ts";
 import { observerScope } from "./scope.ts";
 
 /** 観測の API の失敗（code と、入力の誤りなら problems） */
@@ -15,7 +16,7 @@ export class ObserverApiError extends Error {
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const { apiBase, headers } = observerScope();
-  const res = await fetch(`${apiBase}${path}`, { method, cache: "no-store", headers: { "content-type": "application/json", ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const res = await p3Fetch(`${apiBase}${path}`, { method, cache: "no-store", headers: { "content-type": "application/json", ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string; code?: string; problems?: Problem[] };
   if (!res.ok) throw new ObserverApiError(data.error ?? `${res.status} ${res.statusText}`, res.status, data.code, data.problems ?? []);
   return data;

@@ -358,7 +358,13 @@ include: true
   p3 の外の書き込み（エディタ、手元の Preflight を頼まれた AI が run のフォルダに直接書く成果物、Codex のコンテナの中の書き込み）は
   止められない。形の版を上げる変更を入れる前に、準備済みの手元の評価（`--prepare` の run）と実行中の Preflight・レビューを終えてから
   全員が新しくする
-- 開いたままの画面（古い JS）からの保存は、画面とサーバの版の照合（`x-p3-version`）で止める
+- 開いたままの画面（古い JS）からの保存は、画面とサーバの版の照合で止める（`app/src/server/server.ts` の `versionCheck`・
+  `shared/src/web/version.ts`）。/api の下の応答は、成功もエラーも実行中の p3 の版を `x-p3-version` で返す（通常・プロジェクトを跨ぐ serve、
+  tasks・観測・共通の API）。画面はビルドした版（`vite.config.ts` の define。サーバと同じ `packages/p3/package.json`）を全部の API の
+  呼び出し（`p3Fetch`）に `x-p3-version` で付け、応答の版が違う・`client_outdated` を受けたら、外枠に「p3 が更新されました。
+  再読み込みしてください」とページの再読み込みの操作を出す（自動で読み込み直さず、保存も送り直さない。入力は残る）。サーバは
+  `x-p3-version` が付いていて版が違う変更の要求（GET・HEAD 以外）を、処理の前（登録世代の照合より前）に 409 `client_outdated` で断る。
+  付けない要求（CLI・AI からの API の呼び出し）と GET・HEAD は照合しない。EventSource と原本の表示（画像の URL）は読むだけなので付けない
 
 ### 要望・タスクのデータ
 

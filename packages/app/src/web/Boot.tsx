@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { p3Fetch } from "@infodb/p3-shared/web/version.ts";
 import { App } from "./App.tsx";
 import { ProjectChooser, type ProjectListing } from "./components/ProjectChooser.tsx";
 import { fixScope, listRequested, projectFromPath, projectPath } from "@infodb/p3-tasks/web/lib/scope.ts";
@@ -13,7 +14,7 @@ type BootState =
   | { kind: "chooser"; listing: ProjectListing; requested?: string; problem?: string };
 
 async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, { cache: "no-store" });
+  const res = await p3Fetch(url, { cache: "no-store" });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new Error(data.error ?? `${res.status} ${res.statusText}`);
   return data;

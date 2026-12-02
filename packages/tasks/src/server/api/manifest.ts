@@ -14,6 +14,9 @@ export const AI_MANIFEST = {
     request: "<要望ID>（例: 261009-k7m3x）",
     task: "<要望ID>/T003。同じ要望の中なら T003",
   },
+  versionHeader:
+    "応答は実行中の p3 の版を x-p3-version で返す。x-p3-version を付けて版が違う変更の要求（GET・HEAD 以外）は 409 client_outdated で断る（開いたままの古い画面。付けなければ照合しない）。" +
+    "データの形が自分より新しいデータへの変更は 409 data_format_newer（p3 を新しくする）",
   relationTypes: RELATION_TYPES, // タスクの関係は depends_on だけ（Preflight のタスク化が張る。手で張る API は無い。以前の supersedes はファイルに残っても出さない）
   endpoints: [
     { method: "GET", path: "/api/mode", desc: "serve の形 {mode: single（project: 名前）| all-projects, products: この serve の製品（常に tasks・observer の両方）}" },

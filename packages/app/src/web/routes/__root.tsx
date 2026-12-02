@@ -4,6 +4,7 @@ import { Alert, Button, buttonCls, cx, Empty } from "@infodb/p3-shared/web/ui.ts
 import { useAppCtx } from "@infodb/p3-tasks/web/lib/appCtx.ts";
 import { useProjectSwitcher } from "../components/ProjectSwitcher.tsx";
 import { clearObservationNotices, useObservationNotices } from "@infodb/p3-tasks/web/lib/observationNotice.ts";
+import { useClientOutdated } from "@infodb/p3-shared/web/version.ts";
 
 /**
  * 全画面の共通部分。ページは src/web/routes/ にファイルを置けば足りる（ルート一覧 routeTree.gen.ts は自動生成）。
@@ -47,6 +48,8 @@ function Layout() {
   const allProjects = switcher.picker !== null;
   // 観測のシステムの項目に記録できなかった知らせ（操作はしている。閉じるまで出す）
   const observationNotices = useObservationNotices();
+  // serve が新しい版になった（開いたままの古い画面）。保存はサーバが断るので、入力を残したまま再読み込みを待つ（自動で読み込み直さない）
+  const outdated = useClientOutdated();
 
   return (
     <div className="flex h-screen flex-col">
@@ -97,6 +100,13 @@ function Layout() {
         )}
       </header>
       {switcher.notices}
+
+      {outdated && (
+        <Alert tone="warn" box className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-none! px-5!">
+          <span className="min-w-0 font-medium break-words">p3 が更新されました。再読み込みしてください</span>
+          <Button onClick={() => location.reload()}>ページを再読み込み</Button>
+        </Alert>
+      )}
 
       {observationNotices.length > 0 && (
         <Alert tone="warn" box className="flex flex-wrap items-start gap-x-3 gap-y-1 rounded-none! px-5!">

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { p3Fetch } from "@infodb/p3-shared/web/version.ts";
 import { projectPath } from "@infodb/p3-tasks/web/lib/scope.ts";
 import { Logo } from "@infodb/p3-tasks/web/components/Logo.tsx";
 import { Alert, Badge, Button, Empty } from "@infodb/p3-shared/web/ui.tsx";
@@ -11,7 +12,7 @@ export interface ProjectListing {
 }
 
 export async function fetchProjects(): Promise<ProjectListing> {
-  const res = await fetch("/api/projects", { cache: "no-store" });
+  const res = await p3Fetch("/api/projects", { cache: "no-store" });
   const data = (await res.json().catch(() => ({}))) as ProjectListing & { error?: string };
   if (!res.ok) throw new Error(data.error ?? `${res.status} ${res.statusText}`);
   return data;
