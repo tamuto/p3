@@ -5,7 +5,7 @@ import type { Milestone, MilestoneGoal } from "../../../shared/types.ts";
 import { api, saveErrorText } from "../../lib/api.ts";
 import { useAppCtx } from "../../lib/appCtx.ts";
 import { useUnsaved } from "../../lib/unsaved.ts";
-import { Empty, Alert, Button, cx, inputCls, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
+import { Empty, Alert, Button, cx, Disclosure, inputCls, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
 
 /** 編集中の1行。orig は取り込んだときの ID（足した行には無い）。使用中・ノートありの判定は orig で見る */
 interface Row {
@@ -18,13 +18,17 @@ let nextKey = 0;
 const rowsOf = (ms: readonly Milestone[]): Row[] => ms.map((m) => ({ key: nextKey++, orig: m.id, m }));
 /** 行の key を ID のバージョンの降順に（shared/milestoneOrder.ts） */
 const orderOf = (rows: readonly Row[]): number[] => [...rows].sort((a, b) => compareMilestoneIds(a.m.id, b.m.id)).map((r) => r.key);
+/** 取り込んだときにリリース済みだった行の key（「リリース済み」の欄に出す。編集の間は付け外ししても移さない） */
+const releasedOf = (rows: readonly Row[]): ReadonlySet<number> => new Set(rows.filter((r) => r.m.done).map((r) => r.key));
 
 /**
  * マイルストーンの追加・変更・削除とリリース済み（リリースノートの「マイルストーン」タブ）。保存は milestones だけを送る
  * （プロジェクトの基本は設定の画面が別に保存する）。消す・ID を変える規則はサーバ（requestOps.ts の checkMilestoneRemoval）のもので、
  * 画面は要望・ノートのある行の ID と削除を止めて理由を出すだけ。
  *
- *   - 行は取り込んだときに ID の降順に並べ、編集の間は動かさない（ID を書き換えても動かない。足した行は最後）。保存する順
+ *   - 未リリースの行を並べ、取り込んだときにリリース済みだった行は「リリース済み（N件）」の閉じた欄にまとめる（開けば同じ行で編集・削除
+ *     できる。閉じても入力は残る）。欄は取り込んだときに決め、編集の間に「リリース済み」を付け外ししても移さない（保存して取り込み直すと移る）
+ *   - 行は取り込んだときに ID の降順に並べ、編集の間は動かさない（ID を書き換えても動かない。足した行は未リリースの最後）。保存する順
  *     （project.yaml）は行の元の順のままで、表示のために並べ替えない。保存して取り込み直すと降順に並べ直す
  *   - 外（CLI・ほかの画面・エディタ）で変わったら、編集中でなければ取り込む。編集中は入力を残して知らせ、読み直しを選べる
  *   - 保存は編集を始めたときの版（milestonesVersion）を付けて送る。その後に外で変わっていればサーバが断り（409）、入力は残す
@@ -49,6 +53,7 @@ export function MilestoneEditor({
   const savedVersion = ctx.info.milestonesVersion;
   const [rows, setRows] = useState<Row[]>(() => rowsOf(saved));
   const [order, setOrder] = useState<number[]>(() => orderOf(rows));
+  const [released, setReleased] = useState<ReadonlySet<number>>(() => releasedOf(rows));
   /** 編集を始めたときのマイルストーン（編集中に外で変わったかを見る） */
   const [base, setBase] = useState<readonly Milestone[]>(saved);
   /** base の版（保存のときに送る） */
@@ -71,6 +76,7 @@ export function MilestoneEditor({
     keepOpen(r);
     setRows(r);
     setOrder(orderOf(r));
+    setReleased(releasedOf(r));
     setBase(saved);
     setBaseVersion(savedVersion);
     setDirty(false);
@@ -82,6 +88,7 @@ export function MilestoneEditor({
     keepOpen(r);
     setRows(r);
     setOrder(orderOf(r));
+    setReleased(releasedOf(r));
     setBase(saved);
     setBaseVersion(savedVersion);
     // keepOpen は今の行と開いている行を読むだけ（取り込みのきっかけにしない）
@@ -146,6 +153,52 @@ export function MilestoneEditor({
     return null;
   };
   const byKey = new Map(rows.map((r) => [r.key, r]));
+  /** 1行（未リリースとリリース済みの欄で同じ） */
+  const rowOf = (key: number) => {
+    const r = byKey.get(key);
+    if (!r) return null;
+    const lock = lockOf(r);
+    const count = inMilestone(r.orig ?? r.m.id);
+    return (
+      <li key={key} className="flex flex-wrap items-center gap-2 border-b border-line-soft pb-3">
+        <input
+          ref={r.orig === undefined && key === order[order.length - 1] ? added : undefined}
+          aria-label="ID"
+          className={cx(inputCls, "!w-32 font-mono", lock && "bg-surface-2 text-fg-4")}
+          value={r.m.id}
+          placeholder="v0.2"
+          readOnly={!!lock}
+          title={lock ?? undefined}
+          onChange={(e) => update(key, { id: e.target.value })}
+        />
+        <input aria-label="名前" className={cx(inputCls, "!w-auto min-w-40 flex-1")} value={r.m.title} placeholder="名前" onChange={(e) => update(key, { title: e.target.value })} />
+        <input aria-label="期限" type="date" className={`${inputCls} !w-44 shrink-0`} value={r.m.due ?? ""} onChange={(e) => update(key, { due: e.target.value || undefined })} />
+        <label className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+          <input type="checkbox" checked={!!r.m.done} onChange={(e) => update(key, { done: e.target.checked || undefined })} />
+          リリース済み
+        </label>
+        <span className="w-16 shrink-0 text-right text-base text-fg-4">要望 {count}</span>
+        <Button variant="danger" disabled={!!lock} title={lock ?? undefined} onClick={() => remove(key)}>
+          削除
+        </Button>
+        {lock && <p className="w-full text-base text-fg-4">{lock}</p>}
+        <div className="w-full">
+          <PlainButton className="text-base text-fg-3 underline-offset-2 hover:underline" aria-expanded={open.has(key)} aria-controls={`ms-goals-${key}`} onClick={() => toggle(key)}>
+            {open.has(key) ? "▾" : "▸"} 目的・予定機能
+            <span className="ml-2 text-fg-4">{goalSummary(r.m)}</span>
+          </PlainButton>
+          {open.has(key) && (
+            <GoalsEditor
+              id={`ms-goals-${key}`}
+              m={r.m}
+              used={[...(base.find((b) => b.id === r.orig)?.goals ?? []), ...(r.m.goals ?? [])]}
+              onChange={(patch) => update(key, patch)}
+            />
+          )}
+        </div>
+      </li>
+    );
+  };
 
   return (
     <div className="min-w-0 space-y-4">
@@ -155,52 +208,15 @@ export function MilestoneEditor({
       </p>
       {!rows.length && <p className="rounded-md bg-page p-3">マイルストーンがありません。「＋ マイルストーンを追加」で最初の1件を作れます。</p>}
       <ul className="space-y-3" aria-label="マイルストーンの一覧">
-        {order.map((key) => {
-          const r = byKey.get(key);
-          if (!r) return null;
-          const lock = lockOf(r);
-          const count = inMilestone(r.orig ?? r.m.id);
-          return (
-            <li key={key} className="flex flex-wrap items-center gap-2 border-b border-line-soft pb-3">
-              <input
-                ref={r.orig === undefined && key === order[order.length - 1] ? added : undefined}
-                aria-label="ID"
-                className={cx(inputCls, "!w-32 font-mono", lock && "bg-surface-2 text-fg-4")}
-                value={r.m.id}
-                placeholder="v0.2"
-                readOnly={!!lock}
-                title={lock ?? undefined}
-                onChange={(e) => update(key, { id: e.target.value })}
-              />
-              <input aria-label="名前" className={cx(inputCls, "!w-auto min-w-40 flex-1")} value={r.m.title} placeholder="名前" onChange={(e) => update(key, { title: e.target.value })} />
-              <input aria-label="期限" type="date" className={`${inputCls} !w-44 shrink-0`} value={r.m.due ?? ""} onChange={(e) => update(key, { due: e.target.value || undefined })} />
-              <label className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-                <input type="checkbox" checked={!!r.m.done} onChange={(e) => update(key, { done: e.target.checked || undefined })} />
-                リリース済み
-              </label>
-              <span className="w-16 shrink-0 text-right text-base text-fg-4">要望 {count}</span>
-              <Button variant="danger" disabled={!!lock} title={lock ?? undefined} onClick={() => remove(key)}>
-                削除
-              </Button>
-              {lock && <p className="w-full text-base text-fg-4">{lock}</p>}
-              <div className="w-full">
-                <PlainButton className="text-base text-fg-3 underline-offset-2 hover:underline" aria-expanded={open.has(key)} aria-controls={`ms-goals-${key}`} onClick={() => toggle(key)}>
-                  {open.has(key) ? "▾" : "▸"} 目的・予定機能
-                  <span className="ml-2 text-fg-4">{goalSummary(r.m)}</span>
-                </PlainButton>
-                {open.has(key) && (
-                  <GoalsEditor
-                    id={`ms-goals-${key}`}
-                    m={r.m}
-                    used={[...(base.find((b) => b.id === r.orig)?.goals ?? []), ...(r.m.goals ?? [])]}
-                    onChange={(patch) => update(key, patch)}
-                  />
-                )}
-              </div>
-            </li>
-          );
-        })}
+        {order.filter((key) => !released.has(key)).map(rowOf)}
       </ul>
+      {order.some((key) => released.has(key)) && (
+        <Disclosure summary={`リリース済み（${order.filter((key) => released.has(key)).length}件）`}>
+          <ul className="space-y-3" aria-label="リリース済みのマイルストーンの一覧">
+            {order.filter((key) => released.has(key)).map(rowOf)}
+          </ul>
+        </Disclosure>
+      )}
       <Button onClick={add}>＋ マイルストーンを追加</Button>
       {unknownNotes.length > 0 && <Alert tone="warn" live="off">⚠ project.yaml に無いマイルストーンのノート: {unknownNotes.join(", ")}（「リリースノート」タブで読めます。同じ ID のマイルストーンを足すと定義に戻ります）</Alert>}
       <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4">

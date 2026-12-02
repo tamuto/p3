@@ -23,6 +23,14 @@ export function sortMilestones<T extends { id: string }>(list: readonly T[]): T[
   return [...list].sort((x, y) => compareMilestoneIds(x.id, y.id));
 }
 
+/**
+ * 要望のマイルストーンを選ぶ欄（新しい要望・要望の概要）の候補: 未リリースだけを ID の降順に。今の値（current）がリリース済みなら、
+ * その1件も残す（欄に見える値と送る値をそろえる。外すと別の値に見える）
+ */
+export function milestoneChoices<T extends { id: string; done?: boolean }>(list: readonly T[], current?: string | null): T[] {
+  return sortMilestones(list.filter((m) => !m.done || m.id === current));
+}
+
 /** 数字の続きと、それ以外の続きに分ける（先頭の v / V は外す） */
 function tokens(id: string): string[] {
   return id.replace(/^[vV]/, "").match(/\d+|\D+/g) ?? [];

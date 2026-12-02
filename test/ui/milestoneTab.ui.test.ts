@@ -23,11 +23,15 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
   const tab = (page: Page, name: string) => page.getByRole("tab", { name: new RegExp(`^${name}(?!レビュー)`) });
   const idInputs = (page: Page) => panel(page).getByLabel("ID", { exact: true });
   const shownIds = (page: Page) => idInputs(page).evaluateAll((is) => is.map((i) => (i as HTMLInputElement).value));
-  /** 今その ID が出ている行（ID の入力の値で探す） */
+  /** 「リリース済み（N件）」の欄（取り込んだときにリリース済みだった行。既定で閉じている） */
+  const releasedBox = (page: Page) => panel(page).locator("details");
+  /** 今その ID が出ている行（ID の入力の値で探す。未リリース → リリース済みの欄の順）。リリース済みの欄の行なら欄を開く */
   const row = async (page: Page, id: string) => {
     const i = (await shownIds(page)).indexOf(id);
     if (i < 0) throw new Error(`行がありません: ${id}`);
-    return panel(page).getByRole("listitem").nth(i);
+    const item = panel(page).locator("li").filter({ has: page.getByLabel("ID", { exact: true }) }).nth(i);
+    if (!(await item.isVisible())) await releasedBox(page).locator("summary").click();
+    return item;
   };
   const reload = (page: Page) => page.getByRole("button", { name: "再読み込み" }).click();
 
@@ -127,7 +131,10 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
       expect((JSON.parse(await s.env.p3(["request", "show", rid, "--json"])) as { item: { status: string; milestone: string } }).item).toMatchObject({ status: "draft", milestone: "v1" });
       await tab(page, "リリースノート").click();
       await until.value(body, "## 最初のリリース\n\n- 書きかけ\n");
-      await until.visible(page.getByRole("navigation", { name: "マイルストーン" }).getByText(/リリース済み/));
+      // ノートのタブの一覧でも、選んでいるリリース済みは開いた「リリース済み（1件）」の欄に出る
+      const nav = page.getByRole("navigation", { name: "マイルストーン" });
+      await until.visible(nav.getByText("リリース済み（1件）"));
+      await until.visible(nav.locator('[aria-current="page"]').filter({ hasText: "リリース済み" }));
     });
     await step("ノートを保存してもリリース済みは変わらない。外すのも保存で反映する", async () => {
       await page.getByRole("button", { name: "保存", exact: true }).click();

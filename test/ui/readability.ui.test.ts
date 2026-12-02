@@ -18,6 +18,7 @@ async function prepare(env: UiEnv) {
   const j = async (args: string[], input?: string) => JSON.parse(await env.p3([...args, "--json"], input)) as { id: string };
   // 長い題のマイルストーン（リリースノートのマイルストーン・レビュー）と長い説明（設定）
   await env.p3(["milestone", "add", "v1.1", "--title", `領収書と通知（${LONG_TITLE}）`, "--due", "2026-11-30"]);
+  await env.p3(["milestone", "add", "v1.0", "--title", `最初のリリース（${LONG_TITLE}）`, "--due", "2026-10-31", "--done"]);
   await env.p3(["config", "set", `description=${LONG_TITLE}。${LONG_TITLE}`]);
   const body = `${Array.from({ length: 4 }, (_, i) => `- 手順 ${i + 1}: src/web/components/expense/Receipt${i}.tsx を直す`).join("\n")}\n`;
   ids.board = (await j(["request", "new", LONG_TITLE, "--milestone", "v1.1", "--due", "2026-11-20", "--body", "-"], body)).id;
@@ -98,6 +99,21 @@ const screens: { name: string; open: (page: Page) => Promise<void> }[] = [
     open: async (page) => {
       await page.goto("/release-notes?tab=milestones");
       await until.visible(page.getByRole("heading", { name: "リリースノート" }));
+    },
+  },
+  {
+    name: "リリースノート（マイルストーン・リリース済みの欄を開いた）",
+    open: async (page) => {
+      await page.goto("/release-notes?tab=milestones");
+      await page.getByRole("tabpanel", { name: "マイルストーン" }).getByText("リリース済み（1件）").click();
+      await until.visible(page.getByRole("list", { name: "リリース済みのマイルストーンの一覧" }).getByLabel("名前"));
+    },
+  },
+  {
+    name: "リリースノート（ノート・リリース済みを選んだ）",
+    open: async (page) => {
+      await page.goto("/release-notes?tab=notes&m=v1.0");
+      await until.visible(page.getByRole("navigation", { name: "マイルストーン" }).locator('[aria-current="page"]'));
     },
   },
   {
