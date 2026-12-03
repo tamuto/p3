@@ -101,6 +101,36 @@ describe("Preflight の指示（手元のエージェント）", () => {
     }
   });
 
+  it("回答とメモは本文より優先し、本文との食い違いは risks に回し、回答済みの問いを出し直させない（Codex と手元で同じ）", () => {
+    const j = job();
+    j.request = {
+      ...j.request,
+      clarifyAnswers: [{ run: "PF-0", question: "Q1", copy: { question: "消してよいか", ask: "要望者", target: "D3" }, answer: "事前に承認済み", recordedAt: "2026-12-04T00:00:00.000Z" }],
+    };
+    for (const text of [localInstructions(j), codexPrompt(j)]) {
+      for (const s of [
+        "## 回答とメモの扱い\n確認事項への回答とメモは要望者の決定です。要望の本文より優先してください。",
+        "本文で決まっていなかったこと（検討する・決める・判断待ちなど）も、本文で決まっていたことも、回答・メモと食い違えば回答・メモに従い",
+        "その決定をタスク案の本文と受け入れ基準に反映してください。",
+        "「本文の〈該当箇所〉が回答 <run>/<確認事項 ID>（メモならメモの ID）と食い違う。〈採用した判断〉に従った。本文の更新を推奨」",
+        "これだけを理由に verdict を clarify や no_go にしないでください。",
+        "回答済みの確認事項を言い換えて出し直したり、回答の内容を確かめ直したりしないでください。",
+        "回答が問いの一部にしか答えていない（回答を引用し、答えていない部分だけを聞く）・回答によって新しく決めることが出た・回答やメモどうしが食い違う。",
+        "回答済み・解決した確認事項は questions と clarifications の両方から外してください。",
+        "ただし、回答・メモと現在の要望の食い違いは確認事項にせず、「回答とメモの扱い」に従ってください",
+        "clarifications の1件には問いを1つだけ入れてください",
+        "PF-0/Q1",
+      ]) {
+        expect(text).toContain(s);
+      }
+      expect(text).not.toContain("まだ要るものや食い違うものは clarifications に書き直してください");
+    }
+    // 回答も引き継ぎも無ければ書かない（1件1問は評価の形なのでいつも入る）
+    const first = { ...job(), carryover: undefined };
+    expect(localInstructions(first)).not.toContain("## 回答とメモの扱い");
+    expect(localInstructions(first)).toContain("clarifications の1件には問いを1つだけ入れてください");
+  });
+
   it("Codex の指示はコンテナのパスと、run の配下だけに書く制約のまま", () => {
     const j = job();
     const env = containerEnv(j);

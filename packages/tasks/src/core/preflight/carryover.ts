@@ -52,10 +52,10 @@ export async function selectCarryover(ws: Workspace, requestId: string): Promise
   return { previous, previousSkipped, notes: notes.filter((n) => !used.has(n.id)), invalidNotes: invalid, ...(requestChange ? { requestChange } : {}) };
 }
 
-/** 前回の評価のあとの要望の変更。今の要望を基準にし、前回の評価・案・メモとの食い違いは確認事項にさせる */
+/** 前回の評価のあとの要望の変更。今の要望を基準にし、前回の評価・案との食い違いは確認事項にさせる（回答・メモは本文より優先: instructions.ts の decisionSection） */
 function requestChangeSection(c: NonNullable<Carryover["requestChange"]>, previousId: string): string {
   const quote = (s: string) => (s ? s.split("\n").map((l) => `> ${l}`).join("\n") : "> （空）");
-  const head = "## 前回の評価のあとで変わった要望（評価の基準は今の要望。前回の評価・タスク案・メモと食い違う点は確認事項に）";
+  const head = "## 前回の評価のあとで変わった要望（評価の基準は今の要望。前回の評価・タスク案と食い違う点は確認事項に。回答・メモとの食い違いは回答・メモを優先し risks に）";
   if (c.match.status === "unknown" || !c.before) {
     return `${head}\n前回 ${previousId} が何を評価したか確かめられません（${c.match.reason ?? "不明"}）。前回の評価は今の要望に合っていないものとして扱ってください。`;
   }

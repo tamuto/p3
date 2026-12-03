@@ -225,6 +225,7 @@ describe("再評価への引き継ぎ", () => {
     const third = await preflight();
     const text = readFileSync(join(runDir(third.id), "carryover.md"), "utf8");
     expect(text).toContain(`前回 ${second.id} の後で、要望の本文が書き換えられました`);
+    expect(text).toContain("前回の評価・タスク案と食い違う点は確認事項に。回答・メモとの食い違いは回答・メモを優先し risks に");
     expect(text).toContain("> - 送信基盤\n> - 設定画面");
     expect(text).not.toContain("前回の時点のタイトル");
     expect(third.log.some((l) => l.text.includes("要望の本文が変わりました"))).toBe(true);
