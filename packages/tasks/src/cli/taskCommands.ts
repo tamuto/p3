@@ -253,8 +253,9 @@ export function observationSkippedNote(list: readonly string[] | undefined) {
 async function applyAcceptance({ ctx, out, actor, expectedRev, split }: CommandEnv, ref: string, acceptance: AcceptanceOp[]): Promise<number> {
   const { tid } = split(ref);
   const r = await updateTask(ctx, ref.split("/")[0], tid, { acceptance }, { expectedRev, actor });
+  observationSkippedNote(r.observationSkipped);
   const acc = acceptanceStatus(r.task);
-  return out.result({ ...r.task, acceptance: acc ?? null }, () =>
+  return out.result({ ...r.task, acceptance: acc ?? null, ...recordSkips(r) }, () =>
     [`更新: ${r.task.ref} (rev ${r.task.rev})`, ...formatAcceptance(r.task)].join("\n"),
   );
 }

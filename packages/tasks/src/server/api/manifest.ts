@@ -102,7 +102,7 @@ export const AI_MANIFEST = {
         "record の basis は根拠 {kind: unverified} / {kind: read, reference} / {kind: machine, command, result, target}（作業した側の申告。P3 は検査を実行しない）。" +
         "省くと同じ結果の前の証拠の根拠を引き継ぎ、無ければ unverified は未確認・ほかは根拠なし。met / unmet に未確認、unverified にほかの根拠は付けられず、旧区分 declaration は 400。" +
         "根拠が read・machine の met だけを満たしたに数え（acceptance.met と根拠ごとの metByBasis）、根拠の無い met は未検証の項目に入る。" +
-        "完了から戻すと手戻りの履歴 reworkHistory に追記する（値は受け付けない。履歴が読めず足せなければ reworkSkipped）。完了になる・完了から戻る・要望が初めて対応済・完了済になると観測のシステムの項目に値を記録し、記録できなければ observationSkipped（文の並び。操作はした。タスクの作成・マイルストーンの一括完了の結果も同じ）。" +
+        "完了から戻すと手戻りの履歴 reworkHistory に追記する（値は受け付けない。履歴が読めず足せなければ reworkSkipped）。完了になる・完了から戻る・完了のまま基準・証拠を直して不足の数か満たした割合が変わる・要望が初めて対応済・完了済になると観測のシステムの項目に値を記録し、記録できなければ observationSkipped（文の並び。操作はした。タスクの作成・マイルストーンの一括完了の結果も同じ）。" +
         "止まっている理由（停止）は PATCH の blockOp: {op: set, reason, decision?}（作業中だけ。内容を直しても since は変えない）/ {op: clear, resolution}（解除。状態は変えない）で変え、" +
         "日時・履歴は受け付けない。規則に合わなければ 400 block_invalid / block_not_doing、止まったまま未着手・完了へ動かすと 409 blocked（解除と移動を同じ PATCH に書けば一緒に保存する））" },
     {

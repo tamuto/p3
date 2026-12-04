@@ -46,6 +46,8 @@ export interface MetricKey {
   /** 望ましい向き（無いのは「なし」） */
   direction?: Exclude<MetricDirection, "none">;
   system?: true;
+  /** カードと推移は対象（target）ごとに最新の値だけで集計する（システムの項目だけ。後から直した値を追記する項目） */
+  latestPerTarget?: true;
   rev: number;
   createdAt?: string;
   createdBy?: string;
@@ -89,13 +91,14 @@ export interface Problem {
 export const SYSTEM_PREFIX = "p3.";
 const criteria = (state: string, label: string, direction?: "lower"): MetricKey => ({
   key: `p3.task.criteria.${state}`,
-  name: `完了時の受け入れ基準: ${label}`,
+  name: `完了したタスクの受け入れ基準: ${label}`,
   type: "number",
   unit: "件",
-  description: `タスクが完了になったときの、${label}の受け入れ基準の数。基準の無いタスクは記録しない`,
+  description: `タスクが完了になったときと、完了のまま証拠を直して数が変わったときの、${label}の受け入れ基準の数。カードと推移はタスクごとに最新の値で集計する。基準の無いタスクは記録しない`,
   aggregate: "sum",
   ...(direction ? { direction } : {}),
   system: true,
+  latestPerTarget: true,
   rev: 0,
 });
 export const SYSTEM_KEYS: readonly MetricKey[] = [
@@ -108,10 +111,10 @@ export const SYSTEM_KEYS: readonly MetricKey[] = [
   criteria("missing", "証拠なし", "lower"),
   criteria("stale", "古い証拠（基準を変えた後）", "lower"),
   // 満たした割合（以前の満たした件数 p3.task.criteria.met は記録をやめ、一覧から外した。値のファイルは消さず、割合と混ぜない）
-  { key: "p3.task.criteria.met_rate", name: "完了時の受け入れ基準: 満たした割合", type: "number", unit: "%", description: "タスクが完了になったときの、満たした基準の数 ÷ 基準の数（未達・未検証・証拠なし・古い証拠を含む）。基準の無いタスクは記録しない", aggregate: "avg", direction: "higher", system: true, rev: 0 },
+  { key: "p3.task.criteria.met_rate", name: "完了したタスクの受け入れ基準: 満たした割合", type: "number", unit: "%", description: "タスクが完了になったときと、完了のまま証拠を直して数・割合が変わったときの、満たした基準の数 ÷ 基準の数（未達・未検証・証拠なし・古い証拠を含む）。カードと推移はタスクごとに最新の値で集計する。基準の無いタスクは記録しない", aggregate: "avg", direction: "higher", system: true, latestPerTarget: true, rev: 0 },
   { key: "p3.task.rework", name: "手戻り", type: "number", unit: "件", description: "タスクを完了から戻したとき 1", aggregate: "sum", direction: "lower", system: true, rev: 0 },
 ];
-/** 完了時の受け入れ基準の不足の状態ごとの項目（acceptanceStatus の状態と同じ名前） */
+/** 完了したタスクの受け入れ基準の不足の状態ごとの項目（acceptanceStatus の状態と同じ名前） */
 export const CRITERIA_STATES = ["unmet", "unverified", "missing", "stale"] as const;
 export type SystemKey = "p3.request.lead_time_resolved" | "p3.request.lead_time_done" | "p3.request.wait_to_start" | "p3.request.ai_work" | `p3.task.criteria.${(typeof CRITERIA_STATES)[number]}` | "p3.task.criteria.met_rate" | "p3.task.rework";
 export const systemKey = (key: string) => SYSTEM_KEYS.find((k) => k.key === key);
@@ -269,9 +272,12 @@ export const SERIES_MAX = 30;
 
 /**
  * カードの数と推移（values は新しい順。合計・平均は数値だけ。平均は小数 2 桁で丸める）。推移は古い順に最後の SERIES_MAX 点で、合計の項目は
- * 累計（値1つが1件の出来事のとき、1件ずつの線は平らで読めないため）、ほかは値そのもの。判定はしない
+ * 累計（値1つが1件の出来事のとき、1件ずつの線は平らで読めないため）、ほかは値そのもの。判定はしない。
+ * latestPerTarget の項目は対象ごとに最新（先頭）の値だけを使う（対象の無い値はそれぞれ1件）
  */
-export function cardOf(k: Pick<MetricKey, "type" | "aggregate">, values: readonly MetricValue[]): Pick<KeySummary, "card" | "series"> {
+export function cardOf(k: Pick<MetricKey, "type" | "aggregate" | "latestPerTarget">, all: readonly MetricValue[]): Pick<KeySummary, "card" | "series"> {
+  const seen = new Set<string>();
+  const values = k.latestPerTarget ? all.filter((v) => !v.target || (!seen.has(v.target) && !!seen.add(v.target))) : all;
   if (!values.length) return {};
   if (k.type !== "number") return { card: values[0].value };
   const round = (n: number) => Math.round(n * 100) / 100;

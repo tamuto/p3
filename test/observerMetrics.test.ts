@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MetricStore } from "../packages/observer/src/core/metricStore.ts";
 import { observerRoutes } from "../packages/observer/src/server/api/routes.ts";
-import { groupByDirection, SYSTEM_KEYS } from "../packages/observer/src/shared/metric.ts";
+import { cardOf, groupByDirection, SYSTEM_KEYS, type MetricValue } from "../packages/observer/src/shared/metric.ts";
 import { tempDir } from "./helpers.ts";
 import { initialized, p3, snapshot } from "./cliHelpers.ts";
 
@@ -42,6 +42,14 @@ describe("項目キー", () => {
     await expect(s.updateKey("cost.ai", 1, { name: "古い版", type: "number" }, "h")).rejects.toMatchObject({ code: "conflict", current: expect.objectContaining({ rev: 2 }) });
     await s.deleteKey("cost.ai", 2);
     await expect(s.get("cost.ai")).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("対象ごとに最新の値で集計する項目は、新しい順の先頭を対象ごとに1件使い、対象の無い値はそれぞれ1件。ほかの項目は全部", () => {
+    const v = (id: string, value: number, target?: string): MetricValue => ({ id, at: "2026-12-01T00:00:00.000Z", value, by: "p3", recordedAt: "2026-12-01T00:00:00.000Z", ...(target ? { target } : {}) });
+    const values = [v("V5", 3, "r/T1"), v("V4", 9), v("V3", 9), v("V2", 1, "r/T2"), v("V1", 7, "r/T1")];
+    expect(cardOf({ type: "number", aggregate: "sum", latestPerTarget: true }, values)).toEqual({ card: 22, series: [{ at: values[0].at, value: 1 }, { at: values[0].at, value: 10 }, { at: values[0].at, value: 19 }, { at: values[0].at, value: 22 }] });
+    expect(cardOf({ type: "number", aggregate: "sum" }, values).card).toBe(29);
+    expect(SYSTEM_KEYS.filter((k) => k.latestPerTarget).map((k) => k.key)).toEqual(["p3.task.criteria.unmet", "p3.task.criteria.unverified", "p3.task.criteria.missing", "p3.task.criteria.stale", "p3.task.criteria.met_rate"]);
   });
 
   it("カードに出す数（合計・平均・最後の値）を項目キーに持ち、一覧のカードの数と推移を絞った値で出す。数値以外は最後の値だけ", async () => {
