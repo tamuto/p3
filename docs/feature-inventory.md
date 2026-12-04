@@ -63,7 +63,7 @@ ID（F01…）は後続の要望から参照するための番号。
 | F22 | リリースノートの手での編集・保存・出力 | 維持 | tasks | `src/core/releaseNotes/service.ts`・`src/cli/releaseNotesCommands.ts`・`src/web/routes/release-notes.tsx`。マイルストーンと変更の記録に依存する。保存と出力の契約を守る |
 | F23 | リリースノートの AI 要約 | 簡素化 | tasks | `src/core/releaseNotes/generate.ts`。任意の生成として扱い、手で書いて保存する導線を先にする候補。生成と保存は既に分かれている。削除や CLI・API の変更の判断には利用実態が要る |
 | F24 | 手戻りの履歴（Preflight のリスクの振り返りは廃止） | 簡素化（済み） | tasks | `src/features/records/shared/reworkHistory.ts`。要望 261128-gbwmf で、振り返りと完了の記録を無くし、手戻りの履歴は完了から戻したときだけ足す |
-| F25 | 開発の指標（要望の到達時間・完了時の受け入れ基準・手戻り）と、費用・リリース後の不具合などの値 | 分離（済み） | observer・tasks | 要望 261128-c7z79 で観測へ移した。指標は観測のシステムの項目で、tasks が要望・タスクの操作のその場で値を書く（`core/systemObservations.ts`）。費用などは利用者が決める観測の項目キー。以前の見るたびの集計・`p3 metrics`・人の記録（`metrics/manual.json`）は無くした |
+| F25 | 開発の指標（要望の到達時間・完了したタスクの受け入れ基準・手戻り）と、費用・リリース後の不具合などの値 | 分離（済み） | observer・tasks | 要望 261128-c7z79 で観測へ移した。指標は観測のシステムの項目で、tasks が要望・タスクの操作のその場で値を書く（`core/systemObservations.ts`）。費用などは利用者が決める観測の項目キー。以前の見るたびの集計・`p3 metrics`・人の記録（`metrics/manual.json`）は無くした |
 | F26 | Codex の準備・起動・診断、ChatGPT の接続、Docker とホストのパス、ログの秘密の除去 | 保留 | 未定 | `src/cli/{codex,chatgpt}.ts`・`src/core/{chatgpt,redact}.ts`・`src/core/preflight/{codexEngine,docker,hostPaths}.ts`・`src/server/api/chatgptRoutes.ts`。**B 案では暫定で tasks**。2 つの製品に共通する認証・実行環境と、設定・秘密の情報の境界が具体化したら決め直す。接続の保存先と各機能が渡す入力の範囲を守る |
 | F27 | デモデータと使い方の動画 | 維持 | tasks | `scripts/{demo,demoData}.ts`・`scripts/video/`。tasks の画面と CLI を使う開発用の道具（配布物には入らない）。B 案では tasks のパッケージに付ける |
 | F28 | 観測（項目キーと値） | 維持 | observer | `packages/observer`。項目キーに値を登録して貯めて見せるだけで、値を何を実行して得たかは扱わず、判定もしない（要望 261128-c7z79。[設計: p3-observer](architecture.md#p3-observer)）。以前の手順・準備・実行の結果などは外した |

@@ -1,6 +1,6 @@
 import { MetricStore } from "@infodb/p3-observer/core/metricStore.ts";
 import { CRITERIA_STATES, type SystemKey } from "@infodb/p3-observer/shared/metric.ts";
-import { acceptanceStatus } from "../features/requirements/shared/acceptance.ts";
+import { acceptanceChanged, acceptanceStatus } from "../features/requirements/shared/acceptance.ts";
 import type { Request, Task } from "../shared/types.ts";
 import type { P3Context } from "./context.ts";
 
@@ -12,6 +12,7 @@ import type { P3Context } from "./context.ts";
  *   要望が対応済になった → AI 作業（初回は最初の着手から、手戻りは進行中に戻ってから。期間ごとに1件。起点が無ければ記録しない）
  *   タスクが完了になった（完了で作った・未完了から完了にした）→ 受け入れ基準の不足の状態（未達・未検証・証拠なし・古い証拠）ごとの数と、
  *     満たした割合（%。満たした ÷ 基準の数）（それぞれの項目に。基準の無いタスクは記録しない）
+ *   完了のまま基準・証拠を直して、その数か割合が変わった → 同じ 5 項目を追記する（集計はタスクごとの最新。metric.ts の latestPerTarget）
  *   タスクを完了から戻した → 手戻り 1
  * 記録に失敗しても操作は止めず、記録できなかったこと（項目・対象・理由）を返す（CLI は標準エラーと --json の結果、API は結果の observationSkipped）
  */
@@ -20,10 +21,12 @@ type Pending = { key: SystemKey; target: string; milestone?: string; once?: bool
 export async function observeTask(ctx: P3Context, before: Task | undefined, after: Task, actor?: string): Promise<string[]> {
   const was = before?.status === "done";
   const now = after.status === "done";
-  if (was === now) return [];
+  if (was === now && !(now && before && acceptanceChanged(before, after))) return [];
   const milestone = ctx.ws.requests.get(after.request)?.milestone;
   if (!now) return record(ctx, [{ key: "p3.task.rework", target: after.ref, milestone, value: () => 1 }], actor);
   const counts = criteriaCounts(after);
+  // 完了のままの直し: 数と割合がどれも同じなら足さない（直す前の値が読めなければ足す）
+  if (was && before && !after.acceptanceProblems?.length && sameCounts(before, counts())) return [];
   const pending: Pending[] = CRITERIA_STATES.map((state) => ({ key: `p3.task.criteria.${state}` as const, target: after.ref, milestone, value: () => counts()?.[state] }));
   return record(ctx, [...pending, { key: "p3.task.criteria.met_rate", target: after.ref, milestone, value: () => counts()?.rate }], actor);
 }
@@ -52,6 +55,14 @@ function criteriaCounts(t: Task): () => Record<(typeof CRITERIA_STATES)[number] 
     const counts = Object.fromEntries(CRITERIA_STATES.map((state) => [state, s.items.filter((i) => i.state === state).length])) as Record<(typeof CRITERIA_STATES)[number], number>;
     return { ...counts, rate: Math.round((s.met / s.total) * 10000) / 100 };
   };
+}
+
+/** 直す前の数・割合が今と全部同じか（直す前が読めない・基準が無ければ違うとする。今の基準が無ければ同じとして記録しない） */
+function sameCounts(before: Task, now: ReturnType<ReturnType<typeof criteriaCounts>>): boolean {
+  if (!now) return true;
+  if (before.acceptanceProblems?.length) return false;
+  const prev = criteriaCounts(before)();
+  return !!prev && (Object.keys(now) as (keyof typeof now)[]).every((k) => prev[k] === now[k]);
 }
 
 /** from から to（省くと今）までの時間（小数 2 桁） */

@@ -68,6 +68,49 @@ describe("タスク", () => {
     await expect(new MetricStore(dataDir).get("p3.task.criteria.met")).rejects.toMatchObject({ code: "not_found" });
   });
 
+  it("完了のまま証拠を直して数か割合が変わったら 5 項目に追記し（API でも）、同じ数・再送・添付だけ・基準が無くなったときは足さない。カードと推移はタスクごとに最新", async () => {
+    const { ctx, rid, dataDir, values } = await setup();
+    const read = { kind: "read" as const, reference: "a.md の差分" };
+    const { task } = await createTask(ctx, rid, { title: "資料", criteria: ["a", "b"] });
+    const met = (id: string, basis?: typeof read) => ({ op: "record" as const, id, result: "met" as const, evidence: "差分で確かめた", ...(basis ? { basis } : {}) });
+    await updateTask(ctx, rid, task.id, { status: "done", acceptance: [met("A1"), met("A2")] }, { actor: "ai:x" });
+    // 根拠を足す → 5 項目に1件ずつ（数の変わらない未達なども）
+    await updateTask(ctx, rid, task.id, { acceptance: [met("A1", read)] }, { actor: "ai:y" });
+    const rates = async () => (await values("p3.task.criteria.met_rate")).map((v) => v.value);
+    expect(await rates()).toEqual([50, 0]);
+    expect((await values("p3.task.criteria.unverified")).map((v) => [v.value, v.by])).toEqual([[1, "ai:y"], [2, "ai:x"]]);
+    for (const st of CRITERIA_STATES) expect(await values(`p3.task.criteria.${st}`)).toHaveLength(2);
+    // 同じ操作の再送・本文だけ直して数が同じ・添付だけでは足さない
+    await updateTask(ctx, rid, task.id, { acceptance: [met("A1", read)] });
+    await updateTask(ctx, rid, task.id, { acceptance: [{ ...met("A1", read), evidence: "書き直した" }] });
+    await updateTask(ctx, rid, task.id, { files: { add: [{ data: Buffer.from("ok"), name: "test.log" }] } });
+    expect(await rates()).toEqual([50, 0]);
+    // API の更新でも追記する
+    const app = apiRoutes(ctx);
+    const res = await app.request(`/requests/${rid}/tasks/${task.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ acceptance: [met("A2", read)] }) });
+    expect(res.status).toBe(200);
+    expect(await rates()).toEqual([100, 50, 0]);
+    // 別のタスクと、同じ対象に何件も入る手戻り
+    const { task: t2 } = await createTask(ctx, rid, { title: "別", criteria: ["a"] });
+    await updateTask(ctx, rid, t2.id, { status: "done" });
+    await updateTask(ctx, rid, t2.id, { status: "doing" });
+    await updateTask(ctx, rid, t2.id, { status: "done" });
+    await updateTask(ctx, rid, t2.id, { status: "doing" });
+    const list = (await new MetricStore(dataDir).list()).keys;
+    const card = (key: string) => list.find((k) => k.key === key);
+    // 最新は 100（資料）と 0（別）。値の数は全件で、完了したときの値も残る
+    expect(card("p3.task.criteria.met_rate")).toMatchObject({ card: 50, count: 5, series: [{ value: 100 }, { value: 0 }] });
+    expect(card("p3.task.criteria.missing")).toMatchObject({ card: 1, count: 5 });
+    expect(card("p3.task.rework")).toMatchObject({ card: 2 });
+    // マイルストーンで絞ると絞った値の中の最新
+    expect((await new MetricStore(dataDir).list("v1")).keys.find((k) => k.key === "p3.task.criteria.met_rate")).toMatchObject({ card: 50 });
+    // 基準が無くなったら足さない（前の値は残す）
+    await updateTask(ctx, rid, t2.id, { status: "done" });
+    const before = await rates();
+    await updateTask(ctx, rid, t2.id, { acceptance: [{ op: "remove", id: "A1" }] });
+    expect(await rates()).toEqual(before);
+  });
+
   it("完了の状態で作ったタスクも記録し、基準の無いタスクは記録しない", async () => {
     const { ctx, rid, values } = await setup();
     await createTask(ctx, rid, { title: "済んだ作業", status: "done", criteria: ["a"] });
@@ -195,6 +238,20 @@ describe("記録の失敗", () => {
     const res = await completeMilestoneRequests(ctx, "v1", (await completionPlan(ctx, "v1")).basedOn);
     expect(res.completed.map((x) => x.id)).toEqual([rid]);
     expect(res.observationSkipped).toEqual([expect.stringContaining(`p3.request.lead_time_done（${rid}）`)]);
+  });
+
+  it("完了のまま証拠を直す CLI（evidence）も、記録できなければ標準エラーと --json の結果で知らせ、証拠は保存する", async () => {
+    const { root, rid } = await initialized();
+    expect(p3(root, ["new", "作業", "--req", rid, "--criterion", "a", "--json"]).code).toBe(0);
+    const done = p3(root, ["move", "T001", "done", "--req", rid, "--record", "変えた", "--evidence", "A1=met:差分を読んだ", "--json"]);
+    expect(done.code, done.err).toBe(0);
+    breakValues(join(root, ".p3"), "p3.task.criteria.unverified");
+    const body = join(root, "e.md");
+    writeFileSync(body, "差分を読んだ");
+    const r = p3(root, ["evidence", `${rid}/T001`, "A1", "met", "--file", body, "--basis", "read", "--reference", "a.md の差分", "--json"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toContain("観測の p3.task.criteria.unverified");
+    expect(r.json()).toMatchObject({ status: "done", acceptance: { met: 1 }, observationSkipped: [expect.stringContaining("p3.task.criteria.unverified")] });
   });
 
   it("CLI は標準エラーと --json の結果で知らせ、終了コードは 0", async () => {

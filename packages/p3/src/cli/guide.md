@@ -132,13 +132,15 @@ Preflight は、人が `p3 preflight` か画面から実行する（Codex が評
    結果は `met`（満たした。証拠が要る）/ `unmet`（満たせなかった）/ `unverified`（確かめていない）で、満たせなかった・確かめて
    いない項目はそうと理由を正直に書く（推測で `met` にしない）。証拠は自分の申告で、レビューの判定ではない。
    根拠（`basis`）は実際にしたことを選ぶ: テスト・コマンドを実行したなら `{"kind":"machine","command":"実行したコマンド","result":"終了コードと結果（失敗もそのまま）","target":"<参照先>:<コミット>（未コミットならそう書く）"}`、
-   コード・資料・画面を読んで確かめたなら `{"kind":"read","reference":"読んだものと確かめた内容"}`。どちらも書けなければ
+   コード・資料・画面を読んで確かめたなら `{"kind":"read","reference":"読んだものと確かめた内容"}`（ソースの添付は要らない。参照先・コミット・ファイルと
+   確かめた内容を書く。例: `"allescdoc 2c67a1f の standard_guide/03.backend/parts_list.md の差分を読み、部品 approval_concerned_rows の行があることを確かめた"`）。どちらも書けなければ
    結果を `unverified` にする（根拠は省ける）。根拠が `read` か `machine` の `met` だけが満たしたに数えられ、根拠の無い `met` は未検証になる。
    読んだだけのものを検査結果ありにしない。Markdown の `--evidence-file evidence.md`（見出し `## A1 met`）は根拠を書けず、`met` も未検証になる。
    変更の記録（`--record`）は何を変えたか・なぜ、証拠は基準ごとの確かめた材料で、役割が違う（両方書く）。
    未達・未検証を残して完了にしたら、そのことと理由をユーザーに伝える（不足があっても完了は拒まれず、人が要望を完了済にするときに確かめる）。
    後から証拠を足す・直すなら `evidence <T> <ID> <結果> --file 本文.md --basis machine --command … --check-result … --target …`
-   （読んで確かめたなら `--basis read --reference …`）か、`evidence <T> --evidence-json evidence.json`。
+   （読んで確かめたなら `--basis read --reference …`）か、`evidence <T> --evidence-json evidence.json`。完了のまま根拠を足して不足の数や
+   満たした割合が変われば、観測（完了したタスクの受け入れ基準）にも新しい値が入り、集計はタスクごとに最新の値になる。
    スクリーンショット・ログ・PDF などのファイルを証拠に残すなら、`move ... done --attach-evidence [<基準ID>=]<ファイル>` か、後から
    `evidence-file <T> add <ファイル> [--criterion A1] [--description 説明]`（完了のままで足せる）。文の証拠（`--evidence-json`）の代わりにはしない。
    品質基準の検査は作業する側（あなた）が実行し、証拠には実行したコマンド・参照先とコミット（未コミットならそう書く）・結果・確かめた
