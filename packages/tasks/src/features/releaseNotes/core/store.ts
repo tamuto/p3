@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import type { ReleaseNote, ReleaseSource } from "../../../shared/types.ts";
+import type { ReleaseLocalResult, ReleaseLocalRun, ReleaseNote, ReleaseSource, SummaryMaterial } from "../../../shared/types.ts";
+import { MilestoneRunFiles } from "../../../core/milestoneRuns.ts";
 import { parseFrontmatter, stringifyFrontmatter } from "../../../core/store/frontmatter.ts";
 import { createExclusive, nowIso, withFileLock, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
 
@@ -213,4 +214,27 @@ function parseNote(milestone: string, text: string, path: string): ReleaseNote {
     updatedBy: str(data.updatedBy),
     version: versionOf(text),
   };
+}
+
+/** 手元のエージェントの要約の run の置き場所（形と規則は core/milestoneRuns.ts。エージェントが書くのは result.json、確定した案は generation.json） */
+export const RELEASE_GENERATIONS_DIR = "release-generations";
+
+export function releaseGenerationStore(dataDir: string): MilestoneRunFiles<SummaryMaterial, ReleaseLocalRun, ReleaseLocalResult> {
+  return new MilestoneRunFiles(dataDir, {
+    dir: RELEASE_GENERATIONS_DIR,
+    prefix: "RG",
+    what: "要約",
+    resultFile: "generation.json",
+    checkRun: (x) => {
+      if ((x as Partial<ReleaseLocalRun>).engine !== "local" || typeof (x as Partial<ReleaseLocalRun>).materialHash !== "string") throw new Error("形が違います");
+    },
+    checkInput: (x) => {
+      const m = x as Partial<SummaryMaterial>;
+      if (!m.milestone || !Array.isArray(m.sources) || typeof m.hash !== "string") throw new Error("形が違います");
+    },
+    checkResult: (x) => {
+      const r = x as Partial<ReleaseLocalResult>;
+      if (!Array.isArray(r.items) || typeof r.markdown !== "string" || !Array.isArray(r.warnings)) throw new Error("形が違います");
+    },
+  });
 }

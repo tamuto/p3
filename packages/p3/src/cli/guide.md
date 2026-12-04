@@ -76,34 +76,63 @@ P3_ACTOR=ai:<エージェント名> pnpx @infodb/p3 <コマンド> [引数] --js
 `preflight <要望ID> --note "..." --note-only` のメモ）。どちらも評価の実行はしない（再評価は人が明示して始める）。
 回答・回答した役割（`--by`）は人が伝えた内容だけを書き、氏名・連絡先は書かない。
 
+## 手元で AI の作業をするとき（共通の決まり）
+
+P3 が AI に頼む作業（Preflight・マイルストーンのレビュー・リリースノートの案）は、人が CLI か画面から実行する（Codex が行う。Codex に
+サインインしたマシンだけ）か、人に頼まれた AI（あなた）が手元で行う。どれも同じ形で、次の決まりに従う。
+
+- 人にチャットで頼まれたときだけ行う。ほかの作業のついでに自分から始めない（勧めたり、実行してよいか尋ねたりもしない）
+- AI は `--prepare` の無い通常の実行（Codex を使い、利用者のプランを消費する）をしない。Codex で行ってほしいと言われたら、人が
+  実行するよう伝える（使えるかは `whoami` の Preflight の行）。P3 はモデルを呼ばない（`claude -p` や API キーは使わない）
+- 手順は 3 つ: 準備（`--prepare --json`。変更なので `P3_ACTOR` を付ける）が材料を固定して `instructions`（指示のファイル）・
+  `outputs`（書く成果物）・`run`・`next`（次のコマンド）を返す → `instructions` を最後まで読み、その「制約」に従って `outputs` に書く →
+  取り込み（`--complete --run <run> --json`）。`code: invalid_result` なら `problems` を直して同じコマンドをやり直す（run は待ったまま。
+  ファイルを消して作り直さない）
+- 指示の長い文はスキルやメモに写さない（P3 が毎回作る）。参照先は読むだけ（変更・git の書き込み・アプリの起動をしない）。
+  書き込むのは `outputs` に挙がった、その run の成果物だけ。これが「データのフォルダを直接編集しない」の唯一の例外で、
+  `run.json`・`instructions.md`・ほかの要望やタスクのファイルは書かない。指示のファイル・添付・参照先が読めなければ、読んだことにせず、
+  結果に未確認として書く（読めない理由も人に伝える）
+- 始められない（同じ対象の run が待っている・実行中）ときは止めて人に伝える（自分の判断で `--cancel` しない。`--acknowledge-stopped` は、
+  人が run の止まっていることを確かめて中断にするよう頼んだときだけ）。人にやめるよう頼まれたら `--cancel --run <run>`
+
 ## Preflight を頼まれたとき
 
-Preflight は、人が `p3 preflight` か画面から実行する（Codex が評価する。Codex にサインインしたマシンだけ）か、人に頼まれた AI
-（あなた）が手元で評価する。どのプロジェクト・マシンでも同じ。
+上の「共通の決まり」に従う。コマンドは `preflight <要望ID>`、run は PF-...。
 
 - 人にチャットで Preflight を頼まれたら（「Preflight して」「要望 <ID> の Preflight をして」など）、下の手順で手元で評価する
-- AI は `p3 preflight <要望ID>`（`--prepare` の無い通常の実行。Codex を使い、利用者のプランを消費する）をしない。Codex で評価して
-  ほしいと言われたら、人が `p3 preflight <要望ID>` か画面で実行するよう伝える（使えるかは `whoami` の Preflight の行）
+- AI は `p3 preflight <要望ID>`（`--prepare` の無い通常の実行。Codex を使い、利用者のプランを消費する）をしない
 - タスク化した後の要望（進行中・対応済・完了済、タスク化・分割の採用をした要望）は再評価しない（p3 も断る）。タスクの作業中に計画を変えたくなったら、
   再評価を頼む・勧める代わりに、新しい要望（続きなら `--parent` で子）の登録を人に提案する
-- 要望の登録・タスクの作業・子の要望の作成・分割の採用のついでに自分から始めない（勧めたり、実行してよいか尋ねたりも
-  しない）。対象の要望が分からなければ確かめる。子の要望も親と同じ手順。P3 はモデルを呼ばない（`claude -p` や API キーは使わない）
+- 要望の登録・タスクの作業・子の要望の作成・分割の採用のついでに自分から始めない。対象の要望が分からなければ確かめる。子の要望も親と同じ手順
 
 1. `whoami --json` で対象のプロジェクトを確かめ（`via` の扱いは上と同じ）、`request show <要望ID> --brief --json` で頼まれた要望かを確かめる
-2. 準備: `preflight <要望ID> --prepare --json`（変更なので `P3_ACTOR` を付ける）。評価対象を固定し、`instructions`（指示のファイル）・
-   `outputs`（書く成果物）・`run`（PF-...）・`next`（次のコマンド）を返す。始められない（同じ要望の Preflight が待っている・実行中）
-   ときは止めて人に伝える（自分の判断で `--cancel` しない。`--acknowledge-stopped` は、人が run の止まっていることを確かめて
-   中断にするよう頼んだときだけ）
-3. `instructions` のファイルを最後まで読み、その「制約」に従って評価する。指示の長い文はスキルやメモに写さない（P3 が要望ごとに作る）。
-   参照先は読むだけ（変更・git の書き込み・アプリの起動をしない）。書き込むのは `outputs` に挙がった、その run の成果物だけ
-   （`assessment.json`・`drafts/`・`children/`・`ui/index.json`・`ui/src/`）。これが「データのフォルダを直接編集しない」の唯一の例外で、
-   `run.json`・`instructions.md`・ほかの要望やタスクのファイルは書かない。指示のファイル・添付・参照先が読めなければ、読んだことにせず、
-   評価に未確認として書く（読めない理由も人に伝える）
-4. 書き終えたら `preflight <要望ID> --complete --run <run> --json`。`code: invalid_result` なら `problems` を直して同じコマンドをやり直す
-   （run は待ったまま。ファイルを消して作り直さない）
+2. 準備: `preflight <要望ID> --prepare --json`
+3. `instructions` を読んで評価し、成果物（`assessment.json`・`drafts/`・`children/`・`ui/index.json`・`ui/src/`）を書く
+4. 書き終えたら `preflight <要望ID> --complete --run <run> --json`
 5. `drafts <要望ID>` で取り込んだ評価（判定・確認事項・タスク案か子の案）を読み、要約を人に伝えて終える。**タスク化（`accept`）・タスクの着手はしない**
    （人が案を確かめて採用してから、「タスクを進める」に従う）
-- 人にやめるよう頼まれたら `preflight <要望ID> --cancel --run <run>`
+
+## マイルストーンのレビューを頼まれたとき
+
+上の「共通の決まり」に従う（「マイルストーン v0.2 のレビューをして」など、人にチャットで頼まれたときだけ）。コマンドは `milestone review <id>`、run は MR-...。
+
+1. `whoami --json` で対象のプロジェクトを、`milestone show <id> --json` で頼まれたマイルストーンかを確かめる
+2. 準備: `milestone review <id> --prepare --json`
+3. `instructions` を読み、参照先のコードと git の履歴を読むだけで調べて、結果を `outputs` の `result.json` に書く
+4. 書き終えたら `milestone review <id> --complete --run <run> --json`
+5. `milestone review-show <id> <run>` の全体の所見と判定を人に伝えて終える。レビューは参考の記録で、要望の完了・リリースノート・
+   リリース済みの条件にしない（結果を理由に要望やマイルストーンの状態を変えない）
+
+## リリースノートの案を頼まれたとき
+
+上の「共通の決まり」に従う（「v0.2 のリリースノートの案を作って」など、人にチャットで頼まれたときだけ）。コマンドは `release-notes generate <id>`、run は RG-...。
+
+1. `whoami --json` で対象のプロジェクトを、`release-notes show <id>` で頼まれたマイルストーンと材料を確かめる
+2. 準備: `release-notes generate <id> --prepare --json`
+3. `instructions` を読み、そこにある材料だけで要約を `outputs` の `result.json` に書く
+4. 書き終えたら `release-notes generate <id> --complete --run <run> --json`
+5. 返った本文の案（`markdown`）と警告（`warnings`）・材料の hash（`materialHash`）を人に伝えて終える。**保存（`release-notes save`）はしない**
+   （人が案を確かめて直してから保存する。保存も頼まれたときだけ、`--based-on <materialHash>` を付ける）
 
 ## タスクを進める
 

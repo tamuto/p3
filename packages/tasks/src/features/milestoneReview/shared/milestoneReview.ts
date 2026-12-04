@@ -164,7 +164,8 @@ export interface ReviewRun {
   id: string;
   milestone: string;
   status: ReviewStatus;
-  engine: "codex" | "mock";
+  /** local は手元のエージェント（core/localRun.ts。所有者を持たない） */
+  engine: "codex" | "mock" | "local";
   startedAt: string;
   startedBy?: string;
   finishedAt?: string;

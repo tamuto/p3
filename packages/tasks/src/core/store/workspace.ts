@@ -5,7 +5,7 @@ import YAML from "yaml";
 import { parseRef, REQUEST_ID, TASK_ID, taskId } from "../../shared/refs.ts";
 import { milestoneGoalProblems, tidyMilestoneGoals } from "../../shared/milestoneGoals.ts";
 import { qualityPlain, type QualityConfig } from "../../features/quality/shared/quality.ts";
-import type { Milestone, ProjectConfig, Request, ServerEvent, Task } from "../../shared/types.ts";
+import type { Milestone, ProjectConfig, ReleaseLocalResult, ReleaseLocalRun, Request, ServerEvent, SummaryMaterial, Task } from "../../shared/types.ts";
 import { fileLayout, folderLayout, MarkdownCollection, NotFoundError, type PreparedLoad } from "./collection.ts";
 import { newRequestId, withFileLock } from "@infodb/p3-shared/node/fsutil.ts";
 import { PROJECT_LOCK, protectDataDir } from "@infodb/p3-shared/node/dataFormat.ts";
@@ -17,7 +17,8 @@ import { NoteStore } from "./noteStore.ts";
 import { PreflightStore } from "./preflightStore.ts";
 import { writeProjectFile, writeQualityFile } from "./projectFile.ts";
 import { resolveRefs, type ResolvedRef } from "../repoRefs.ts";
-import { RELEASE_NOTES_DIR, ReleaseNoteStore } from "../../features/releaseNotes/core/store.ts";
+import { RELEASE_NOTES_DIR, ReleaseNoteStore, releaseGenerationStore } from "../../features/releaseNotes/core/store.ts";
+import type { MilestoneRunFiles } from "../milestoneRuns.ts";
 import { MILESTONE_REVIEWS_DIR, MilestoneReviewStore } from "../../features/milestoneReview/core/store.ts";
 
 type Listener = (e: ServerEvent) => void;
@@ -75,6 +76,7 @@ export function stampRequest(prev: Request | undefined, next: Request): Request 
  *   <data>/requests/<要望ID>/notes/N-....md   Preflight へのメモ
  *   <data>/requests/<要望ID>/attachments/A-.../{meta.json, file.*}   添付（画像・xlsx）
  *   <data>/release-notes/<マイルストーンID>.md   リリースノート（マイルストーンごとに1件。releaseNotes/store.ts）
+ *   <data>/release-generations/<マイルストーンID>/RG-.../   手元のエージェントの要約の run（releaseNotes/store.ts の releaseGenerationStore）
  *
  * 共有（git / ファイル共有）も要望のフォルダ単位で行える。
  */
@@ -123,6 +125,8 @@ export class Workspace {
   readonly releaseNotes: ReleaseNoteStore;
   /** マイルストーンレビューの履歴（milestoneReview/store.ts） */
   readonly milestoneReviews: MilestoneReviewStore;
+  /** 手元のエージェントの要約の run（releaseNotes/generate.ts） */
+  readonly releaseGenerations: MilestoneRunFiles<SummaryMaterial, ReleaseLocalRun, ReleaseLocalResult>;
   private taskCollections = new Map<string, MarkdownCollection<Task>>();
   private listeners = new Set<Listener>();
   private watcher: DataWatcher | undefined;
@@ -151,6 +155,7 @@ export class Workspace {
     this.evidenceFiles = new EvidenceFileStore(this.requestsDir);
     this.releaseNotes = new ReleaseNoteStore(dataDir);
     this.milestoneReviews = new MilestoneReviewStore(dataDir);
+    this.releaseGenerations = releaseGenerationStore(dataDir);
   }
 
   get requestsDir() {

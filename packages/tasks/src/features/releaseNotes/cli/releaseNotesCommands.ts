@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { resolve as resolvePath } from "node:path";
-import type { ReleaseGeneration, ReleaseMaterial, ReleaseWarning, RequestCompletionPlan } from "../../../shared/types.ts";
-import { exportReleaseNote, releaseNoteDetail, releaseOverview, saveReleaseNote, startGeneration } from "../core/service.ts";
+import type { ReleaseGeneration, ReleaseMaterial, ReleaseSummaryItem, ReleaseWarning, RequestCompletionPlan } from "../../../shared/types.ts";
+import { exportReleaseNote, prepareGeneration, releaseNoteDetail, releaseOverview, saveReleaseNote, startGeneration } from "../core/service.ts";
+import { completeOrProblems, localMode, printPrepared, type LocalMode } from "../../../cli/localCommands.ts";
 import { readBody, type CommandEnv } from "../../../cli/args.ts";
 import { table } from "../../../cli/format.ts";
 import { UsageError } from "@infodb/p3-shared/node/usage.ts";
@@ -14,7 +15,7 @@ import { completeMilestoneRequests, CompletionRejected } from "../core/completeR
  *
  *   ls                 マイルストーンごとのノートの有無と要望の数
  *   show <id>          保存したノート（本文・版）と、対象の要望・警告
- *   generate <id>      機能の要約を生成して案を出す（保存しない。進み具合は stderr）
+ *   generate <id>      機能の要約を生成して案を出す（保存しない。進み具合は stderr）。--prepare / --complete / --cancel は手元のエージェント
  *   save <id>          本文を保存する（--body 本文|- か --file。更新は --version 必須）
  *   export <id>        保存した本文だけを stdout に出す
  *   complete-requests <id> --based-on <hash>   対応済の要望を一括で完了済にする（判定と hash は show。頼めない・途中で止まったら非ゼロ）
@@ -59,8 +60,10 @@ export async function releaseNotesCommand(env: CommandEnv): Promise<number> {
     }
 
     case "generate": {
-      if (o.engine !== undefined && o.engine !== "codex" && o.engine !== "mock") throw new UsageError("--engine は codex か mock");
       const id = need();
+      const local = localMode(o, `p3 release-notes generate ${shellArg(id)}`, "RG-...");
+      if (local) return localGenerate(env, id, local);
+      if (o.engine !== undefined && o.engine !== "codex" && o.engine !== "mock") throw new UsageError("--engine は codex か mock");
       const g = await startGeneration(ctx, id, actor, o.engine).catch((e: Error) => {
         // 始められなければ手で書く道を添える（実行中は別の理由なので添えない。終了コードは変えない）
         if (e instanceof GenerationRejected && e.code !== "running") e.message += `\n${manualSaveHint(id)}`;
@@ -188,12 +191,32 @@ function failureLine(g: ReleaseGeneration): string {
   return `生成できませんでした（${g.failure}）: ${g.error}（保存したノートは変えていません）`;
 }
 
-function summaryLines(g: ReleaseGeneration): string[] {
+function summaryLines(g: Pick<ReleaseGeneration, "id" | "milestone" | "materialHash" | "warnings"> & { items?: ReleaseSummaryItem[] }): string[] {
   return [
     `生成しました: ${g.id}（保存はしていません）  材料 ${g.materialHash.slice(0, 12)}`,
     "出典:",
     ...g.items!.map((x, i) => `  ${i + 1}. ${x.sources.join(", ")}`),
     ...warnLines(g.warnings),
-    `保存するときは本文を確かめてから: p3 release-notes save ${g.milestone} --file <本文.md> --based-on ${g.materialHash}`,
+    `保存するときは本文を確かめてから: ${saveCommand(g.milestone, g.materialHash)}`,
   ];
+}
+
+const saveCommand = (mid: string, hash: string) => `p3 release-notes save ${shellArg(mid)} --file <本文.md> --based-on ${hash}`;
+
+/**
+ * 手元のエージェントの要約（core/localRun.ts の契約。保存はしない）。--complete は通常の生成と同じく、本文の案を stdout に、出典・警告・
+ * 保存のコマンドを stderr に出す。--json は run・本文・項目・警告・準備したときの材料の hash（--based-on に使う）
+ */
+async function localGenerate(env: CommandEnv, mid: string, mode: LocalMode): Promise<number> {
+  const { ctx, out, o, actor } = env;
+  if (mode === "prepare") return printPrepared(out, "要約", await prepareGeneration(ctx, mid, actor), { milestone: mid });
+  if (mode === "cancel") {
+    const r = await ctx.releaseGenerator.cancelLocal(mid, o.run!, actor);
+    return out.result(r, () => `${o.run} を取り消しました（成果物のファイルは残します。保存したノートは変えていません）`);
+  }
+  return completeOrProblems(out, o.json, { milestone: mid, run: o.run! }, async () => {
+    const { run, result, already } = await ctx.releaseGenerator.complete(mid, o.run!);
+    if (!out.json) process.stderr.write(`${summaryLines({ ...run, ...result }).join("\n")}\n`);
+    return out.result({ run, ...result, materialHash: run.materialHash, already, save: saveCommand(mid, run.materialHash) }, () => result.markdown);
+  });
 }

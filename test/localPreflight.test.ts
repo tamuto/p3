@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { PreflightEngine } from "../packages/tasks/src/core/preflight/engine.ts";
-import { LOCAL_INSTRUCTIONS_FILE } from "../packages/tasks/src/core/preflight/instructions.ts";
+import { LOCAL_INSTRUCTIONS_FILE } from "../packages/tasks/src/core/localRun.ts";
 import { RenderError } from "../packages/tasks/src/core/preflight/render.ts";
 import { LocalResultError, LocalRunError, PreflightBusyError, PreflightService } from "../packages/tasks/src/core/preflight/service.ts";
 import type { Renderer } from "../packages/tasks/src/core/preflight/uiRender.ts";

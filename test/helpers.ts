@@ -1,3 +1,4 @@
+import { LocalWaits } from "../packages/tasks/src/core/localRun.ts";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -77,11 +78,13 @@ export async function openTestProject(
   const ws = new Workspace(dataDir, repos);
   await ws.load();
   const preflight = new PreflightService(ws, engines, engines.codex ? "codex" : "mock");
+  // 同じマイルストーンで手元のエージェントを待っている run は、レビューと要約で共有する（context.ts と同じ）
+  const waits = new LocalWaits();
   return {
     ws,
     preflight,
-    releaseGenerator: new ReleaseGenerator(ws, { codex: opts.summarizer, mock: new MockSummarizer({ delayMs: 0 }) }),
-    milestoneReview: new MilestoneReviewService(ws, { mock: new MockReviewer({ delayMs: 0 }) }),
+    releaseGenerator: new ReleaseGenerator(ws, { codex: opts.summarizer, mock: new MockSummarizer({ delayMs: 0 }) }, {}, waits),
+    milestoneReview: new MilestoneReviewService(ws, { mock: new MockReviewer({ delayMs: 0 }) }, {}, waits),
   };
 }
 
