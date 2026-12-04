@@ -1,4 +1,4 @@
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { DataFormatNewerError, readDataFormat } from "@infodb/p3-shared/node/dataFormat.ts";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
@@ -34,7 +34,8 @@ import { childBody, childrenVersion, draftProblems, parseSplit, splitMarker } fr
 import { redact } from "../redact.ts";
 import { renderCarryover, selectCarryover } from "./carryover.ts";
 import type { PreflightEngine, PreflightJob } from "./engine.ts";
-import { LOCAL_INSTRUCTIONS_FILE, LOCAL_OUTPUTS, localInstructions } from "./instructions.ts";
+import { LOCAL_OUTPUTS, localInstructions } from "./instructions.ts";
+import { LOCAL_INSTRUCTIONS_FILE, LocalResultError, LocalRunError, linkProblems, localNext, waitingMessage, type LocalPrepared } from "../localRun.ts";
 import { renderManuscripts, type Renderer } from "./uiRender.ts";
 import { repoTargetProblem } from "../../shared/workTarget.ts";
 import { refScope, type ResolvedRef } from "../repoRefs.ts";
@@ -220,7 +221,7 @@ export class PreflightService {
    * 同じ方法で固定し、指示のファイル（instructions.md）を run のフォルダに書いて、評価を待つ run（engine: local・running）を残して返す。
    * モデル・Codex・Docker は使わない。取り込みは complete、やめるのは cancelLocal（別のプロセスからでもよい）
    */
-  async prepare(requestId: string, opts: { actor?: string } = {}): Promise<{ run: PreflightRun; runDir: string; instructions: string; outputs: string[] }> {
+  async prepare(requestId: string, opts: { actor?: string } = {}): Promise<LocalPrepared<PreflightRun>> {
     return this.locked(requestId, async () => {
       const opened = await this.open(await this.fix(requestId), "local", opts.actor);
       const { run, runDir } = opened;
@@ -228,10 +229,11 @@ export class PreflightService {
       await this.extractAttachments(run, runDir);
       const instructions = join(runDir, LOCAL_INSTRUCTIONS_FILE);
       await writeFileAtomic(instructions, localInstructions(this.job(opened)));
-      this.log(run, { kind: "info", text: `手元のエージェントの評価を待っています（指示: ${LOCAL_INSTRUCTIONS_FILE}。取り込みは p3 preflight ${requestId} --complete --run ${run.id}）` });
+      const next = localNext(`p3 preflight ${requestId}`, run.id);
+      this.log(run, { kind: "info", text: `手元のエージェントの評価を待っています（指示: ${LOCAL_INSTRUCTIONS_FILE}。取り込みは ${next.complete}）` });
       await this.ws.preflight.save(run);
       this.ws.emit({ type: "changed", kind: "preflight", request: requestId });
-      return { run, runDir, instructions, outputs: LOCAL_OUTPUTS.map((o) => join(runDir, o)) };
+      return { run, runDir, instructions, outputs: LOCAL_OUTPUTS.map((o) => join(runDir, o)), next };
     });
   }
 
@@ -416,7 +418,7 @@ export class PreflightService {
     const run = await this.ws.preflight.get(requestId, last);
     if (run?.status !== "running") return undefined;
     if (run.engine === "local") {
-      return `${requestId} の preflight ${last} は手元のエージェントの評価を待っています（取り込む: p3 preflight ${requestId} --complete --run ${last} / やめる: p3 preflight ${requestId} --cancel --run ${last}）`;
+      return waitingMessage(`${requestId} の preflight`, `p3 preflight ${requestId}`, last);
     }
     const owner = ownerState(run.owner, this.probe);
     if (owner.state === "alive") return `${requestId} の preflight ${last} が別のプロセスで実行中です（やめるなら p3 preflight ${requestId} --cancel --run ${last}）`;
@@ -1221,31 +1223,14 @@ function statusAfter(before: Request["status"], ok: boolean): Request["status"] 
   return isEarly(before) ? (ok ? "reviewed" : before === "reviewed" ? "reviewed" : "draft") : before;
 }
 
-/** 手元のエージェントの run ではない・もう待っていない（使い方の誤り） */
-export class LocalRunError extends Error {}
-
-/** 手元のエージェントの成果物を取り込めない（何も確定していない。直して同じ run でやり直せる） */
-export class LocalResultError extends Error {
-  constructor(readonly problems: string[]) {
-    super(`成果物を取り込めません（何も確定していません。直してから同じ run でもう一度 --complete）:\n${problems.map((p) => `- ${p}`).join("\n")}`);
-  }
-}
+export { LocalResultError, LocalRunError };
 
 /**
  * 手元のエージェントの成果物を取り込む前に確かめる（問題の一覧。無ければ空）: 成果物がシンボリックリンクでない（run の外を読ませない）、
  * 評価が JSON として読める、タスク案と子の案の形（キー・題・依存・作業先・混在）
  */
 async function localProblems(ws: Workspace, run: PreflightRun, runDir: string): Promise<string[]> {
-  const problems: string[] = [];
-  const link = async (rel: string) => (await lstat(join(runDir, rel)).catch(() => undefined))?.isSymbolicLink();
-  for (const rel of ["assessment.json", "drafts", "children", UI_DIR, `${UI_DIR}/src`, `${UI_DIR}/index.json`]) {
-    if (await link(rel)) problems.push(`${rel} がシンボリックリンクです（run のフォルダの中にファイルとして書いてください）`);
-  }
-  for (const dir of ["drafts", "children"]) {
-    if (await link(dir)) continue;
-    const files = await readdir(join(runDir, dir)).catch(() => [] as string[]);
-    for (const f of files) if (await link(`${dir}/${f}`)) problems.push(`${dir}/${f} がシンボリックリンクです`);
-  }
+  const problems = await linkProblems(runDir, [...LOCAL_OUTPUTS.filter((o) => o !== "ui/src/"), `${UI_DIR}/`, `${UI_DIR}/src`]);
   if (problems.length) return problems;
   const text = await readFile(join(runDir, "assessment.json"), "utf8").catch(() => undefined);
   if (text === undefined) problems.push("assessment.json がありません");

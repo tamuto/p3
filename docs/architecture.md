@@ -1097,8 +1097,17 @@ frontmatter は tasks だけが使うので tasks（`core/store/frontmatter.ts`�
   - 手元の経路には **コンテナと同等の囲いが無い**。参照先を読むだけにする・書き込みを成果物に限ることは、エージェントの権限の
     中で指示として守らせるだけで、P3 は強制できない（取り込みでは成果物を確かめるが、ほかのファイルへの書き込みは止められない）。
     git の履歴の有無（`gitHistory`）はコンテナの見え方で決めるので、手元では作業ツリー・サブフォルダの履歴も「なし」と出る（控えめに出るだけ）
+- **手元のエージェントに頼む共通の契約**（`packages/tasks/src/core/localRun.ts`。Preflight・マイルストーンのレビュー・リリースノートの案）:
+  P3 はモデルを呼ばず、開始と終了を別のプロセスに分ける。`--prepare` が材料を固定して待つ run（`engine: local`。所有者を持たない）を作り、
+  指示のファイル `instructions.md`（`localInstructionsDoc`。制約を先に置く）・書いてよい成果物・次のコマンド（`localNext`）を返す。
+  エージェントは成果物だけを書き、`--complete --run` がロックの中で成果物を確かめて（`linkProblems` のシンボリックリンクと、各機能の形の
+  確かめ）確定する。問題があれば何も確定せず `LocalResultError`（CLI は `--json` で `code: invalid_result` と `problems`。同じ run で
+  やり直せる）。`--cancel --run` は待つのをやめる（成果物は残し、取り消した run は取り込めない）。待つ run は所有者が無いので回復で失敗に
+  しない。取り込みと取消は同じロックの中で状態を確かめてから書くので、終わりの状態は一度だけ決まる。CLI のモードの読み方
+  （曖昧な組み合わせは何も書かずに断る）と出力は `cli/localCommands.ts`。レビュー・要約の run は `reviewRuns.ts` の `ReviewRunner`
+  （`completeLocal`、取消の local の扱い）を使い、同じマイルストーンで待っている run は `LocalWaits` で機能をまたいで探す
 - 手元のエージェントの Preflight（`p3 preflight --prepare` / `--complete` / `--cancel`。`service.ts` の `prepare`・`complete`・
-  `cancelLocal`）はエンジンではない（P3 はモデルを呼ばない）。開始と終了を別のプロセスに分ける:
+  `cancelLocal`）は上の共通の契約に従う。要望の状態・評価・分割・添付・画面原稿の扱いは Preflight が持つ:
   - 準備は通常の開始と同じ固定（`fix`・`open`）をし、`run.json` に `engine: local`・`status: running`・`local.before`（準備したときの
     要望のステータス）を残す。待っている状態は `run.json` だけで表し、プロセスのメモリ（`active`）には置かない
   - 同じ要望の開始・準備・取り込み・取消は、要望ごとのロックのファイル（`requests/.preflight-<要望ID>.lock`）で1つずつにする。最新の

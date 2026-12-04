@@ -5,6 +5,7 @@ import { ownerState, systemProbe, type OwnerProbe, type OwnerState } from "./pre
 import { readJsonRecord, writeJsonRecord } from "./store/jsonRecord.ts";
 import { ChatGptAuthError } from "./chatgpt.ts";
 import { CodexUnavailableError, CodexUsageLimitError } from "./preflight/codexEngine.ts";
+import { LocalResultError, LocalRunError } from "./localRun.ts";
 
 /**
  * レビューの実行の記録の共通部分（マイルストーンレビュー・タスクの AI レビュー）。比較材料と結果の形は各レビューに残し、ここには
@@ -30,7 +31,7 @@ export class ReviewStoreError extends Error {
 /** 取消・中断を受け付けない（終わっている・動いている所有者がいる） */
 export class ReviewCancelRefused extends Error {
   constructor(
-    readonly code: "finished" | "owner_alive",
+    readonly code: "finished" | "owner_alive" | "not_needed",
     message: string,
   ) {
     super(message);
@@ -83,6 +84,8 @@ export function startedNow(): string {
 /** 実行の記録に共通の項目 */
 export interface RunLike {
   id: string;
+  /** local は手元のエージェントの結果を待つ run（所有者を持たない。core/localRun.ts） */
+  engine: string;
   status: "running" | "completed" | "failed" | "cancelled";
   owner?: RunOwner;
   cancelRequested?: { at: string; by?: string };
@@ -181,6 +184,11 @@ export class RunControl<R extends RunLike, Res> {
     const out = await this.store.withLock(key, async () => {
       const cur = await this.store.readRun(key, run);
       if (cur.status !== "running") throw new ReviewCancelRefused("finished", `${opts.label} は既に終わっています（${cur.status}）`);
+      // 手元のエージェントの結果を待つ run: 待つのをやめる（成果物は残す）
+      if (cur.engine === "local") {
+        if (opts.acknowledgeStopped) throw new ReviewCancelRefused("not_needed", `${opts.label} は手元のエージェントの run です（--acknowledge-stopped は要りません）`);
+        return { run: await this.store.finish(key, run, { status: "cancelled", error: "手元のエージェントの結果を待つのをやめました（成果物のファイルは残します）" } as RunEnd<R>), requested: false };
+      }
       const o = this.ownerOf(cur);
       if (opts.acknowledgeStopped && !isLocal) {
         if (o.state === "alive") throw new ReviewCancelRefused("owner_alive", `${opts.label} を実行しているプロセスは動いています。--acknowledge-stopped ではなく取消を使ってください`);
@@ -317,6 +325,32 @@ export class ReviewRunner<R extends RunLike, Res, Rec extends { run: R }> {
       await this.control.end(key, run.id, { ...end, log: [...log] }, result);
     };
     job.done = exec().finally(() => this.local.delete(run.id));
+  }
+
+  /**
+   * 手元のエージェントの結果を取り込む（core/localRun.ts の complete。ロックの中で状態を確かめるので、取消と競っても終わりは一度だけ）。
+   * ingest が LocalResultError を投げたら何も確定せず、問題をログに残して投げ直す（同じ run でやり直せる）
+   */
+  async completeLocal(key: string, runId: string, ingest: (run: R) => Promise<{ result: Res; end?: Partial<R> }>): Promise<{ run: R; already: boolean }> {
+    const label = `${key}/${runId}`;
+    const out = await this.store.withLock(key, async () => {
+      const cur = await this.store.readRun(key, runId);
+      if (cur.engine !== "local") throw new LocalRunError(`${label} は手元のエージェントの run ではありません（engine: ${cur.engine}）`);
+      if (cur.status === "completed") return { run: cur, already: true };
+      if (cur.status !== "running") throw new LocalRunError(`${label} は${cur.status === "cancelled" ? "取り消し済み" : "終わった run"}です（取り込めません）。やり直すなら --prepare から`);
+      const at = new Date().toISOString();
+      try {
+        const got = await ingest(cur);
+        const end = { ...got.end, status: "completed", log: [...cur.log, { at, kind: "info", text: "手元のエージェントの結果を取り込みました" }] } as RunEnd<R>;
+        return { run: await this.store.finish(key, runId, end, got.result), already: false };
+      } catch (e) {
+        if (!(e instanceof LocalResultError)) throw e;
+        await this.store.updateRunning(key, runId, (r) => ({ ...r, log: [...r.log, ...e.problems.map((p) => ({ at, kind: "error" as const, text: `取り込めません: ${p}` }))] }));
+        throw e;
+      }
+    });
+    if (!out.already) this.opts.emit(out.run);
+    return out;
   }
 
   /** 死んだ所有者の run を回復する（一覧・取得の前に） */
