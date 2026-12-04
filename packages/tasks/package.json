@@ -1,6 +1,6 @@
 {
   "name": "@infodb/p3-tasks",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "p3-tasks: 要望・タスク・Preflight・レビュー・振り返り・リリースノート（今の p3 の機能。配布は @infodb/p3 に同梱）",
   "license": "MIT",
