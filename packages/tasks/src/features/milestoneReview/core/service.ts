@@ -1,4 +1,8 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { ReviewRecord, ReviewResult, ReviewRun } from "../shared/milestoneReview.ts";
+import { writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
+import { LOCAL_INSTRUCTIONS_FILE, LocalResultError, LocalWaits, linkProblems, localInstructionsDoc, localNext, localWriteScope, waitingMessage, type LocalPrepared } from "../../../core/localRun.ts";
 import { currentOwner, type OwnerProbe, type OwnerState } from "../../../core/preflight/owner.ts";
 import { classifyAiFailure, pickReviewer, ReviewCancelRefused, ReviewRunner, startedNow } from "../../../core/reviewRuns.ts";
 import type { Summarizer } from "../../../core/preflight/engine.ts";
@@ -29,6 +33,9 @@ export const REVIEW_TIMEOUT_MS = 20 * 60_000;
 
 export type ReviewEngine = "codex" | "mock";
 
+/** 手元のエージェントが結果を書くファイル（run のフォルダの中。確定した結果の review.json とは別） */
+export const LOCAL_REVIEW_RESULT = "result.json";
+
 /** 始められない（Codex は呼んでいない） */
 export class ReviewRejected extends Error {
   constructor(
@@ -54,21 +61,24 @@ export class MilestoneReviewService {
     private ws: Workspace,
     private reviewers: Partial<Record<ReviewEngine, Summarizer>>,
     private opts: { timeoutMs?: number; engine?: () => Promise<ReviewEngine>; probe?: OwnerProbe; pollMs?: number } = {},
+    /** 同じマイルストーンで手元のエージェントを待っている run（リリースノートの要約と共有する） */
+    private waits?: LocalWaits,
   ) {
     this.runner = new ReviewRunner(ws.milestoneReviews, { timeoutMs: opts.timeoutMs ?? REVIEW_TIMEOUT_MS, probe: opts.probe, pollMs: opts.pollMs, emit: (r) => this.emit(r) });
+    waits?.add((mid) => this.waitingLocal(mid));
   }
 
   private get store() {
     return this.ws.milestoneReviews;
   }
 
-  /** 始める（終わるのは wait で待つ）。材料はここで固定する */
-  async start(mid: string, actor?: string, engine?: ReviewEngine, opts: { expectedHash?: string } = {}): Promise<ReviewRun> {
+  /** 材料を固定し、始められるかを確かめる（Codex・Mock と手元のエージェントで同じ規則。上限は Codex に渡す依頼文の大きさで数える） */
+  private async fixInput(mid: string, expectedHash?: string) {
     checkReviewMilestoneId(mid);
     const refs = this.ws.refs();
     const input = await extractReviewInput(this.ws.dataDir, mid, refs);
     // 画面で確かめた材料（品質基準を含む）から変わっていれば始めない
-    if (opts.expectedHash !== undefined && opts.expectedHash !== input.hash) {
+    if (expectedHash !== undefined && expectedHash !== input.hash) {
       throw new ReviewRejected("material_changed", "確かめた後で材料（目的・要望・タスク・コード・品質基準）が変わりました。もう一度確かめてから始めてください");
     }
     if (!input.milestone.known) throw new ReviewRejected("unknown_milestone", `マイルストーンがありません: ${mid}`);
@@ -82,6 +92,37 @@ export class MilestoneReviewService {
     if (size > REVIEW_INPUT_LIMIT) {
       throw new ReviewRejected("too_large", `材料が上限を超えています（${size} 文字 / 上限 ${REVIEW_INPUT_LIMIT} 文字）。切り詰めずに断ります。マイルストーンを分けるか、要望の本文を整理してください`);
     }
+    // ほかの機能（リリースノートの要約）が同じマイルストーンで手元のエージェントを待っていれば始めない
+    const waiting = await this.waits?.find(mid);
+    if (waiting) throw new ReviewRejected("running", waiting);
+    const code = (input.code ?? []).filter((c) => c.status === "ok");
+    // マウント・指示に出すのは、材料を取り出したときに読めた参照先だけ
+    const readable = refs.filter((r) => r.status === "ok" && r.local && code.some((c) => c.name === r.name));
+    const locals: ReviewLocals = Object.fromEntries(readable.map((x) => [x.name, x.local!]));
+    return { refs, input, code, readable, locals, instructions, prompt };
+  }
+
+  /** 実行中・待っている run があるときの断り */
+  private busy(mid: string) {
+    return ({ run: r, owner: o }: { run: ReviewRun; owner: { state: "local" } | OwnerState }) => {
+      if (r.engine === "local") return new ReviewRejected("running", waitingMessage(`${mid} のレビュー`, `p3 milestone review ${mid}`, r.id), r.id);
+      const hint =
+        o.state === "unknown"
+          ? `。実行しているプロセスを確かめられません（${o.reason}）。止まっていると確かめたら p3 milestone review-cancel ${mid} ${r.id} --acknowledge-stopped で中断できます`
+          : "。終わるのを待つか取り消してください";
+      return new ReviewRejected("running", `${mid} のレビューは実行中です（${r.id}）${hint}`, r.id);
+    };
+  }
+
+  /** 終わったときに材料を取り出し直し、変わっていれば inputChanged（結果は始めたときの材料に対するもの） */
+  private async changed(mid: string, refs: ReturnType<Workspace["refs"]>, hash: string): Promise<boolean> {
+    const now = await extractReviewInput(this.ws.dataDir, mid, refs).catch(() => undefined);
+    return !!now && now.hash !== hash;
+  }
+
+  /** 始める（終わるのは wait で待つ）。材料はここで固定する */
+  async start(mid: string, actor?: string, engine?: ReviewEngine, opts: { expectedHash?: string } = {}): Promise<ReviewRun> {
+    const { refs, input, code, readable, locals, instructions, prompt } = await this.fixInput(mid, opts.expectedHash);
     const { name, reviewer } = await pickReviewer(this.reviewers, engine, this.opts.engine);
     if (!reviewer) throw new ReviewRejected("unavailable", `レビューを頼む先（${name}）がありません`);
     const run: ReviewRun = {
@@ -95,20 +136,7 @@ export class MilestoneReviewService {
       inputHash: input.hash,
       log: [],
     };
-    await this.runner.begin(
-      mid,
-      () => this.store.create(input, run),
-      ({ run: r, owner: o }) => {
-        const hint =
-          o.state === "unknown"
-            ? `。実行しているプロセスを確かめられません（${o.reason}）。止まっていると確かめたら p3 milestone review-cancel ${mid} ${r.id} --acknowledge-stopped で中断できます`
-            : "。終わるのを待つか取り消してください";
-        return new ReviewRejected("running", `${mid} のレビューは実行中です（${r.id}）${hint}`, r.id);
-      },
-    );
-    const code = (input.code ?? []).filter((c) => c.status === "ok");
-    // マウントするのは、材料を取り出したときに読めた参照先だけ
-    const readable = refs.filter((r) => r.status === "ok" && r.local && code.some((c) => c.name === r.name));
+    await this.runner.begin(mid, () => this.store.create(input, run), this.busy(mid));
     this.runner.launch(
       mid,
       run,
@@ -121,20 +149,78 @@ export class MilestoneReviewService {
         });
         const r = await reviewer.ask({ instructions, prompt, refs: readable, label: "マイルストーンのレビュー" }, push, signal);
         if (signal.aborted) throw signal.reason;
-        const locals: ReviewLocals = Object.fromEntries(readable.map((x) => [x.name, x.local!]));
         return { result: parseReview(r.message, input, r.model, locals) };
       },
       (e) => classifyAiFailure(e, (x) => x instanceof InvalidReview),
       // 実行中に材料が変わったか（要望・タスク・コード・品質基準）。結果は始めたときの材料に対するもの
       async (end, push) => {
-        if (end.status !== "completed") return end;
-        const now = await extractReviewInput(this.ws.dataDir, mid, refs).catch(() => undefined);
-        if (!now || now.hash === input.hash) return end;
+        if (end.status !== "completed" || !(await this.changed(mid, refs, input.hash))) return end;
         push({ kind: "info", text: "実行中に材料が変わりました（結果は始めたときの材料に対するものです）" });
         return { ...end, inputChanged: true };
       },
     );
     return run;
+  }
+
+  /**
+   * 手元のエージェントに頼む準備（core/localRun.ts）。材料を Codex と同じ規則で固定し、待つ run（engine: local）と指示のファイルを作る。
+   * 指示には、材料を取り出したときに読めた参照先のこのマシンのパスを書く（読むだけ）。モデルは呼ばない
+   */
+  async prepare(mid: string, actor?: string): Promise<LocalPrepared<ReviewRun>> {
+    const { input, locals } = await this.fixInput(mid);
+    const run: ReviewRun = { id: newReviewRunId(), milestone: mid, status: "running", engine: "local", startedAt: startedNow(), ...(actor ? { startedBy: actor } : {}), inputHash: input.hash, log: [] };
+    const runDir = this.store.runDir(mid, run.id);
+    const resultFile = join(runDir, LOCAL_REVIEW_RESULT);
+    const next = localNext(`p3 milestone review ${mid}`, run.id);
+    const p = reviewPrompt(input, { refPath: (c) => locals[c.name] ?? c.name, resultFile });
+    const instructions = join(runDir, LOCAL_INSTRUCTIONS_FILE);
+    run.log.push({ at: new Date().toISOString(), kind: "info", text: `手元のエージェントの結果を待っています（指示: ${LOCAL_INSTRUCTIONS_FILE}。取り込みは ${next.complete}）` });
+    await this.runner.begin(
+      mid,
+      async () => {
+        await this.store.create(input, run);
+        await writeFileAtomic(instructions, localInstructionsDoc(`P3 のマイルストーンのレビューの指示（${mid}）`, `${p.instructions}\n${localWriteScope(runDir, [LOCAL_REVIEW_RESULT], "run.json・input.json")}`, p.prompt));
+      },
+      this.busy(mid),
+    );
+    this.emit(run);
+    return { run, runDir, instructions, outputs: [resultFile], next };
+  }
+
+  /**
+   * 手元のエージェントの結果（result.json）を、Codex のときと同じ確かめ（parseReview。根拠が参照先に実在するかも）で取り込み、review.json に
+   * 記録する。問題があれば何も確定せず LocalResultError（同じ run でやり直せる）。準備の後で材料が変わっていれば inputChanged
+   */
+  async complete(mid: string, runId: string): Promise<{ run: ReviewRun; already: boolean }> {
+    checkReviewMilestoneId(mid);
+    return this.runner.completeLocal(mid, runId, async () => {
+      const runDir = this.store.runDir(mid, runId);
+      const links = await linkProblems(runDir, [LOCAL_REVIEW_RESULT]);
+      if (links.length) throw new LocalResultError(links);
+      const text = await readFile(join(runDir, LOCAL_REVIEW_RESULT), "utf8").catch(() => undefined);
+      if (text === undefined) throw new LocalResultError([`${LOCAL_REVIEW_RESULT} がありません（${runDir}/ に書いてください）`]);
+      const input = await this.store.readInput(mid, runId);
+      const refs = this.ws.refs();
+      const locals: ReviewLocals = Object.fromEntries(refs.filter((r) => r.status === "ok" && r.local && (input.code ?? []).some((c) => c.status === "ok" && c.name === r.name)).map((r) => [r.name, r.local!]));
+      let result: ReviewResult;
+      try {
+        result = parseReview(text, input, undefined, locals);
+      } catch (e) {
+        if (e instanceof InvalidReview) throw new LocalResultError([e.message]);
+        throw e;
+      }
+      return { result, ...((await this.changed(mid, refs, input.hash)) ? { end: { inputChanged: true } } : {}) };
+    });
+  }
+
+  /** 手元のエージェントの結果を待っている run（同じマイルストーンのほかの機能が始めないように。LocalWaits に足す） */
+  private async waitingLocal(mid: string): Promise<string | undefined> {
+    if (!(await this.store.hasHistory(mid).catch(() => false))) return undefined;
+    for (const id of await this.store.runIds(mid)) {
+      const r = await this.store.readRun(mid, id).catch(() => undefined);
+      if (r?.status === "running" && r.engine === "local") return waitingMessage(`${mid} のレビュー`, `p3 milestone review ${mid}`, r.id);
+    }
+    return undefined;
   }
 
   private emit(r: Pick<ReviewRun, "id" | "milestone" | "status">) {

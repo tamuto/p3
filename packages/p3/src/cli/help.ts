@@ -42,6 +42,8 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
   milestone goal add <id> <文>  予定機能を足す（ID は G1, G2, ... を振り、振り直さない）。goal set <id> <G番号> <文> / goal rm <id> <G番号>
                                マイルストーンの変更はどれも --version <版> を付けると、その版から変わっていれば競合（終了コード 3）
   milestone review <id>        目的・予定機能に対して参照先のコードと履歴を確かめるレビューを Codex で実行して待つ（記録する。--engine codex|mock。Ctrl-C で取消）
+  milestone review <id> --prepare  手元の対話エージェント（Claude Code など）でレビューする準備（モデルは呼ばない。指示と成果物 result.json を返す）
+                               --complete --run MR-...（確かめて記録する。問題があれば何も確定しない）/ --cancel --run MR-...（やめる）
   milestone reviews <id>       レビューの履歴 / review-show <id> <run> 1回分 / review-cancel <id> <run> 取消
                                （所有者を確かめられない run は --acknowledge-stopped で中断。無い → 2、実行中・終わっている → 3）
   release-notes [ls]           マイルストーンごとのリリースノートの有無と要望の数

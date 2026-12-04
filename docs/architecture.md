@@ -416,6 +416,11 @@ include: true
 `features/milestoneReview/core/material.ts`（コードの材料は `code.ts`）、履歴は `features/milestoneReview/core/store.ts`、形は `features/milestoneReview/shared/milestoneReview.ts`。
 リリースノートの材料（`releaseNotes/material.ts`）の収録の条件は変えない。
 
+手元のエージェントのレビュー（`p3 milestone review <id> --prepare` / `--complete` / `--cancel`。`core/localRun.ts` の契約）は、同じ run の
+フォルダに `engine: local`（所有者なし）の `run.json` と `input.json`・`instructions.md` を作り、エージェントは `result.json` だけを書く。
+取り込みは Codex の結果と同じ `parseReview`（根拠の実在は今の参照先のこのマシンのパスで確かめる）で、確定した結果は `review.json`
+（`result.json` とは別）。指示の参照先はこのマシンのパスで、材料の上限は Codex に渡す依頼文の大きさで数える。
+
 - **範囲**: マイルストーンに直接属する要望の全部の状態（見送り・未完了も）。要望の本文、各タスクの本文・状態・変更の記録・成果物の
   参照の文字列（URL や添付の中身は読まない）。親・子が別のマイルストーンなら文脈（`context`。ID・題・状態だけ）として持ち、
   直接の材料に数えない。アーカイブした要望は通常の一覧と同じく含めない。比較単位は予定機能で、予定機能が無く目的だけなら

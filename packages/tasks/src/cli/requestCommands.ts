@@ -18,6 +18,7 @@ import { tagsFrom } from "../shared/tags.ts";
 import { sortMilestones } from "../shared/milestoneOrder.ts";
 import { parse, splitPair, list, date, readBody, readAttachFiles } from "./args.ts";
 import { Output, formatEntity, deps, reopenedNote, warn } from "./output.ts";
+import { completeOrProblems, localMode, printPrepared } from "./localCommands.ts";
 
 /** 要望（p3 request ...）とマイルストーン（p3 milestone ...）のコマンド。変更は server/requestOps.ts を通す */
 
@@ -308,14 +309,18 @@ async function reviewCommand(ctx: P3Context, out: Output, args: string[], o: Ret
       const d = await svc.get(mid, run);
       return out.result(d, () => formatReview(d));
     }
-    const r = await svc.cancel(mid, run, actor, { acknowledgeStopped: o["acknowledge-stopped"] });
-    return out.result(r, () =>
-      r.requested
-        ? `取消を頼みました: ${mid}/${run}（実行しているプロセスが見つけて止めます）`
-        : r.run.abandoned
-          ? `中断にしました: ${mid}/${run}（記録の上で終わりにしました。ほかの環境で動いているプロセスを止めたとは限りません）`
-          : `終わりにしました: ${mid}/${run}（${REVIEW_STATUS_LABELS[r.run.status]}${r.run.error ? `: ${r.run.error}` : ""}）`,
-    );
+    return cancelReview(svc, out, mid, run, o, actor);
+  }
+  // 手元のエージェントに頼む（core/localRun.ts の契約。--cancel は手元の run も Codex / Mock の run も review-cancel と同じ）
+  const local = localMode(o, `p3 milestone review ${mid}`, "MR-...");
+  if (local === "prepare") return printPrepared(out, "レビュー", await svc.prepare(mid, actor), { milestone: mid });
+  if (local === "cancel") return cancelReview(svc, out, mid, o.run!, o, actor);
+  if (local === "complete") {
+    return completeOrProblems(out, o.json, { milestone: mid, run: o.run! }, async () => {
+      const r = await svc.complete(mid, o.run!);
+      const d = await svc.get(mid, o.run!);
+      return out.result({ ...d, already: r.already }, () => `${r.already ? `${o.run} は取り込み済みです（何も変えていません）` : `${o.run} を取り込みました`}\n${formatReview(d)}`);
+    });
   }
   if (o.engine !== undefined && o.engine !== "codex" && o.engine !== "mock") throw new UsageError("--engine は codex か mock");
   const started = await svc.start(mid, actor, o.engine);
@@ -339,6 +344,17 @@ async function reviewCommand(ctx: P3Context, out: Output, args: string[], o: Ret
     return 1;
   }
   return out.result(d, () => formatReview(d));
+}
+
+async function cancelReview(svc: P3Context["milestoneReview"], out: Output, mid: string, run: string, o: ReturnType<typeof parse>["values"], actor?: string): Promise<number> {
+  const r = await svc.cancel(mid, run, actor, { acknowledgeStopped: o["acknowledge-stopped"] });
+  return out.result(r, () =>
+    r.requested
+      ? `取消を頼みました: ${mid}/${run}（実行しているプロセスが見つけて止めます）`
+      : r.run.abandoned
+        ? `中断にしました: ${mid}/${run}（記録の上で終わりにしました。ほかの環境で動いているプロセスを止めたとは限りません）`
+        : `終わりにしました: ${mid}/${run}（${REVIEW_STATUS_LABELS[r.run.status]}${r.run.error ? `: ${r.run.error}` : ""}）`,
+  );
 }
 
 function verdictSummary(v: Partial<Record<ReviewVerdict, number>> | undefined): string {
