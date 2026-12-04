@@ -123,6 +123,17 @@ P3 が AI に頼む作業（Preflight・マイルストーンのレビュー・�
 5. `milestone review-show <id> <run>` の全体の所見と判定を人に伝えて終える。レビューは参考の記録で、要望の完了・リリースノート・
    リリース済みの条件にしない（結果を理由に要望やマイルストーンの状態を変えない）
 
+## リリースノートの案を頼まれたとき
+
+上の「共通の決まり」に従う（「v0.2 のリリースノートの案を作って」など、人にチャットで頼まれたときだけ）。コマンドは `release-notes generate <id>`、run は RG-...。
+
+1. `whoami --json` で対象のプロジェクトを、`release-notes show <id>` で頼まれたマイルストーンと材料を確かめる
+2. 準備: `release-notes generate <id> --prepare --json`
+3. `instructions` を読み、そこにある材料だけで要約を `outputs` の `result.json` に書く
+4. 書き終えたら `release-notes generate <id> --complete --run <run> --json`
+5. 返った本文の案（`markdown`）と警告（`warnings`）・材料の hash（`materialHash`）を人に伝えて終える。**保存（`release-notes save`）はしない**
+   （人が案を確かめて直してから保存する。保存も頼まれたときだけ、`--based-on <materialHash>` を付ける）
+
 ## タスクを進める
 
 作業は **作業先のリポジトリの、要望のブランチ** で行う。タスクごとの作業先とブランチは

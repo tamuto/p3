@@ -50,6 +50,8 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
   release-notes show <id>       保存したノート（本文・版）と、対象の要望（収録 / 対象外）・警告（未完了・記録なし など）
   release-notes generate <id>   変更の記録から機能の要約を Codex で生成し、本文の案を stdout に出す（保存しない。進み具合と出典は stderr。
                                Ctrl-C で取り消す。材料が無ければ Codex を呼ばずに断る）--engine codex|mock（mock は要約しない試し用）
+  release-notes generate <id> --prepare  手元の対話エージェントで要約する準備（モデルは呼ばない。指示と成果物 result.json を返す）
+                               --complete --run RG-...（確かめて案を出す。保存しない）/ --cancel --run RG-...（やめる）
   release-notes save <id>       本文を保存する  --body 本文|- / --file 本文.md  --based-on <材料の hash>（生成の案を元にしたとき）
                                既にあるノートの更新は --version <版>（show で見る。違えば競合で終了コード 3）
   release-notes export <id>     保存した本文だけを stdout に出す（出典・frontmatter は出さない）

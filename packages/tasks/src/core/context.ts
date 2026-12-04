@@ -55,11 +55,11 @@ export async function openProject(
     initial: initial?.preflight.engine ?? "codex",
     load: async () => (await source.get()).preflight.engine,
   }, { pathMap: async () => (await source.get()).codex.pathMap });
-  // 要約の生成も Preflight と同じ接続と既定のエンジン（preflight.engine）を使う
-  const releaseGenerator = new ReleaseGenerator(ws, { codex, mock: new MockSummarizer() }, { engine: async () => (await source.get()).preflight.engine });
+  // レビューと要約の生成も Preflight と同じ接続と既定のエンジン（preflight.engine）を使う。
   // 同じマイルストーンで手元のエージェントを待っている run は、レビューと要約で共有する（core/localRun.ts）
   const waits = new LocalWaits();
   const milestoneReview = new MilestoneReviewService(ws, { codex, mock: new MockReviewer() }, { engine: async () => (await source.get()).preflight.engine }, waits);
+  const releaseGenerator = new ReleaseGenerator(ws, { codex, mock: new MockSummarizer() }, { engine: async () => (await source.get()).preflight.engine }, waits);
   const assistant = { codex, engine: async () => (await source.get()).preflight.engine };
   return { ws, preflight, releaseGenerator, milestoneReview, chatgpt, projectName: opts.projectName, assistant };
 }

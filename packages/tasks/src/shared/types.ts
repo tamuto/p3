@@ -891,6 +891,39 @@ export interface ReleaseGeneration {
   log: PreflightLogEntry[];
 }
 
+/** 要約に渡す材料（Codex と手元のエージェントで同じ。ReleaseMaterial のうち、収録する要望と記録のある完了したタスクの ID・タイトル・記録だけ） */
+export interface SummaryMaterial {
+  milestone: { id: string; title: string };
+  sources: { request: string; title: string; tasks: { id: string; title: string; record?: string }[] }[];
+  hash: string;
+}
+
+/** 手元のエージェントの要約の run（<data>/release-generations/<マイルストーン>/<run>/run.json。core/localRun.ts） */
+export interface ReleaseLocalRun {
+  id: string;
+  milestone: string;
+  engine: "local";
+  status: ReleaseGenerationStatus;
+  startedAt: string;
+  startedBy?: string;
+  finishedAt?: string;
+  /** 準備したときの材料の hash（保存の --based-on に使う） */
+  materialHash: string;
+  error?: string;
+  cancelRequested?: { at: string; by?: string };
+  abandoned?: { at: string; by?: string };
+  log: PreflightLogEntry[];
+}
+
+/** 取り込んだ要約（generation.json。保存はしない） */
+export interface ReleaseLocalResult {
+  items: ReleaseSummaryItem[];
+  markdown: string;
+  warnings: ReleaseWarning[];
+  /** 取り込んだときに材料を読み直したら、準備したときと違った */
+  materialChanged: boolean;
+}
+
 /** マイルストーンごとのノートの有無（一覧） */
 export interface ReleaseNoteSummary {
   milestone: string;

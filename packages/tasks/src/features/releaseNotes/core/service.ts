@@ -104,6 +104,11 @@ export async function exportReleaseNote(ctx: P3Context, mid: string): Promise<st
   return note.body ? `${note.body}\n` : "";
 }
 
+/** 手元のエージェントに要約を頼む準備（材料はここで固定する。保存はしない）。材料が無ければ run を作らずに GenerationRejected */
+export async function prepareGeneration(ctx: P3Context, mid: string, actor?: string) {
+  return ctx.releaseGenerator.prepare(await releaseMaterial(ctx, mid), actor);
+}
+
 /** 要約の生成を始める（材料はここで固定する。保存はしない）。材料が無ければ Codex を呼ばずに GenerationRejected */
 export async function startGeneration(ctx: P3Context, mid: string, actor?: string, engine?: SummaryEngine): Promise<ReleaseGeneration> {
   return ctx.releaseGenerator.start(await releaseMaterial(ctx, mid), actor, engine);
