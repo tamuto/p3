@@ -1,0 +1,130 @@
+// p3 の観測への記録（--record。README.md「p3 の観測に記録する」）。p3 のコードは読まず、外から p3 observer のコマンドを呼ぶ
+import { spawnSync } from "node:child_process";
+import { total } from "./stats.mjs";
+
+export const DEFAULT_P3 = "pnpx @infodb/p3";
+
+/** p3 の呼び出しの失敗（終了コード 2） */
+export class RecordError extends Error {}
+
+/** @typedef {{ key: string, name: string, aggregate: "last" | "avg" }} KeyDef */
+/** @typedef {{ key: string, value: number, at: string, target?: string, sha: string }} Entry */
+/** @typedef {{ added: string[], skipped: string[], notes: string[] }} RecordResult */
+
+/**
+ * コミットのメッセージの要望 ID（違う ID がちょうど1つのときだけ。同じ ID が件名と本文の両方にあっても1つ）
+ * @param {string} message
+ */
+export function requestIdOf(message) {
+  const ids = new Set([...message.matchAll(/(?<![0-9a-z])\d{6}-[a-z0-9]{5}(?![0-9a-z])/g)].map((m) => m[0]));
+  return ids.size === 1 ? [...ids][0] : undefined;
+}
+
+/**
+ * 記録する値（行数は HEAD の日時、変化はそのコミットの日時。メモは commit <完全な SHA>）
+ * @param {import("./stats.mjs").Stats} s
+ * @returns {{ keys: KeyDef[], entries: Entry[] }}
+ */
+export function entriesOf(s) {
+  /** @type {KeyDef[]} */
+  const keys = [];
+  /** @type {Entry[]} */
+  const entries = [];
+  for (const [t, n] of Object.entries(s.loc).sort((a, b) => a[0].localeCompare(b[0]))) {
+    keys.push({ key: `code.loc.${t}`, name: `行数（${t}）`, aggregate: "last" });
+    entries.push({ key: `code.loc.${t}`, value: n, at: s.headDate, sha: s.head });
+  }
+  keys.push({ key: "change.lines.added", name: "コミットごとの追加の行数", aggregate: "avg" }, { key: "change.lines.deleted", name: "コミットごとの削除の行数", aggregate: "avg" });
+  // 古い順に足す（観測の値の一覧は登録した順の番号になる）
+  for (const c of [...s.changes].reverse()) {
+    if (!c.lines) continue;
+    const target = requestIdOf(c.message);
+    entries.push({ key: "change.lines.added", value: total(c.lines.added), at: c.date, sha: c.sha, ...(target ? { target } : {}) });
+    entries.push({ key: "change.lines.deleted", value: total(c.lines.deleted), at: c.date, sha: c.sha, ...(target ? { target } : {}) });
+  }
+  return { keys, entries };
+}
+
+/**
+ * p3 を呼ぶ関数を作る（コマンドは空白で区切り、シェルを通さずに起動する。値は引数としてそのまま渡す）
+ * @param {string} command
+ * @param {string} cwd
+ * @returns {(args: string[]) => unknown}
+ */
+export function p3Runner(command, cwd) {
+  const [bin, ...base] = command.trim().split(/\s+/);
+  if (!bin) throw new RecordError("--p3 のコマンドが空です");
+  return (args) => {
+    const full = [...base, ...args, "--json"];
+    const r = spawnSync(bin, full, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+    const shown = [bin, ...full].map((a) => (/^[\w@./:=-]+$/.test(a) ? a : JSON.stringify(a))).join(" ");
+    if (r.error || r.status !== 0) {
+      throw new RecordError(
+        [`p3 の呼び出しが失敗しました（${r.error ? r.error.message : `終了コード ${r.status}`}）: ${shown}`, r.stdout && `--- 標準出力\n${r.stdout.trimEnd()}`, r.stderr && `--- 標準エラー\n${r.stderr.trimEnd()}`].filter(Boolean).join("\n"),
+      );
+    }
+    try {
+      return JSON.parse(r.stdout);
+    } catch {
+      throw new RecordError(`p3 の出力が JSON として読めませんでした: ${shown}\n--- 標準出力\n${r.stdout.trimEnd()}`);
+    }
+  };
+}
+
+/**
+ * 観測に記録する（無い項目キーを登録し、同じコミットの値がある分は飛ばす）。失敗したらそこで止める（RecordError）
+ * @param {import("./stats.mjs").Stats} s
+ * @param {(args: string[]) => unknown} p3
+ * @param {(line: string) => void} log
+ * @returns {RecordResult}
+ */
+export function record(s, p3, log) {
+  const { keys, entries } = entriesOf(s);
+  const list = /** @type {{ keys?: { key: string, type: string, aggregate?: string, direction?: string }[], unreadable?: { file: string, reason: string }[] }} */ (p3(["observer", "list"]));
+  if (!Array.isArray(list?.keys) || !Array.isArray(list?.unreadable)) throw new RecordError("p3 observer list の結果の形が違います（keys・unreadable が無い）");
+  const existing = new Map(list.keys.map((k) => [k.key, k]));
+  /** @type {RecordResult} */
+  const result = { added: [], skipped: [], notes: [] };
+  /** @type {Set<string>} */
+  const usable = new Set();
+  for (const def of keys) {
+    const broken = list.unreadable.find((u) => u.file.endsWith(`/${def.key}.json`));
+    if (broken) throw new RecordError(`項目キー ${def.key} のファイルが読めません（${broken.file}: ${broken.reason}）。p3 の観測のファイルを確かめてから動かし直してください`);
+    const cur = existing.get(def.key);
+    if (!cur) {
+      p3(["observer", "key", "add", def.key, "--name", def.name, "--type", "number", "--unit", "行", "--aggregate", def.aggregate, "--direction", "none"]);
+      log(`項目キーを登録しました: ${def.key}`);
+      usable.add(def.key);
+      continue;
+    }
+    if (cur.type !== "number") {
+      result.notes.push(`${def.key}: 値の形が数値でない（${cur.type}）ので書きません`);
+      continue;
+    }
+    if ((cur.aggregate ?? "last") !== def.aggregate || (cur.direction ?? "none") !== "none") {
+      result.notes.push(`${def.key}: 既にある設定（カード ${cur.aggregate ?? "last"}・向き ${cur.direction ?? "none"}）のまま使います（この道具の既定はカード ${def.aggregate}・向き none）`);
+    }
+    usable.add(def.key);
+  }
+
+  /** @type {Map<string, Set<string>>} */
+  const recorded = new Map();
+  for (const key of usable) {
+    const shown = /** @type {{ values?: { note?: string }[] }} */ (p3(["observer", "show", key]));
+    if (!Array.isArray(shown?.values)) throw new RecordError(`p3 observer show ${key} の結果の形が違います（values が無い）`);
+    recorded.set(key, new Set(shown.values.map((v) => v.note ?? "")));
+  }
+  for (const e of entries) {
+    if (!usable.has(e.key)) continue;
+    const note = `commit ${e.sha}`;
+    const label = `${e.key} ${e.sha.slice(0, 7)}`;
+    if (recorded.get(e.key)?.has(note)) {
+      result.skipped.push(label);
+      continue;
+    }
+    p3(["observer", "value", "add", e.key, String(e.value), "--at", e.at, ...(e.target ? ["--target", e.target] : []), "--note", note]);
+    recorded.get(e.key)?.add(note);
+    result.added.push(label);
+  }
+  return result;
+}

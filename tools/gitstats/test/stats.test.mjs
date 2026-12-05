@@ -185,6 +185,7 @@ describe("コマンド", () => {
     dirs.push(notGit);
     expect(await main([], { cwd: notGit })).toBe(1);
     expect(await main(["--nope"], { cwd: r.dir })).toBe(1);
+    expect(await main(["--p3", "x"], { cwd: r.dir })).toBe(1);
     expect(err).toHaveBeenCalled();
   });
 });
