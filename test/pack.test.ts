@@ -25,6 +25,8 @@ describe("npm pack の中身だけで動く", () => {
     const pkg = join(work, "package");
     const files: string[] = JSON.parse(out)[0].files.map((f: { path: string }) => f.path);
     // 入口・同梱したアプリ・機能（tasks・observer）・shared の JavaScript と資材が lib/ に入る
+    // 道具（tools/）は本体の配布物に入らない（別に公開する）
+    expect(files.filter((f) => f.startsWith("tools/") || /gitstats/.test(f))).toEqual([]);
     for (const f of ["bin/p3.mjs", "lib/cli/main.js", "lib/cli/guide.md", "lib/tasks/cli/tasksCli.js", "lib/shared/node/fsutil.js", "lib/app/server/server.js", "lib/tasks/core/preflight/render-image/Dockerfile", "lib/tasks/core/preflight/render-image/render.mjs", "lib/tasks/core/preflight/mock-ui.png", "lib/tasks/core/preflight/mock-ui.html", "lib/tasks/core/preflight/launcher.mjs", "lib/observer/core/status.js", "lib/observer/core/metricStore.js", "lib/observer/shared/metric.js", "lib/observer/cli/observerCli.js", "lib/observer/server/api/routes.js", "lib/observer/shared/status.js"]) {
       expect(files, f).toContain(f);
     }

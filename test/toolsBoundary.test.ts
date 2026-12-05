@@ -1,4 +1,6 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -72,6 +74,31 @@ describe("道具（tools/）", () => {
     expect(Object.keys(pkg.bin ?? {})).toEqual([`p3-${tool}`]);
     expect(pkg.scripts).toBeUndefined();
     expect(existsSync(join(TOOLS, tool, "README.md"))).toBe(true);
+  });
+
+  it.each(DIRS)("%s の npm の tarball は道具のファイルだけで、チェックアウトの外の git のリポジトリで動く", (tool) => {
+    const work = mkdtempSync(join(tmpdir(), `p3-tool-pack-${tool}-`));
+    try {
+      const out = execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", work], { cwd: join(TOOLS, tool), encoding: "utf8" });
+      const [info] = JSON.parse(out) as { filename: string; files: { path: string }[] }[];
+      const files = info.files.map((f) => f.path).sort();
+      expect(files.filter((f) => !/^(bin|src)\//.test(f) && !["README.md", "package.json"].includes(f)), "bin/・src/・README.md・package.json のほか").toEqual([]);
+      expect(files).toContain(`bin/p3-${tool}.mjs`);
+      execFileSync("tar", ["xzf", join(work, info.filename), "-C", work]);
+      const pkg = join(work, "package");
+      // 展開した中身に workspace の参照や p3 本体の読み込みが無い（上の検査と同じ規則）
+      for (const f of files.filter((x) => /\.(mjs|js|cjs)$/.test(x))) {
+        expect(specifiers(readFileSync(join(pkg, f), "utf8")).filter((x) => isP3Package(x) || (x.startsWith(".") && relative(pkg, resolve(dirname(join(pkg, f)), x)).startsWith(".."))), f).toEqual([]);
+      }
+      expect(readFileSync(join(pkg, "package.json"), "utf8")).not.toMatch(/workspace:/);
+      const repo = join(work, "repo");
+      execFileSync("git", ["init", "-q", repo]);
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: repo });
+      const run = execFileSync(process.execPath, [join(pkg, "bin", `p3-${tool}.mjs`), "--help"], { cwd: repo, encoding: "utf8" });
+      expect(run).toContain(`p3-${tool}`);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
   });
 
   it("検出のしかた: 相対パスとパッケージ名の両方の参照を見つける", () => {
