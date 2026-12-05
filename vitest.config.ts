@@ -5,7 +5,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    include: ["test/**/*.test.ts"],
+    include: ["test/**/*.test.ts", "tools/*/test/**/*.test.mjs"],
     // ブラウザの UI テストは vitest.ui.config.ts（pnpm test:ui）
     exclude: [...configDefaults.exclude, "test/ui/**"],
     environment: "node",

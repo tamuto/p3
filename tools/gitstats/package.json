@@ -1,0 +1,36 @@
+{
+  "name": "@infodb/p3-gitstats",
+  "version": "0.1.0",
+  "description": "Count lines by file type and per-commit changes from git history, and optionally record them to p3 observer",
+  "keywords": [
+    "git",
+    "loc",
+    "metrics",
+    "p3"
+  ],
+  "license": "MIT",
+  "author": "tamuto",
+  "homepage": "https://github.com/tamuto/p3/tree/main/tools/gitstats#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tamuto/p3.git",
+    "directory": "tools/gitstats"
+  },
+  "bugs": {
+    "url": "https://github.com/tamuto/p3/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "p3-gitstats": "bin/p3-gitstats.mjs"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

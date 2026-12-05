@@ -1,0 +1,16 @@
+{
+  // 道具（tools/*）のソースは JavaScript（ビルドせずにそのまま配る）。型は JSDoc で書き、ルートの pnpm typecheck がこの設定でも検査する
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "allowJs": true,
+    "checkJs": true,
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": ["*/bin", "*/src", "*/test"]
+}

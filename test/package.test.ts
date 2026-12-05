@@ -31,7 +31,8 @@ describe("依存の指定", () => {
   it("公開から日の浅い版を待たずに入れる例外は、自分たちが公開した @infodb の部品の版を固定したものだけ", () => {
     const ws = parse(read("pnpm-workspace.yaml")) as { minimumReleaseAgeExclude?: string[]; packages?: string[] };
     for (const e of ws.minimumReleaseAgeExclude ?? []) expect(e).toMatch(/^@infodb\/[a-z0-9-]+@\d+\.\d+\.\d+$/);
-    expect(ws.packages).toEqual(["packages/*"]);
+    // packages/ は @infodb/p3 として配るもの、tools/ は別に配る道具（版は道具ごと。境界は test/toolsBoundary.test.ts）
+    expect(ws.packages).toEqual(["packages/*", "tools/*"]);
   });
 });
 

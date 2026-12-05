@@ -1,5 +1,7 @@
-# 開発用の pnpm workspace。配布するのは packages/p3（@infodb/p3。app・tasks・observer・shared はビルドして同梱する。docs/architecture.md「パッケージの構成」）
+# 開発用の pnpm workspace。packages/ は @infodb/p3 として配るもの（packages/p3 が入口で、app・tasks・observer・shared はビルドして同梱する。docs/architecture.md「パッケージの構成」）。
+# tools/ は同梱しない別の道具（それぞれ別の npm パッケージ。p3 本体を参照しない。docs/development.md「道具（tools/）」）
 packages:
   - packages/*
+  - tools/*
 allowBuilds:
   esbuild: true
