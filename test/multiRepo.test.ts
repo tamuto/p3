@@ -92,6 +92,9 @@ describe("複数の参照先を Preflight に渡す", () => {
     expect(instructions).toContain("読むだけで、書き込めません");
     expect(instructions).toContain("見ていない参照先: gone（");
     expect(instructions).toContain("［最初に読む］の参照先から調べ始めてください");
+    // 経緯を調べる例は、PR のマージにも手元のマージにも当てはまる
+    expect(prompt).toContain("Merge pull request #27 from <所有者>/req/<要望ID>-...");
+    expect(prompt).toContain("Merge branch 'req/<要望ID>-...'");
     // 最初に読む参照先の主なフォルダは評価の前に読むもの、ほかの参照先のものは案内（全部読む指示ではない）
     const first = prompt.indexOf("## 最初に読むもの");
     const guide = prompt.indexOf("## 主なフォルダ（どこから読むかの案内。全部を読む必要はありません。入口があればそこから）");

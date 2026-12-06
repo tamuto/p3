@@ -112,7 +112,7 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
                                --repo-output <参照先>=<成果物>  リポジトリごとの成果物を足す（repoOutputs= で全部外す）
                                --criterion 文  受け入れ基準を足す / --evidence・--evidence-file・--evidence-json  証拠を残す（move と同じ）
   move <T003> <ステータス>        --output URL・文章・パス（成果物を足す。繰り返し可。カンマで分けない）
-                               --repo-output <参照先>=<URL>  リポジトリごとの成果物（最後のタスクに全リポジトリの PR を残す）
+                               --repo-output <参照先>=<URL>  リポジトリごとの成果物（PR・コミットの URL。最後のタスクに全リポジトリ分を残す）
                                --record 本文|-  変更の記録（何を変えたか・なぜ・入れた決まり・やめたもの。AI が完了にするときは必須。set でも直せる）
                                --evidence <ID>=met|unmet|unverified[:本文]  受け入れ基準ごとの証拠（繰り返し可。met は本文が要る）
                                --evidence-file 証拠.md|-  見出し「## A1 met」ごとの証拠をまとめて（- は --record - と一緒に使えない）

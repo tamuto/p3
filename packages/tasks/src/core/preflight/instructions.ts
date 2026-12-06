@@ -243,7 +243,7 @@ function historySection(job: PreflightJob, env: InstructionEnv) {
 ## 過去の経緯の調べ方
 p3 は関係しそうな過去の要望・タスクを選んで渡しません。あなたが必要な分だけ調べてください（全部を読まない）。
 ${lines}
-- マージのコミットのブランチ名（例 Merge pull request #27 from <所有者>/req/<要望ID>-...）やコミットのメッセージから要望 ID が分かれば、
+- マージのコミットのブランチ名（例 PR のマージなら Merge pull request #27 from <所有者>/req/<要望ID>-...、手元のマージなら Merge branch 'req/<要望ID>-...'）やコミットのメッセージから要望 ID が分かれば、
   ${env.dataDir}/requests/<要望ID>/ の request.md（要望）、tasks/T00x.md（タスク。完了したものには「変更の記録」: 何を・なぜ・入れた決まり・やめたもの）、
   preflight/<run>/assessment.json（その時の評価）を読む。語で探すなら rg -l '<語>' ${sh(`${env.dataDir}/requests`)} --glob '*.md'
 - 過去の記録は、その時点の判断です。今のコードと食い違えば、今のコードを正とし、食い違いをリスクか確認事項に書いてください。
