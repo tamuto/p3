@@ -49,6 +49,8 @@ P3 を Docker のコンテナで動かすこともできる（[導入ガイド: 
 要望の到達時間・完了時に満たしていない受け入れ基準・手戻りは、要望・タスクの操作のときに p3 がシステムの項目として記録する（開発の指標）。
 `p3 serve` は常に tasks と observer の両方を起動し、画面のナビゲーションで行き来する（[使い方: 製品](docs/how-to-use.md#製品tasks-と-observer)・[設計: p3-observer](docs/architecture.md#p3-observer)）。
 
+git の履歴から種別ごとの行数とコミットごとの変化を数えて観測に記録するには、別の道具 [p3-gitstats](https://github.com/tamuto/p3/tree/main/tools/gitstats#readme)（`pnpx @infodb/p3-gitstats`）を使う（p3 が無くても表示だけはできる）。
+
 ## 文書
 
 | 読みたいこと | 文書 |

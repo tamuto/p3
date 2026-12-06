@@ -1,9 +1,9 @@
 # 公開の手順（@infodb/p3）
 
-P3 を npm に `@infodb/p3` として公開するときのチェックリスト。npm への公開とタグ付けは人が行う。
+P3 を npm に `@infodb/p3` として公開するときのチェックリスト。`tools/` の道具（`@infodb/p3-gitstats` など）は本体と別に公開する（[道具（tools/）の公開](#道具toolsの公開)。この文書のほかの節は本体だけのもの）。npm への公開とタグ付けは人が行う。
 CI は使わず、手元で確かめてから公開する。Docker のイメージ（Docker Hub の `tamuto/p3`）も同じ版で出す（6.）。
 
-リポジトリは pnpm workspace で、公開するのは入口のパッケージ `@infodb/p3`（`packages/p3`）の1つだけ。アプリ・機能・shared
+リポジトリは pnpm workspace で、本体として公開するのは入口のパッケージ `@infodb/p3`（`packages/p3`）の1つだけ。アプリ・機能・shared
 （`@infodb/p3-app`・`@infodb/p3-tasks`・`@infodb/p3-observer`・`@infodb/p3-shared`）は公開せず、ビルドして同梱する。ルートの `package.json`（`p3-workspace`）は開発用で公開しない。
 
 | | 開発（チェックアウト） | 公開する中身（`dist/package`） |
@@ -19,7 +19,7 @@ CI は使わず、手元で確かめてから公開する。Docker のイメー�
 
 | 版 `<版>` を出すとき | 対応するもの |
 | --- | --- |
-| Git | タグ `v<版>`（リリースのブランチをマージしたコミット。4 つの manifest の `version` が `<版>`） |
+| Git | タグ `v<版>`（リリースのブランチをマージしたコミット。ルートと `packages/*` の manifest の `version` が `<版>`） |
 | npm | `@infodb/p3@<版>`（そのコミットの `pnpm build` の後の `dist/package`） |
 | Docker Hub | `tamuto/p3:<版>` と `latest`（同じコミットの Dockerfile。中の p3 は npm に出すのと同じ tarball） |
 
@@ -108,7 +108,7 @@ lockfile で固定する）。npm に公開した版と同じ
 その時点の最新（同じメジャーのセキュリティリリースなど）を取って作る。Node の更新だけを取り込むときも、同じコミットから作り直して
 push する（公開済みのイメージ・起動中のコンテナは自動では変わらない）。
 
-- [ ] npm の公開（5.）と同じコミットにいる（`git describe --tags` が `v<版>`、作業ツリーに変更が無い）
+- [ ] npm の公開（5.）と同じコミットにいる（`git describe --tags --match 'v*'` が `v<版>`、作業ツリーに変更が無い。同じコミットに道具のタグ `p3-gitstats@<版>` などがあっても、本体のタグだけを見る）
 - [ ] スモークが全段 ok: `node scripts/verify-docker.mjs --image tamuto/p3:<版>`（DevContainer の中では `--work`・`--network-of auto`・
   `P3_CODEX_PATH_MAP`。[development.md](development.md#docker-のイメージ)）
 - [ ] ソケットを渡したコンテナ（root）で Codex のイメージを作れる: `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock tamuto/p3:<版> codex update`
@@ -125,6 +125,38 @@ docker buildx imagetools inspect tamuto/p3:$V                  # 動かす platf
 
 公開した後に、別の環境で `docker run --rm tamuto/p3:<版> --help` と、[導入ガイド](installation.md#docker-で動かすプロジェクトを跨ぐ-serve)
 の手順で起動して一覧が出ることを確かめる。Docker Hub の説明（Overview）は導入ガイドの「Docker で動かす」へのリンクにする。
+
+## 道具（tools/）の公開
+
+`tools/<名前>/` の道具（いまは `tools/gitstats` の `@infodb/p3-gitstats`）は、本体と別に、道具ごとの版で公開する（[開発ガイド: 道具（tools/）](development.md#道具tools)）。
+ビルドはせず、`tools/<名前>/` をそのまま `npm pack` / `npm publish` する（中身は manifest の `files` の `bin`・`src` と `README.md`・`package.json`）。npm への公開とタグ付けは人が行い、CI は使わない。
+
+| 版 `<版>` を出すとき | 対応するもの |
+| --- | --- |
+| リリースのブランチ | `release/p3-<名前>/<版>`（`tools/<名前>/package.json` の `version` だけを上げる。本体の版は変えない） |
+| Git | タグ `p3-<名前>@<版>`（リリースのブランチをマージしたコミット）。本体のタグ `v<版>` とは別 |
+| npm | `@infodb/p3-<名前>@<版>` |
+
+- [ ] リリースのブランチで、`tools/<名前>/package.json` の `version` を上げた（本体と `packages/*` の版は変えない）
+- [ ] `pnpm -s check` が通る（道具の lint・型検査・テストと、p3 本体を参照しないことの検査 `test/toolsBoundary.test.ts` を含む）
+- [ ] 配布物の中身と、チェックアウトの外で動くことを確かめた:
+
+```bash
+cd tools/gitstats && npm pack --dry-run          # 入るのが bin/・src/・README.md・package.json だけか（テスト・p3 本体のコードが入らない）
+npm pack --pack-destination /tmp                 # tarball を作り、チェックアウトの外の git のリポジトリで動かす
+cd "$(mktemp -d)" && git init -q && git commit -q --allow-empty -m init && pnpx /tmp/infodb-p3-gitstats-<版>.tgz
+```
+
+公開（人が行う）:
+
+```bash
+npm login                                        # @infodb のスコープに公開できるアカウント
+cd tools/gitstats && npm publish                 # publishConfig.access は public
+git tag p3-gitstats@<版> && git push origin p3-gitstats@<版>
+```
+
+公開した後に、別の環境で `pnpx @infodb/p3-gitstats --help` が動くことを確かめる（公開から1日は pnpm の既定では入らない。
+`npx @infodb/p3-gitstats` か `pnpm dlx --config.minimum-release-age=0 @infodb/p3-gitstats` で確かめる）。
 
 ## 履歴の確認（2026-10-11、0.1.0 の準備のとき）
 

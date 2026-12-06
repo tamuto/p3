@@ -929,6 +929,7 @@ CLI は `cli/main.ts`（入口: 引数の解釈・プロジェクトの決定・
 | `@infodb/p3-observer`（`packages/observer`） | 観測の項目キーと値（下の「p3-observer」） | shared |
 | `@infodb/p3-shared`（`packages/shared`） | 横断する処理。`src/node` は Node だけ（置き換え書き込み・ロック・採番・使い方の誤り・git の小物・動いている版）、`src/web` は画面 | なし |
 
+- `tools/` の道具（`@infodb/p3-gitstats` など）はこの構成の外で、別に公開し、どのパッケージも読まない（[docs/development.md「道具（tools/）」](development.md#道具tools)）
 - 機能の間は tasks → observer の一方向だけ（tasks が要望・タスクの操作のその場で観測のシステムの項目に値を書く。observer は tasks を読まない。下の「p3-observer」）。機能は入口・アプリを読まない
 - 機能の中の `shared` 層はその機能の型と検証。複数の機能が使う処理だけを `packages/shared` に置き、使い手のいない処理は置かない
 - パッケージの間はパッケージ名（`@infodb/p3-tasks/core/context.ts` のように、そのパッケージの `src` からのパス）で読み、相対パスで別の
