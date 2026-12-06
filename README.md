@@ -50,6 +50,7 @@ P3 を Docker のコンテナで動かすこともできる（[導入ガイド: 
 `p3 serve` は常に tasks と observer の両方を起動し、画面のナビゲーションで行き来する（[使い方: 製品](docs/how-to-use.md#製品tasks-と-observer)・[設計: p3-observer](docs/architecture.md#p3-observer)）。
 
 git の履歴から種別ごとの行数とコミットごとの変化を数えて観測に記録するには、別の道具 [p3-gitstats](https://github.com/tamuto/p3/tree/main/tools/gitstats#readme)（`pnpx @infodb/p3-gitstats`）を使う（p3 が無くても表示だけはできる）。
+PR を作らず AI が手元でマージまで進める開発フローを試すには、別の道具 [p3-flow](https://github.com/tamuto/p3/tree/main/tools/flow#readme)（`pnpx @infodb/p3-flow skill`。v0）を使う。
 
 ## 文書
 

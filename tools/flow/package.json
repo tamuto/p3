@@ -1,0 +1,38 @@
+{
+  "name": "@infodb/p3-flow",
+  "version": "0.1.0",
+  "description": "Reference implementation of an AI-driven development flow: the AI merges its work branch locally and records the merge commit (agent skill)",
+  "keywords": [
+    "git",
+    "workflow",
+    "ai",
+    "agent-skill",
+    "p3"
+  ],
+  "license": "MIT",
+  "author": "tamuto",
+  "homepage": "https://github.com/tamuto/p3/tree/main/tools/flow#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tamuto/p3.git",
+    "directory": "tools/flow"
+  },
+  "bugs": {
+    "url": "https://github.com/tamuto/p3/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "p3-flow": "bin/p3-flow.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "skills"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}
