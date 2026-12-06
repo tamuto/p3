@@ -263,11 +263,11 @@ URL と検索の値の宣言だけを置き、中身を機能の `web/` に書�
 
 ### 道具（tools/）
 
-`tools/<名前>/` は、`@infodb/p3` に同梱しない p3 ブランドの別の道具（いまは `tools/gitstats`）。`packages/` は同梱して配る部品、`tools/` は別に配る道具とフォルダで分ける。
+`tools/<名前>/` は、`@infodb/p3` に同梱しない p3 ブランドの別の道具（いまは `tools/gitstats`・`tools/flow`）。`packages/` は同梱して配る部品、`tools/` は別に配る道具とフォルダで分ける。
 
 - **p3 本体を参照しない**: `packages/` のコードを読まず（相対パスでも `@infodb/p3*` の名前でも）、manifest の依存にも書かない。p3 に書き込むのは、外から `p3` コマンドを呼ぶときだけで、p3 が無くても単独で動く（`test/toolsBoundary.test.ts`）
-- **既定は表示だけ**: p3 に書き込むのは `--record` を付けたときだけ（試しに動かしても何も変わらない）
-- **ビルドしない**: ソースは JavaScript（`.mjs`）で、そのまま配る。型は JSDoc で書き、`pnpm typecheck` が `tools/tsconfig.json` でも検査する。テストは `tools/<名前>/test/*.test.mjs`（ルートの `pnpm test` が動かす）
+- **書き込むのは明示したときだけ**: 既定は表示だけで、p3 に書き込むのは `--record` を付けたときだけ。プロジェクトにファイルを置く道具（`p3-flow skill` など）は、そのためのコマンドを動かしたときだけ置き、既にあるファイルは上書きしない（試しに動かしても何も変わらない・壊さない）
+- **ビルドしない**: ソースは JavaScript（`.mjs`）で、そのまま配る。道具が置く資材（AI 向けのスキルなど）は `skills/` に入れて一緒に配る。型は JSDoc で書き、`pnpm typecheck` が `tools/tsconfig.json` でも検査する。テストは `tools/<名前>/test/*.test.mjs`（ルートの `pnpm test` が動かす）
 - **版は道具ごと**: 本体の版とそろえない（`test/package.test.ts` の対象外）。manifest は `@infodb/p3-<名前>`・bin `p3-<名前>`・`README.md` を持つ。公開の手順は [docs/publishing.md](publishing.md#道具toolsの公開)
 - 道具を足すときは `tools/<名前>/` を置くだけで、workspace・lint・型検査・テスト・境界の検査の対象に入る
 

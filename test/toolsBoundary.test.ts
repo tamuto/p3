@@ -56,7 +56,7 @@ function violations(tool: string): string[] {
 
 describe("道具（tools/）", () => {
   it("道具がある（tools/ の下の全部を検査する）", () => {
-    expect(DIRS).toContain("gitstats");
+    expect(DIRS).toEqual(expect.arrayContaining(["flow", "gitstats"]));
   });
 
   it.each(DIRS)("%s は p3 本体と道具の外を参照しない", (tool) => {
@@ -76,14 +76,20 @@ describe("道具（tools/）", () => {
     expect(existsSync(join(TOOLS, tool, "README.md"))).toBe(true);
   });
 
-  it.each(DIRS)("%s の npm の tarball は道具のファイルだけで、チェックアウトの外の git のリポジトリで動く", (tool) => {
+  it.each(DIRS)("%s の npm の tarball は道具のファイル（bin・src・skills・README）だけで、チェックアウトの外の git のリポジトリで動く", (tool) => {
     const work = mkdtempSync(join(tmpdir(), `p3-tool-pack-${tool}-`));
     try {
       const out = execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", work], { cwd: join(TOOLS, tool), encoding: "utf8" });
       const [info] = JSON.parse(out) as { filename: string; files: { path: string }[] }[];
       const files = info.files.map((f) => f.path).sort();
-      expect(files.filter((f) => !/^(bin|src)\//.test(f) && !["README.md", "package.json"].includes(f)), "bin/・src/・README.md・package.json のほか").toEqual([]);
+      // 道具が置く資材（AI 向けのスキル）は skills/ に入れてよい
+      expect(files.filter((f) => !/^(bin|src|skills)\//.test(f) && !["README.md", "package.json"].includes(f)), "bin/・src/・skills/・README.md・package.json のほか").toEqual([]);
       expect(files).toContain(`bin/p3-${tool}.mjs`);
+      const skills = join(TOOLS, tool, "skills");
+      if (existsSync(skills)) {
+        const all = readdirSync(skills, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(join(TOOLS, tool), join(e.parentPath, e.name)));
+        expect(files, "skills/ の資材が全部入る").toEqual(expect.arrayContaining(all));
+      }
       execFileSync("tar", ["xzf", join(work, info.filename), "-C", work]);
       const pkg = join(work, "package");
       // 展開した中身に workspace の参照や p3 本体の読み込みが無い（上の検査と同じ規則）

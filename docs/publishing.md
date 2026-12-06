@@ -128,8 +128,8 @@ docker buildx imagetools inspect tamuto/p3:$V                  # 動かす platf
 
 ## 道具（tools/）の公開
 
-`tools/<名前>/` の道具（いまは `tools/gitstats` の `@infodb/p3-gitstats`）は、本体と別に、道具ごとの版で公開する（[開発ガイド: 道具（tools/）](development.md#道具tools)）。
-ビルドはせず、`tools/<名前>/` をそのまま `npm pack` / `npm publish` する（中身は manifest の `files` の `bin`・`src` と `README.md`・`package.json`）。npm への公開とタグ付けは人が行い、CI は使わない。
+`tools/<名前>/` の道具（いまは `@infodb/p3-gitstats`・`@infodb/p3-flow`）は、本体と別に、道具ごとの版で公開する（[開発ガイド: 道具（tools/）](development.md#道具tools)）。
+ビルドはせず、`tools/<名前>/` をそのまま `npm pack` / `npm publish` する（中身は manifest の `files` の `bin`・`src`（道具が置く資材があれば `skills`）と `README.md`・`package.json`）。npm への公開とタグ付けは人が行い、CI は使わない。
 
 | 版 `<版>` を出すとき | 対応するもの |
 | --- | --- |
@@ -142,7 +142,7 @@ docker buildx imagetools inspect tamuto/p3:$V                  # 動かす platf
 - [ ] 配布物の中身と、チェックアウトの外で動くことを確かめた:
 
 ```bash
-cd tools/gitstats && npm pack --dry-run          # 入るのが bin/・src/・README.md・package.json だけか（テスト・p3 本体のコードが入らない）
+cd tools/gitstats && npm pack --dry-run          # 入るのが bin/・src/・（あれば skills/）・README.md・package.json だけか（テスト・p3 本体のコードが入らない）
 npm pack --pack-destination /tmp                 # tarball を作り、チェックアウトの外の git のリポジトリで動かす
 cd "$(mktemp -d)" && git init -q && git commit -q --allow-empty -m init && pnpx /tmp/infodb-p3-gitstats-<版>.tgz
 ```
