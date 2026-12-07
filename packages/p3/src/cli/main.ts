@@ -137,7 +137,8 @@ async function main(argv: string[]): Promise<number> {
     const createOnly = (["name", "description", "instructions"] as const).filter((k) => o[k] !== undefined);
     if (createOnly.length) throw new UsageError(`join では ${createOnly.map((k) => `--${k}`).join("・")} は使えません（共有の定義は変えません。変えるなら p3 config set）`);
     if (args.length) throw new UsageError(`join は位置引数を取りません: ${args.join(" ")}（p3 join [--project <名前>] [--dir <フォルダ>] [--repo-name <名前>]）`);
-    console.log(await joinProject({ cwd, project: o.project, dir: o.dir, repoName: o["repo-name"], yes: o.yes }));
+    const r = await joinProject({ cwd, project: o.project, dir: o.dir, repoName: o["repo-name"], yes: o.yes, json: o.json });
+    out.result(r.data, () => r.text);
     return 0;
   }
 

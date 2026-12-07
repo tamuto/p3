@@ -17,6 +17,7 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
   guide                        AI エージェント向けの作業の手順（この CLI に同梱した版）を出す。プロジェクトを決めず、何も変えない
                                --json で schemaVersion・cliVersion（実行中の版）・entryVersion（入口の決まりの版）・guide（手順の全文）
   join                         既にあるプロジェクト（共有されたデータのフォルダ）に参加する。個人設定に登録するだけで、データ・リポジトリのファイルは変えない
+                               隣に同じ名前で並べたほかの参照先もまとめて登録する（登録済みは変えない。無いものは repo path を案内）
                                --project 名前 --dir フォルダ（既定はリポジトリのルートの .p3）--repo-name 参照先の名前（共有の定義にあるもの）--yes
   project [ls | add <名前> <フォルダ> | rm <名前>]  個人設定のプロジェクト
   config [set キー=値 ...]      設定の表示・変更（name description branchPattern instructions）

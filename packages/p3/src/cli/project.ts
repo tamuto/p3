@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { appendFile, copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -11,7 +11,7 @@ import { repoNameProblem } from "@infodb/p3-tasks/shared/repos.ts";
 import { DATA_DIR_NAME, findDataDir } from "@infodb/p3-tasks/core/store/locate.ts";
 import { ENTRY_VERSION } from "./guide.ts";
 import { loadUserConfig, PROJECT_NAME, setProjectNode, updateUserConfig, userConfigPath } from "@infodb/p3-tasks/core/userConfig.ts";
-import { repoRoot, resolvePath, UsageError } from "@infodb/p3-shared/node/usage.ts";
+import { git, repoRoot, resolvePath, UsageError } from "@infodb/p3-shared/node/usage.ts";
 import { splitList } from "@infodb/p3-tasks/features/settings/cli/projectSettings.ts";
 
 /** 入口: プロジェクトの初期設定（init）・参加（join）・登録（project）と AI 向けの入口（agents）。設定の変更と今の要望の判定は projectSettings.ts（tasks） */
@@ -180,9 +180,11 @@ export interface InitOptions {
 }
 
 /** 対話の問い（--yes・非対話なら既定値のまま）。使い終えたら close */
-function prompter(o: { yes?: boolean; prompt?: (q: string) => Promise<string> }) {
-  const interactive = !o.yes && (!!o.prompt || (process.stdin.isTTY && process.stdout.isTTY));
-  const rl = interactive && !o.prompt ? createInterface({ input: process.stdin, output: process.stdout }) : undefined;
+function prompter(o: { yes?: boolean; json?: boolean; prompt?: (q: string) => Promise<string> }) {
+  // --json のときは、問いを標準エラーに出す（標準出力は JSON だけ）
+  const screen = o.json ? process.stderr : process.stdout;
+  const interactive = !o.yes && (!!o.prompt || (process.stdin.isTTY && screen.isTTY));
+  const rl = interactive && !o.prompt ? createInterface({ input: process.stdin, output: screen }) : undefined;
   const question = o.prompt ?? (rl ? (q: string) => rl.question(q) : undefined);
   const ask = async (q: string, def: string) => {
     if (!question) return def;
@@ -266,7 +268,7 @@ export async function init(o: InitOptions): Promise<string> {
     await mkdir(join(dir, "requests"), { recursive: true });
     await writeProjectFile(join(dir, "project.yaml"), cfg);
     await writeRepoEntry(join(dir, "project.yaml"), refName, cfg.repos[0]);
-    await register(key, dir, refName, root);
+    await register(key, dir, { [refName]: root });
 
     const agentLines = await placeAgents(root, o.cwd, agents);
     const p3 = callFor(key, dir, root);
@@ -289,12 +291,19 @@ export async function init(o: InitOptions): Promise<string> {
   }
 }
 
-/** 最新の個人設定の上で、このプロジェクトの登録だけを書く（聞いている間にほかで変わっていても、ほかの登録・項目は消さない） */
-function register(key: string, dir: string, refName: string | undefined, root: string) {
-  return updateUserConfig((doc, now) => {
-    const prev = now.projects[key];
+/**
+ * 最新の個人設定の上で、このプロジェクトの登録だけを書く（聞いている間にほかで変わっていても、ほかの登録・項目は消さない）。
+ * 参照先は、まだ登録していないものだけを足す（登録済みのパスは変えない）。足したものを返し、何も変わらなければ書かない
+ */
+async function register(key: string, dir: string, found: Record<string, string>): Promise<Record<string, string>> {
+  const now = (await loadUserConfig()).projects[key];
+  if (now?.dir === dir && Object.keys(found).every((name) => now.repos[name] !== undefined)) return {};
+  return updateUserConfig((doc, cfg) => {
+    const prev = cfg.projects[key];
     if (prev && prev.dir !== dir) throw new UsageError(`プロジェクト名「${key}」は別のフォルダで登録済みです: ${prev.dir}`);
-    setProjectNode(doc, key, { dir, repos: refName ? { ...prev?.repos, [refName]: root } : (prev?.repos ?? {}) });
+    const fresh = Object.fromEntries(Object.entries(found).filter(([name]) => prev?.repos[name] === undefined));
+    setProjectNode(doc, key, { dir, repos: { ...fresh, ...prev?.repos } });
+    return fresh;
   });
 }
 
@@ -338,22 +347,38 @@ export interface JoinOptions {
   dir?: string;
   repoName?: string;
   yes?: boolean;
+  json?: boolean;
   prompt?: (question: string) => Promise<string>;
+}
+
+/** join の結果（--json と表で同じ内容） */
+export interface JoinResult {
+  project: string;
+  dataDir: string;
+  /** 今回このマシンに登録した参照先 */
+  added: { name: string; path: string }[];
+  /** まだ登録していない参照先と、登録するコマンド */
+  missing: { name: string; command: string }[];
+  /** 個人設定を変えなかった */
+  unchanged: boolean;
 }
 
 /**
  * p3 join。既にあるプロジェクト（ほかの人が作って共有したデータのフォルダ）に参加する。個人設定に
- * 「プロジェクト名 → フォルダ・このリポジトリのこのマシンのパス」を登録するだけで、共有の定義・データ・
+ * 「プロジェクト名 → フォルダ・参照先のこのマシンのパス」を登録するだけで、共有の定義・データ・
  * AI 向けのファイル（スキル・AGENTS.md / CLAUDE.md）は書かない。データのフォルダの既定と指定の仕方は init と同じ。
- *   - このリポジトリを登録する参照先: --repo-name（共有の定義にある名前）→ フォルダ名と同じ名前 → 参照先が1つならそれ。
- *     決まらなければ登録せず p3 repo path を案内する
- *   - 同じ名前で別のフォルダは断る。同じ名前・同じフォルダ・同じパスなら何もしない（成功）
+ *   - このリポジトリを登録する参照先: --repo-name（共有の定義にある名前）→ フォルダ名と同じ名前 → 参照先が1つならそれ
+ *   - ほかの参照先: このリポジトリ（git のメインの作業ツリー）の親フォルダの直下で、参照先と同じ名前の git のリポジトリのルートを登録する。
+ *     git 管理外で実行したときは探さない
+ *   - 登録済みの参照先のパスは変えない。見つからない参照先は登録せず、p3 repo path を案内する
+ *   - 同じ名前で別のフォルダは断る。足すものが無ければ個人設定を書かない（成功）
  */
-export async function joinProject(o: JoinOptions): Promise<string> {
+export async function joinProject(o: JoinOptions): Promise<{ data: JoinResult; text: string }> {
   const root = repoRoot(o.cwd);
+  const inGit = git(o.cwd, "rev-parse", "--git-common-dir") !== undefined;
   const { interactive, ask, close } = prompter(o);
   try {
-    if (interactive) console.log(`p3 のプロジェクトに参加します（リポジトリ: ${root}）\n（Enter で [ ] 内の既定値）\n`);
+    if (interactive) (o.json ? console.error : console.log)(`p3 のプロジェクトに参加します（リポジトリ: ${root}）\n（Enter で [ ] 内の既定値）\n`);
     const { key, dir } = await projectAndDir(o, root, ask, "参加するデータのフォルダ（相対パスは今いる場所から）");
     const shared = (await readSharedProject(dir)).repos;
     let refName: string | undefined;
@@ -366,25 +391,60 @@ export async function joinProject(o: JoinOptions): Promise<string> {
       const derived = slugifyName(basename(root));
       refName = (shared.find((r) => r.name === derived) ?? (shared.length === 1 ? shared[0] : undefined))?.name;
     }
-    const user = await loadUserConfig();
-    const prev = user.projects[key];
+    const prev = (await loadUserConfig()).projects[key];
     if (prev && prev.dir !== dir) throw new UsageError(`プロジェクト名「${key}」は別のフォルダで登録済みです: ${prev.dir}`);
-    if (prev && (!refName || prev.repos[refName] === root)) return `登録済みです: ${key} → ${dir}（変えていません）`;
-    await register(key, dir, refName, root);
+
+    const found: Record<string, string> = refName ? { [refName]: root } : {};
+    if (inGit) {
+      for (const r of shared) {
+        const near = join(dirname(root), r.name);
+        if (r.name !== refName && near !== root && isRepoRoot(near)) found[r.name] = near;
+      }
+    }
+    const added = await register(key, dir, found);
+    const now = (await loadUserConfig()).projects[key];
     const p3 = callFor(key, dir, root);
-    return [
-      `参加しました: ${key} → ${dir}`,
-      refName
-        ? `  参照先 ${refName}  ${root}`
-        : `  このリポジトリを参照先として登録していません。${p3} repo ls で名前を確かめ、${p3} repo path <名前> ${root} で登録してください`,
-      `  個人設定 ${userConfigPath()} に登録しました（データ・リポジトリのファイルは変えていません）`,
+    const data: JoinResult = {
+      project: key,
+      dataDir: dir,
+      added: Object.entries(added).map(([name, path]) => ({ name, path })),
+      missing: shared.filter((r) => now?.repos[r.name] === undefined).map((r) => ({ name: r.name, command: `${p3} repo path ${r.name} <パス>` })),
+      unchanged: !Object.keys(added).length && !!prev,
+    };
+    const w = Math.max(0, ...shared.map((r) => r.name.length));
+    const text = [
+      data.unchanged ? `登録済みです: ${key} → ${dir}（変えていません）` : `参加しました: ${key} → ${dir}`,
+      ...(data.added.length ? ["  登録した参照先:", ...data.added.map((a) => `    ${a.name.padEnd(w)}  ${a.path}`)] : []),
+      ...(data.missing.length
+        ? [
+            "  見つからなかった参照先（登録していません）:",
+            ...data.missing.map((m) => `    ${m.name.padEnd(w)}  → ${m.command}`),
+            inGit ? `    （${dirname(root)} に同じ名前で clone してから p3 join をやり直しても足せます）` : "",
+          ]
+        : []),
+      ...(!shared.length
+        ? ["  共有の定義に参照先が無いので、このリポジトリを参照先として登録していません"]
+        : !refName
+          ? [`  このリポジトリ（${root}）がどの参照先かは決められませんでした。${p3} repo ls で名前を確かめ、${p3} repo path <名前> ${root} で登録してください`]
+          : []),
+      data.unchanged ? "" : `  個人設定 ${userConfigPath()} に登録しました（データ・リポジトリのファイルは変えていません）`,
       "",
       ...(p3 === "p3" ? [] : [`※ データがこのリポジトリの .p3/ ではないので、p3 は ${p3} <コマンド> のようにプロジェクトを付けて呼びます`]),
       `次に: ${p3} request ls  /  ${p3} serve`,
-    ].join("\n");
+    ]
+      .filter((l, i, a) => l !== "" || (i > 0 && a[i - 1] !== ""))
+      .join("\n");
+    return { data, text };
   } finally {
     close();
   }
+}
+
+/** git のリポジトリ（作業ツリー）のルートか（ただのフォルダ・ほかのリポジトリの中のフォルダは違う） */
+function isRepoRoot(path: string): boolean {
+  if (!existsSync(path)) return false;
+  const top = git(path, "rev-parse", "--show-toplevel");
+  return !!top && realpathSync(top) === realpathSync(path);
 }
 
 /** p3 project [ls | add <名前> <フォルダ> | rm <名前>]: 個人設定のプロジェクトの一覧・登録・登録解除（データは消さない） */
