@@ -187,7 +187,7 @@ describe("実行（偽の app-server）", () => {
     const { ctx, dataDir } = await setup(codex("late", join(tempDir(), "c.log")));
     const r = await ctx.milestoneReview.start("v1");
     // 別の環境の人の明示中断と同じく、記録の上で先に終わりにする
-    await ctx.ws.milestoneReviews.withLock("v1", () => ctx.ws.milestoneReviews.finish("v1", r.id, { status: "cancelled", abandoned: { at: new Date().toISOString() } }));
+    await ctx.ws.milestoneReviews.finish("v1", r.id, { status: "cancelled", abandoned: { at: new Date().toISOString() } });
     const d = await ctx.milestoneReview.wait("v1", r.id);
     expect(d.run.status).toBe("cancelled");
     expect(d.result).toBeUndefined();

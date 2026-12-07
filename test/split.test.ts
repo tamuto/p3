@@ -155,11 +155,11 @@ describe("子の案の採用", () => {
     expect(ctx.ws.requests.list()).toHaveLength(1);
   });
 
-  it("同時に頼んでも子は1回だけ作る", async () => {
+  it("採用した後にもう一度頼んでも子を作り直さない", async () => {
     const { ctx, parent, run } = await setup(6);
     const r = await run();
-    const results = await Promise.allSettled([ctx.preflight.adopt(parent.id, r.id), ctx.preflight.adopt(parent.id, r.id)]);
-    expect(results.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+    await ctx.preflight.adopt(parent.id, r.id);
+    await expect(ctx.preflight.adopt(parent.id, r.id)).rejects.toThrow("既に採用済み");
     expect(ctx.ws.requests.list().filter((x) => x.parent === parent.id)).toHaveLength(2);
   });
 

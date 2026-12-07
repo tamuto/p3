@@ -9,8 +9,6 @@ import { appVersion } from "./appInfo.ts";
  */
 export const DATA_FORMAT = 1;
 export const PROJECT_FILE = "project.yaml";
-/** project.yaml の保存のロック（Workspace の設定の保存・参照先・品質基準と、形の版の記録で共有する） */
-export const PROJECT_LOCK = ".project.yaml.lock";
 
 /** データのフォルダの形の状態。recorded: 書いてある値（無い・読めなければ undefined）。effective: 判定に使う値（無い・読めなければ 1） */
 export interface DataFormatState {
@@ -91,7 +89,7 @@ function dataDirOf(path: string): string | undefined {
  * データのフォルダへの書き込みの前の判定（fsutil の書き込み・ロックと dataFs が呼ぶ。保護していない場所は undefined）。
  *   - データの形が自分より新しければ DataFormatNewerError（呼ぶ側はロック・一時ファイルも作らない）
  *   - dataFormat が無い・自分より小さく、読める値で、書く先が project.yaml とそのロックでなければ、先に記録が要る（stamp）。
- *     記録は fsutil がロックの中で stampedProjectText を書く。project.yaml 自身の保存は、それぞれの書き手が stampDataFormat で文書に書く
+ *     記録は fsutil が stampedProjectText を書く。project.yaml 自身の保存は、それぞれの書き手が stampDataFormat で文書に書く
  */
 export function checkDataWrite(path: string): { dataDir: string; stamp: boolean } | undefined {
   const dir = dataDirOf(path);
@@ -99,7 +97,7 @@ export function checkDataWrite(path: string): { dataDir: string; stamp: boolean 
   const st = readDataFormat(dir);
   if (!st.writable) throw new DataFormatNewerError(st.effective);
   const rel = relative(dir, resolve(path));
-  return { dataDir: dir, stamp: !st.unreadable && (st.recorded ?? 0) < DATA_FORMAT && rel !== PROJECT_FILE && rel !== PROJECT_LOCK };
+  return { dataDir: dir, stamp: !st.unreadable && (st.recorded ?? 0) < DATA_FORMAT && rel !== PROJECT_FILE };
 }
 
 /** project.yaml の中身に自分の形の版を書いた中身（書く必要が無い・壊れた YAML なら undefined。新しければ DataFormatNewerError） */

@@ -15,8 +15,8 @@ export class RepoAdminError extends Error {}
 /** 共有の定義のうち、変えてよい項目 */
 export type RepoPatch = Partial<Pick<RepoRef, "role" | "readFirst" | "writable" | "map">>;
 
-/** repos の1件を書く（設定の保存と同じロックの中で） */
-const writeEntry = (ws: Workspace, name: string, entry: RepoRef | null) => ws.lockProject(() => writeRepoEntry(join(ws.dataDir, "project.yaml"), name, entry));
+/** repos の1件を書く */
+const writeEntry = (ws: Workspace, name: string, entry: RepoRef | null) => writeRepoEntry(join(ws.dataDir, "project.yaml"), name, entry);
 
 function cleanMap(map: CodeMapEntry[]): CodeMapEntry[] {
   return map

@@ -1,9 +1,9 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import YAML from "yaml";
 import { isTheme, type Theme } from "../shared/types.ts";
-import { withFileLock, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
+import { writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
 
 /**
  * 個人設定（このマシン・この人だけのもの。共有しない）。
@@ -136,21 +136,16 @@ export async function inspectUserProjects(path = userConfigPath()): Promise<{ pr
 const asRecord = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 /**
- * 個人設定を書き換える。ロックの中で最新のファイルを読み、change で対象の項目だけを変えて、まとめて書く。
- * 別のプロセス（CLI・serve）が同時に別の項目を変えても、互いに消し合わない。コメントと、ここで扱わない項目は残す。
+ * 個人設定を書き換える。最新のファイルを読み、change で対象の項目だけを変えて、まとめて書く。コメントと、ここで扱わない項目は残す。
  * 壊れた YAML や読めないファイルは、書かずにエラーにする。change は今の内容（cfg）を見て、変えてよいか確かめてもよい。
  */
 export async function updateUserConfig<T>(change: (doc: YAML.Document, cfg: UserConfig) => T | Promise<T>, path = userConfigPath()): Promise<T> {
-  return withFileLock(
-    `${path}.lock`,
-    async () => {
-      const doc = parse(await readText(path), path);
-      const result = await change(doc, normalizeUserConfig(asRecord(doc.toJS())));
-      await writeFileAtomic(path, doc.toString({ lineWidth: 0 }));
-      return result;
-    },
-    { busyMessage: `個人設定の更新を待ちきれませんでした（別のプロセスが更新中です。${path}.lock が残っていれば消してください）` },
-  );
+  const doc = parse(await readText(path), path);
+  const result = await change(doc, normalizeUserConfig(asRecord(doc.toJS())));
+  // 初めて作るときは、フォルダを本人だけが読めるようにする
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  await writeFileAtomic(path, doc.toString({ lineWidth: 0 }));
+  return result;
 }
 
 /** プロジェクト1つの登録を書く（null で外す）。ほかのプロジェクトと項目は変えない */

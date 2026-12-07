@@ -4,7 +4,7 @@ import { join, resolve, sep } from "node:path";
 import type { ReleaseLocalResult, ReleaseLocalRun, ReleaseNote, ReleaseSource, SummaryMaterial } from "../../../shared/types.ts";
 import { MilestoneRunFiles } from "../../../core/milestoneRuns.ts";
 import { parseFrontmatter, stringifyFrontmatter } from "../../../core/store/frontmatter.ts";
-import { createExclusive, nowIso, withFileLock, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
+import { createExclusive, nowIso, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
 
 /**
  * <data>/release-notes/<マイルストーンID>.md   リリースノート（マイルストーンごとに1件）
@@ -12,8 +12,8 @@ import { createExclusive, nowIso, withFileLock, writeFileAtomic } from "@infodb/
  * frontmatter に出典（保存したときの材料: 要望・タスクの ID・タイトル・状態・変更の記録）と材料の hash、
  * 本文に公開する Markdown を書く。出力は本文だけ。要望やタスクが後で変わっても、保存した本文と出典は変えない。
  *
- * 編集の版はファイル全体の sha256。保存はプロセス間のロックの中で、ディスクの今のファイルの版と照らしてから原子的に書く
- * （rev を増やさない直接編集も見つけられる）。ロックを使わない外部のエディタとの完全な排他は保証しない。
+ * 編集の版はファイル全体の sha256。保存は、ディスクの今のファイルの版と照らしてから原子的に書く
+ * （rev を増やさない直接編集も見つけられる）。照らしてから書くまでの間に重なった書き込みとの排他は保証しない。
  * キャッシュは持たず、問い合わせのたびにディスクを読む（再読み込みは要らない）。
  */
 
@@ -63,10 +63,6 @@ export class ReleaseNoteStore {
     return p;
   }
 
-  private lock(milestone: string) {
-    return join(this.dir, `.${milestone}.lock`);
-  }
-
   /** ファイルがあるマイルストーン（読めないものも含む。ID の形でないファイルは除く） */
   async ids(): Promise<string[]> {
     const files = await readdir(this.dir).catch((e: NodeJS.ErrnoException) => {
@@ -111,47 +107,43 @@ export class ReleaseNoteStore {
   /** 新しく作る（既にあれば exists。読めないファイルがあっても上書きしない） */
   async create(milestone: string, input: NoteWrite, actor?: string): Promise<ReleaseNote> {
     const path = this.path(milestone);
-    return withFileLock(this.lock(milestone), async () => {
-      const now = nowIso();
-      const text = serialize({ milestone, ...input, createdAt: now, createdBy: actor, updatedAt: now, updatedBy: actor });
-      if (!(await createExclusive(path, text))) throw new ReleaseNoteError("exists", milestone, `リリースノートは既にあります: ${milestone}（直すときは版を付けて更新してください）`);
-      return parseNote(milestone, text, path);
-    });
+    const now = nowIso();
+    const text = serialize({ milestone, ...input, createdAt: now, createdBy: actor, updatedAt: now, updatedBy: actor });
+    if (!(await createExclusive(path, text))) throw new ReleaseNoteError("exists", milestone, `リリースノートは既にあります: ${milestone}（直すときは版を付けて更新してください）`);
+    return parseNote(milestone, text, path);
   }
 
   /**
-   * 更新する。expectedVersion は読んだときの版（必須）。ロックの中でディスクの今のファイルと照らし、違えば conflict で何も書かない。
+   * 更新する。expectedVersion は読んだときの版（必須）。ディスクの今のファイルと照らし、違えば conflict で何も書かない。
    * 作成の日時と作成者は残す
    */
   async update(milestone: string, input: Partial<NoteWrite>, expectedVersion: string, actor?: string): Promise<ReleaseNote> {
     const path = this.path(milestone);
-    return withFileLock(this.lock(milestone), async () => {
-      let raw: string;
-      try {
-        raw = await readFile(path, "utf8");
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new ReleaseNoteError("not_found", milestone, `リリースノートがありません（消されました）: ${milestone}`);
-        throw e;
-      }
-      const version = versionOf(raw);
-      if (version !== expectedVersion) {
-        throw new ReleaseNoteError("conflict", milestone, `${milestone} のリリースノートは読んだ後に変わっています（版が違います）。読み直してからやり直してください`, version);
-      }
-      const cur = parseNote(milestone, raw, path);
-      const text = serialize({
-        milestone,
-        title: input.title ?? cur.title,
-        body: input.body ?? cur.body,
-        sources: input.sources ?? cur.sources,
-        materialHash: "materialHash" in input ? input.materialHash : cur.materialHash,
-        createdAt: cur.createdAt,
-        createdBy: cur.createdBy,
-        updatedAt: nowIso(),
-        updatedBy: actor,
-      });
-      await writeFileAtomic(path, text);
-      return parseNote(milestone, text, path);
+    let raw: string;
+    try {
+      raw = await readFile(path, "utf8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new ReleaseNoteError("not_found", milestone, `リリースノートがありません（消されました）: ${milestone}`);
+      throw e;
+    }
+    const version = versionOf(raw);
+    if (version !== expectedVersion) {
+      throw new ReleaseNoteError("conflict", milestone, `${milestone} のリリースノートは読んだ後に変わっています（版が違います）。読み直してからやり直してください`, version);
+    }
+    const cur = parseNote(milestone, raw, path);
+    const text = serialize({
+      milestone,
+      title: input.title ?? cur.title,
+      body: input.body ?? cur.body,
+      sources: input.sources ?? cur.sources,
+      materialHash: "materialHash" in input ? input.materialHash : cur.materialHash,
+      createdAt: cur.createdAt,
+      createdBy: cur.createdBy,
+      updatedAt: nowIso(),
+      updatedBy: actor,
     });
+    await writeFileAtomic(path, text);
+    return parseNote(milestone, text, path);
   }
 }
 

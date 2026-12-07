@@ -158,7 +158,7 @@ export async function createTask(
 /**
  * タスクを変える。acceptance: 受け入れ基準・証拠への操作（shared/acceptance.ts。書く直前に読み直した今の値に当て、規則に合わなければ何も書かない）。
  * blockOp: 停止の操作。完了から戻したときは手戻りの履歴に1件足す（shared/reworkHistory.ts）。
- * files: 証拠のファイルを足す・外す（features/requirements/shared/evidenceFiles.ts）。足すものは全部確かめてから原本を置き、ロックの中で
+ * files: 証拠のファイルを足す・外す（features/requirements/shared/evidenceFiles.ts）。足すものは全部確かめてから原本を置き、
  * 今の一覧に当てる。保存できなければ置いた原本を消す（状態と一緒に変えるときも、半端に残さない）。外したものの原本は保存した後で消す
  */
 export async function updateTask(
@@ -170,7 +170,7 @@ export async function updateTask(
 ): Promise<TaskResult> {
   const col = ctx.ws.tasksOf(rid);
   const { acceptance, blockOp, files, ...rest } = patch;
-  // 証拠のファイル: 先に全部を確かめ（何も書かない）、原本を置く。一覧に載せるのはロックの中
+  // 証拠のファイル: 先に全部を確かめ（何も書かない）、原本を置く。一覧に載せるのはタスクの保存の中
   const store = ctx.ws.evidenceFiles;
   const checked = files?.add?.length ? store.check(files.add, opts.actor) : [];
   if (checked.length && "missing" in (await col.peek(tid))) throw new NotFoundError(`${rid}/${tid}`);
@@ -272,7 +272,7 @@ export async function createRequest(ctx: P3Context, input: Partial<Request> & { 
 
 /**
  * 要望を変える。対応済にするのは全タスクが完了のときだけ（requestStatus.ts）。
- * parent を含むなら親の付け替え（undefined で外す）を関係のロックの中で確かめてから書く（hierarchy.ts）
+ * parent を含むなら親の付け替え（undefined で外す）を確かめてから書く（hierarchy.ts）
  */
 export async function updateRequest(ctx: P3Context, rid: string, input: Partial<Request>, opts: WriteOpts = {}): Promise<RequestResult> {
   // 確認事項への回答は操作（saveClarifyAnswer）でだけ変える（値をそのまま書く道は持たない）

@@ -138,9 +138,7 @@ export function ChildDrafts({
           ? `${(e as Error).message}`
           : code === "drafts_changed"
             ? "確認したあとで子の案が変わりました。何も作っていません。内容を確かめて、もう一度確認してください"
-            : code === "hierarchy_busy"
-              ? "ほかの操作が要望の親子を変えています。何も作っていません。少し待ってもう一度押してください"
-              : (e as Error).message,
+            : (e as Error).message,
       );
       setConfirming(false);
       void api.run(request.id, runId).then((x) => runRef.current === runId && onChanged(x), () => undefined);

@@ -286,7 +286,7 @@ describe("マイルストーンの削除の保護と、消えたマイルスト�
 });
 
 describe("監視と再読み込み", () => {
-  it("ノートの作成・直接編集・削除を監視が知らせる（ロックのファイルは知らせない）", async () => {
+  it("ノートの作成・直接編集・削除を監視が知らせる（. で始まるファイルは知らせない）", async () => {
     const { ctx, add, dataDir } = await setup();
     await add("検索", "done", [{ status: "done", record: "r" }]);
     const events: ServerEvent[] = [];

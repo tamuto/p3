@@ -96,11 +96,11 @@ describe("足す・読む・外す", () => {
     expect(await files()).toEqual([later.evidenceFiles![0].id]);
   });
 
-  it("同時に足しても件数の上限を超えず、一覧と取り出せる原本が合う", async () => {
+  it("順に足しても件数の上限を超えず、一覧と取り出せる原本が合う", async () => {
     const { ctx, rid, tid, files } = await setup();
     const add = (i: number) => updateTask(ctx, rid, tid, { files: { add: Array.from({ length: 5 }, (_, j) => ({ data: Buffer.from(`${i}-${j}`), name: `${i}-${j}.txt` })) } }, { actor });
-    const results = await Promise.allSettled([0, 1, 2, 3, 4].map(add));
-    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(4);
+    for (const i of [0, 1, 2, 3]) await add(i);
+    await expect(add(4)).rejects.toThrow("件までです");
     await ctx.ws.tasksOf(rid).reload(tid);
     const list = ctx.ws.tasksOf(rid).require(tid).evidenceFiles!;
     expect(list).toHaveLength(20);

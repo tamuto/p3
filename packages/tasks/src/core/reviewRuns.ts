@@ -13,7 +13,7 @@ import { LocalResultError, LocalRunError } from "./localRun.ts";
  *
  *   - JSON は tmp に書いてから rename する。無いのは not_found、読めないのは broken（一覧からも隠さない）
  *   - 状態は running → completed / failed / cancelled の一方向。終わった run は変えない（finished で断る。遅れて届いた結果も取り込まない）
- *   - 同じ対象（キー）で実行中の run は1つだけ。確かめるのも変えるのもキーごとのロックの中
+ *   - 同じ対象（キー）で実行中の run は1つだけ。変える直前に読み直して確かめる
  *   - 実行しているプロセスが死んだと確かめられた run だけ自動で失敗（crashed）にする。分からない run は人が明示して中断する
  *   - 取消は、このプロセスの run なら止め、ほかのプロセスの run なら要求を run.json に書く（所有者が見つけて止める）
  */
@@ -100,7 +100,6 @@ export type RunEnd<R extends RunLike> = Partial<R> & { status: Exclude<RunLike["
 
 /** run の保存（キーは対象。マイルストーンの ID・<要望>/<タスク> など） */
 export interface RunStore<R extends RunLike, Res> {
-  withLock<T>(key: string, fn: () => Promise<T>): Promise<T>;
   runIds(key: string): Promise<string[]>;
   readRun(key: string, run: string): Promise<R>;
   /** 終わりにする（結果があれば書き終えてから）。終わっていれば finished で断る */
@@ -152,8 +151,8 @@ export class RunControl<R extends RunLike, Res> {
     return ownerState(r.owner, this.probe);
   }
 
-  /** 死んだと確かめられた所有者の run を失敗（crashed）にする（ロックの中で呼ぶ） */
-  async recoverLocked(key: string): Promise<void> {
+  /** 死んだと確かめられた所有者の run を失敗（crashed）にする */
+  async recoverDead(key: string): Promise<void> {
     for (const id of await this.store.runIds(key)) {
       const r = await this.store.readRun(key, id).catch(() => undefined);
       if (r?.status !== "running" || this.local.has(r.id)) continue;
@@ -164,9 +163,9 @@ export class RunControl<R extends RunLike, Res> {
     }
   }
 
-  /** 実行中の run（回復した後に残るもの。ロックの中で呼ぶ） */
-  async runningLocked(key: string): Promise<{ run: R; owner: { state: "local" } | OwnerState } | undefined> {
-    await this.recoverLocked(key);
+  /** 実行中の run（回復した後に残るもの） */
+  async findRunning(key: string): Promise<{ run: R; owner: { state: "local" } | OwnerState } | undefined> {
+    await this.recoverDead(key);
     for (const id of await this.store.runIds(key)) {
       const r = await this.store.readRun(key, id).catch(() => undefined);
       if (r?.status === "running") return { run: r, owner: this.ownerOf(r) };
@@ -181,7 +180,7 @@ export class RunControl<R extends RunLike, Res> {
    */
   async cancel(key: string, run: string, by: string | undefined, opts: { acknowledgeStopped?: boolean; abortLocal?: () => void; label: string }): Promise<{ run: R; requested: boolean }> {
     const isLocal = this.local.has(run);
-    const out = await this.store.withLock(key, async () => {
+    const out = await (async () => {
       const cur = await this.store.readRun(key, run);
       if (cur.status !== "running") throw new ReviewCancelRefused("finished", `${opts.label} は既に終わっています（${cur.status}）`);
       // 手元のエージェントの結果を待つ run: 待つのをやめる（成果物は残す）
@@ -205,7 +204,7 @@ export class RunControl<R extends RunLike, Res> {
       }
       const next = await this.store.updateRunning(key, run, (r) => ({ ...r, cancelRequested: { at: new Date().toISOString(), ...(by ? { by } : {}) } }));
       return { run: next, requested: true };
-    });
+    })();
     opts.abortLocal?.();
     this.onChange(key, out.run);
     return out;
@@ -215,26 +214,24 @@ export class RunControl<R extends RunLike, Res> {
   watch(key: string, run: string, log: readonly PreflightLogEntry[], abort: AbortController, pollMs = 1000): () => void {
     let flushed = 0;
     const timer = setInterval(() => {
-      void this.store
-        .withLock(key, async () => {
-          const cur = await this.store.readRun(key, run);
-          if (cur.status !== "running") return abort.abort(new Error("ended"));
-          if (cur.cancelRequested) abort.abort(new Error("cancelled"));
-          if (log.length !== flushed) {
-            flushed = log.length;
-            await this.store.updateRunning(key, run, (r) => ({ ...r, log: [...log] }));
-          }
-        })
-        .catch(() => undefined);
+      void (async () => {
+        const cur = await this.store.readRun(key, run);
+        if (cur.status !== "running") return abort.abort(new Error("ended"));
+        if (cur.cancelRequested) abort.abort(new Error("cancelled"));
+        if (log.length !== flushed) {
+          flushed = log.length;
+          await this.store.updateRunning(key, run, (r) => ({ ...r, log: [...log] }));
+        }
+      })().catch(() => undefined);
     }, pollMs);
     timer.unref?.();
     return () => clearInterval(timer);
   }
 
-  /** 終わりを書く（ロックの中で、まだ実行中かを確かめてから）。既に終わっていれば遅れて届いた結果を取り込まず、今の記録を返す */
+  /** 終わりを書く（まだ実行中かを確かめてから）。既に終わっていれば遅れて届いた結果を取り込まず、今の記録を返す */
   async end(key: string, run: string, end: RunEnd<R>, result?: Res): Promise<R> {
     try {
-      const fin = await this.store.withLock(key, () => this.store.finish(key, run, end, end.status === "completed" ? result : undefined));
+      const fin = await this.store.finish(key, run, end, end.status === "completed" ? result : undefined);
       this.onChange(key, fin);
       return fin;
     } catch (e) {
@@ -283,13 +280,11 @@ export class ReviewRunner<R extends RunLike, Res, Rec extends { run: R }> {
     this.control = new RunControl(store, this.local, opts.probe, (_k, r) => opts.emit(r));
   }
 
-  /** キーのロックの中で、実行中の run が無いことを確かめてから create を呼ぶ（あれば busy が返すエラーを投げ、何も作らない） */
-  begin(key: string, create: () => Promise<void>, busy: (b: { run: R; owner: { state: "local" } | OwnerState }) => Error): Promise<void> {
-    return this.store.withLock(key, async () => {
-      const b = await this.control.runningLocked(key);
-      if (b) throw busy(b);
-      await create();
-    });
+  /** 実行中の run が無いことを確かめてから create を呼ぶ（あれば busy が返すエラーを投げ、何も作らない） */
+  async begin(key: string, create: () => Promise<void>, busy: (b: { run: R; owner: { state: "local" } | OwnerState }) => Error): Promise<void> {
+    const b = await this.control.findRunning(key);
+    if (b) throw busy(b);
+    await create();
   }
 
   /** このプロセスで実行する（終わるのは waitLocal で待つ） */
@@ -328,12 +323,12 @@ export class ReviewRunner<R extends RunLike, Res, Rec extends { run: R }> {
   }
 
   /**
-   * 手元のエージェントの結果を取り込む（core/localRun.ts の complete。ロックの中で状態を確かめるので、取消と競っても終わりは一度だけ）。
+   * 手元のエージェントの結果を取り込む（core/localRun.ts の complete。状態を確かめてから終える）。
    * ingest が LocalResultError を投げたら何も確定せず、問題をログに残して投げ直す（同じ run でやり直せる）
    */
   async completeLocal(key: string, runId: string, ingest: (run: R) => Promise<{ result: Res; end?: Partial<R> }>): Promise<{ run: R; already: boolean }> {
     const label = `${key}/${runId}`;
-    const out = await this.store.withLock(key, async () => {
+    const out = await (async () => {
       const cur = await this.store.readRun(key, runId);
       if (cur.engine !== "local") throw new LocalRunError(`${label} は手元のエージェントの run ではありません（engine: ${cur.engine}）`);
       if (cur.status === "completed") return { run: cur, already: true };
@@ -348,7 +343,7 @@ export class ReviewRunner<R extends RunLike, Res, Rec extends { run: R }> {
         await this.store.updateRunning(key, runId, (r) => ({ ...r, log: [...r.log, ...e.problems.map((p) => ({ at, kind: "error" as const, text: `取り込めません: ${p}` }))] }));
         throw e;
       }
-    });
+    })();
     if (!out.already) this.opts.emit(out.run);
     return out;
   }
@@ -356,8 +351,8 @@ export class ReviewRunner<R extends RunLike, Res, Rec extends { run: R }> {
   /** 死んだ所有者の run を回復する（一覧・取得の前に） */
   async recover(key: string): Promise<void> {
     if (!(await this.store.hasHistory(key))) return;
-    // 自分より新しい形のデータでは回復を書かず、今の記録をそのまま見せる（ロックも作らない）
-    await this.store.withLock(key, () => this.control.recoverLocked(key)).catch((e: unknown) => {
+    // 自分より新しい形のデータでは回復を書かず、今の記録をそのまま見せる
+    await this.control.recoverDead(key).catch((e: unknown) => {
       if (!(e instanceof DataFormatNewerError)) throw e;
     });
   }

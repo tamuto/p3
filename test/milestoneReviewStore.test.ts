@@ -188,22 +188,6 @@ describe("履歴", () => {
     for (const bad of ["..", "MR-1", "../MR-20260101-000000-abcd"]) expect(() => store.runDir("v1", bad)).toThrow(ReviewStoreError);
   });
 
-  it("状態を変えるロックは1つずつ", async () => {
-    const { dataDir } = await setup();
-    const store = new MilestoneReviewStore(dataDir);
-    const order: string[] = [];
-    await Promise.all(
-      [1, 2, 3].map((n) =>
-        store.withLock("v1", async () => {
-          order.push(`in${n}`);
-          await new Promise((r) => setTimeout(r, 20));
-          order.push(`out${n}`);
-        }),
-      ),
-    );
-    for (let i = 0; i < order.length; i += 2) expect(order[i + 1]).toBe(order[i].replace("in", "out"));
-  });
-
   it("履歴のあるマイルストーンは消せず ID も変えられない。project.yaml から消えた履歴も孤立として一覧できる", async () => {
     const { ctx, dataDir } = await setup();
     const store = new MilestoneReviewStore(dataDir);

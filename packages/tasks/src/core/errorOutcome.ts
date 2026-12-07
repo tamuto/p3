@@ -62,9 +62,9 @@ export function errorOutcome(e: unknown): ErrorOutcome | undefined {
   if (e instanceof GenerationRejected) return { exit: 1, cli: e.message, ...coded(e.code === "running" ? 409 : 400, e.code) };
   if (e instanceof CompletionRejected) return { ...coded(409, e.code, { plan: e.plan }) };
   if (e instanceof HierarchyError) {
-    // 子の表示順を読んだ後に子の集合が変わった・ロックを取れない → 3（読み直してやり直す）
+    // 子の表示順を読んだ後に子の集合が変わった → 3（読み直してやり直す）
     const changedSet = e.code === "child_order_invalid" && (e.detail.reason === "not_child" || e.detail.reason === "missing");
-    return { exit: e.code === "hierarchy_busy" || changedSet ? 3 : 1, cli: e.message, ...coded(409, e.code, { ...e.detail }) };
+    return { exit: changedSet ? 3 : 1, cli: e.message, ...coded(409, e.code, { ...e.detail }) };
   }
   if (e instanceof ReviewRejected) {
     const exit = e.code === "unknown_milestone" ? 2 : e.code === "running" ? 3 : 1;

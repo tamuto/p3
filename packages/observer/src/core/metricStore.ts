@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { protectDataDir } from "@infodb/p3-shared/node/dataFormat.ts";
-import { dataFs, createExclusive, nowIso, withFileLock, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
+import { dataFs, createExclusive, nowIso, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
 import { byNewest, cardOf, checkKeyInput, checkValueInput, keyProblem, SYSTEM_KEYS, SYSTEM_PREFIX, systemKey, type KeySummary, type MetricKey, type MetricValue, type Problem, type SystemKey } from "../shared/metric.ts";
 import type { MilestoneNames } from "../shared/status.ts";
 
@@ -10,8 +10,7 @@ import type { MilestoneNames } from "../shared/status.ts";
  * （以前の観測の observer/definitions などは読まない・消さない）。
  *   keys/<キー>.json    利用者が登録した項目キー（システムの項目は SYSTEM_KEYS で、ファイルを持たない）
  *   values/<キー>.json  その項目の値の全部（{ format, key, seq, values }。seq は振った最後の番号）
- * 書き込みは observer/metrics/.lock の中で、読み直した値に当てる（キーの変更・削除と値の追加が重なっても、値のあるキーを消す・形を変えることは起きない）。
- * ロックは同じマシンのプロセスの間だけで、複数のマシンでの同時の更新は項目キーの版の照合だけに頼る。
+ * 書き込みは、読み直した値に当てる。同時の更新は項目キーの版の照合だけに頼る。
  */
 const FORMAT = 1;
 
@@ -64,7 +63,6 @@ export class MetricStore {
   }
   private keyPath = (key: string) => join(this.dir, "keys", `${key}.json`);
   private valuesPath = (key: string) => join(this.dir, "values", `${key}.json`);
-  private lock = <T>(fn: () => Promise<T>) => withFileLock(join(this.dir, ".lock"), fn);
 
   /** 項目キーの一覧（システムの項目は値が無くても出す）・値に付いたマイルストーン（絞り込みの選択肢）・読めないファイル */
   async list(milestone?: string): Promise<{ keys: KeySummary[]; milestones: string[]; unreadable: { file: string; reason: string }[] }> {
@@ -103,80 +101,68 @@ export class MetricStore {
   async createKey(input: Record<string, unknown>, actor: string): Promise<MetricKey> {
     const { value, problems } = checkKeyInput(input, true);
     if (!value) throw new MetricError("invalid", "項目キーを登録できません", problems);
-    return this.lock(async () => {
-      const at = nowIso();
-      const k: MetricKey = { ...value, rev: 1, createdAt: at, createdBy: actor, updatedAt: at, updatedBy: actor };
-      if (!(await createExclusive(this.keyPath(k.key), json({ format: FORMAT, ...k })))) {
-        throw new MetricError("invalid", `項目キー ${k.key} はもうあります`, [{ path: "key", message: "同じ項目キーがもうあります" }]);
-      }
-      return k;
-    });
+    const at = nowIso();
+    const k: MetricKey = { ...value, rev: 1, createdAt: at, createdBy: actor, updatedAt: at, updatedBy: actor };
+    if (!(await createExclusive(this.keyPath(k.key), json({ format: FORMAT, ...k })))) {
+      throw new MetricError("invalid", `項目キー ${k.key} はもうあります`, [{ path: "key", message: "同じ項目キーがもうあります" }]);
+    }
+    return k;
   }
 
   /** 変える（rev は読んだときの版。違えば競合で今の定義を返す）。値があるあいだは値の形を変えられない。direction を省くと今の向きのまま */
   async updateKey(key: string, rev: number, input: Record<string, unknown>, actor: string): Promise<MetricKey> {
     this.checkUserKey(key, "変えられません");
-    return this.lock(async () => {
-      const cur = await this.requireKey(key);
-      if (cur.rev !== rev) throw new MetricError("conflict", `項目キー ${key} はほかで変わりました（今の版 ${cur.rev}）。読み直してやり直してください`, [], cur);
-      const { value, problems } = checkKeyInput({ direction: cur.direction, ...input, key }, false);
-      if (!value) throw new MetricError("invalid", "項目キーを変えられません", problems);
-      if (value.type !== cur.type && (await this.readValues(key)).values.length) {
-        throw new MetricError("in_use", `項目キー ${key} には値があるので、値の形を変えられません（先に値を消す）`, [{ path: "type", message: "値があるあいだは変えられません" }]);
-      }
-      const next: MetricKey = { ...value, key, rev: cur.rev + 1, createdAt: cur.createdAt, createdBy: cur.createdBy, updatedAt: nowIso(), updatedBy: actor };
-      await writeFileAtomic(this.keyPath(key), json({ format: FORMAT, ...next }));
-      return next;
-    });
+    const cur = await this.requireKey(key);
+    if (cur.rev !== rev) throw new MetricError("conflict", `項目キー ${key} はほかで変わりました（今の版 ${cur.rev}）。読み直してやり直してください`, [], cur);
+    const { value, problems } = checkKeyInput({ direction: cur.direction, ...input, key }, false);
+    if (!value) throw new MetricError("invalid", "項目キーを変えられません", problems);
+    if (value.type !== cur.type && (await this.readValues(key)).values.length) {
+      throw new MetricError("in_use", `項目キー ${key} には値があるので、値の形を変えられません（先に値を消す）`, [{ path: "type", message: "値があるあいだは変えられません" }]);
+    }
+    const next: MetricKey = { ...value, key, rev: cur.rev + 1, createdAt: cur.createdAt, createdBy: cur.createdBy, updatedAt: nowIso(), updatedBy: actor };
+    await writeFileAtomic(this.keyPath(key), json({ format: FORMAT, ...next }));
+    return next;
   }
 
   /** 消す。値があれば断る（先に値を消す） */
   async deleteKey(key: string, rev: number): Promise<void> {
     this.checkUserKey(key, "消せません");
-    await this.lock(async () => {
-      const cur = await this.requireKey(key);
-      if (cur.rev !== rev) throw new MetricError("conflict", `項目キー ${key} はほかで変わりました（今の版 ${cur.rev}）。読み直してやり直してください`, [], cur);
-      const n = (await this.readValues(key)).values.length;
-      if (n) throw new MetricError("in_use", `項目キー ${key} には値が ${n} 件あるので消せません（先に値を消す）`);
-      await dataFs.unlink(this.keyPath(key));
-      await dataFs.unlink(this.valuesPath(key)).catch(() => {});
-    });
+    const cur = await this.requireKey(key);
+    if (cur.rev !== rev) throw new MetricError("conflict", `項目キー ${key} はほかで変わりました（今の版 ${cur.rev}）。読み直してやり直してください`, [], cur);
+    const n = (await this.readValues(key)).values.length;
+    if (n) throw new MetricError("in_use", `項目キー ${key} には値が ${n} 件あるので消せません（先に値を消す）`);
+    await dataFs.unlink(this.keyPath(key));
+    await dataFs.unlink(this.valuesPath(key)).catch(() => {});
   }
 
   /** 利用者の値を足す（システムの項目には足せない） */
   async addValue(key: string, input: Record<string, unknown>, actor: string): Promise<MetricValue> {
     this.checkUserKey(key, "値を手で足せません");
-    return this.lock(async () => {
-      const k = await this.requireKey(key);
-      const { value, problems } = checkValueInput(k.type, input, nowIso());
-      if (!value) throw new MetricError("invalid", `項目キー ${key} に値を足せません`, problems);
-      return this.append(key, value, actor);
-    });
+    const k = await this.requireKey(key);
+    const { value, problems } = checkValueInput(k.type, input, nowIso());
+    if (!value) throw new MetricError("invalid", `項目キー ${key} に値を足せません`, problems);
+    return this.append(key, value, actor);
   }
 
   /** 利用者の値を消す（システムの値は消せない） */
   async deleteValue(key: string, id: string): Promise<void> {
     this.checkUserKey(key, "値を手で消せません");
-    await this.lock(async () => {
-      await this.requireKey(key);
-      const f = await this.readValues(key);
-      if (!f.values.some((v) => v.id === id)) throw new MetricError("not_found", `項目キー ${key} に値 ${id} はありません`);
-      await writeFileAtomic(this.valuesPath(key), json({ ...f, values: f.values.filter((v) => v.id !== id) }));
-    });
+    await this.requireKey(key);
+    const f = await this.readValues(key);
+    if (!f.values.some((v) => v.id === id)) throw new MetricError("not_found", `項目キー ${key} に値 ${id} はありません`);
+    await writeFileAtomic(this.valuesPath(key), json({ ...f, values: f.values.filter((v) => v.id !== id) }));
   }
 
   /**
-   * システムの値を記録する（tasks の操作のその場で呼ぶ）。once のときは、同じ対象の値が既にあれば記録しない（重なりの確かめと追加を同じロックの中で行う）。
+   * システムの値を記録する（tasks の操作のその場で呼ぶ）。once のときは、同じ対象の値が既にあれば記録しない。
    * 記録しなかったら undefined
    */
   async recordSystem(key: SystemKey, v: { value: number; target: string; milestone?: string; by?: string; at?: string }, opts: { once?: boolean } = {}): Promise<MetricValue | undefined> {
     const k = systemKey(key);
     if (!k) throw new MetricError("not_found", `システムの項目 ${key} はありません`);
-    return this.lock(async () => {
-      if (opts.once && (await this.readValues(key)).values.some((x) => x.target === v.target)) return undefined;
-      const at = v.at ?? nowIso();
-      return this.append(key, { at, value: v.value, target: v.target, ...(v.milestone ? { milestone: v.milestone } : {}) }, v.by ?? "p3");
-    });
+    if (opts.once && (await this.readValues(key)).values.some((x) => x.target === v.target)) return undefined;
+    const at = v.at ?? nowIso();
+    return this.append(key, { at, value: v.value, target: v.target, ...(v.milestone ? { milestone: v.milestone } : {}) }, v.by ?? "p3");
   }
 
   private async append(key: string, value: Omit<MetricValue, "id" | "by" | "recordedAt">, by: string): Promise<MetricValue> {

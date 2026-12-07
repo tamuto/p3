@@ -8,8 +8,8 @@ import { milestoneVersionProblems } from "../../shared/milestoneOrder.ts";
 import { qualityPlain, type QualityConfig } from "../../features/quality/shared/quality.ts";
 import type { Milestone, ProjectConfig, ReleaseLocalResult, ReleaseLocalRun, Request, ServerEvent, SummaryMaterial, Task } from "../../shared/types.ts";
 import { fileLayout, folderLayout, MarkdownCollection, NotFoundError, type PreparedLoad } from "./collection.ts";
-import { newRequestId, withFileLock } from "@infodb/p3-shared/node/fsutil.ts";
-import { PROJECT_LOCK, protectDataDir } from "@infodb/p3-shared/node/dataFormat.ts";
+import { newRequestId } from "@infodb/p3-shared/node/fsutil.ts";
+import { protectDataDir } from "@infodb/p3-shared/node/dataFormat.ts";
 import { normalizeProject, normalizeRequest, normalizeTaskIn, REQUEST_KEY_ORDER, REQUEST_DERIVED, requestKeepRaw, TASK_DERIVED, TASK_KEY_ORDER, taskKeepRaw } from "./normalize.ts";
 import { AttachmentStore } from "./attachments.ts";
 import { EvidenceFileStore } from "./evidenceFiles.ts";
@@ -147,8 +147,6 @@ export class Workspace {
       derived: REQUEST_DERIVED,
       keepRaw: requestKeepRaw,
       beforeWrite: stampRequest,
-      // 要望ごとのロック（タスクと同じ。要望のフォルダの外に置くので、アーカイブで一緒に動かない）
-      lock: (id) => (id ? this.requestLock(id) : undefined),
     });
     this.preflight = new PreflightStore(this.requestsDir);
     this.notes = new NoteStore(this.requestsDir);
@@ -161,14 +159,6 @@ export class Workspace {
 
   get requestsDir() {
     return join(this.dataDir, "requests");
-  }
-
-  /**
-   * 要望とそのタスクの保存のロック（requests/.locks/<要望ID>.lock）。読み直してから書く・移すまでを、別のプロセスと1つずつにする。
-   * ロックの順: 親子の操作のロック（.hierarchy.lock）→ この要望のロック。このロックの中で別の要望・タスクのロックは取らない
-   */
-  requestLock(rid: string): string {
-    return join(this.requestsDir, ".locks", `${rid}.lock`);
   }
 
   /** このマシンのパスを変えた（個人設定に書いた後に呼ぶ） */
@@ -279,7 +269,6 @@ export class Workspace {
         derived: TASK_DERIVED,
         keepRaw: taskKeepRaw,
         beforeWrite: (prev, next) => stampStatus(prev, next),
-        lock: () => this.requestLock(requestId),
       });
       this.taskCollections.set(requestId, col);
     }
@@ -324,8 +313,8 @@ export class Workspace {
   }
 
   /**
-   * プロジェクト設定を更新して project.yaml に書く（コメントは残す）。別のプロセス（CLI・serve）の保存とはロックで1つずつにし、
-   * ロックの中で最新のファイルを読んでから、patch の項目だけを重ねる。
+   * プロジェクト設定を更新して project.yaml に書く（コメントは残す）。
+   * 最新のファイルを読んでから、patch の項目だけを重ねる。
    *
    *   - preflight は項目ごとに重ねる
    *   - milestones の各項目で purpose / goals のキーが無ければ、同じ ID の今の値を残す（目的を知らない古い画面・API の保存で落とさない）。
@@ -341,26 +330,19 @@ export class Workspace {
   }
 
   /**
-   * 品質基準を、ロックの中で読み直した最新の値から作り直して書く（project.yaml の quality だけ。置き換えで書く）。make が投げたら何も書かない
+   * 品質基準を、読み直した最新の値から作り直して書く（project.yaml の quality だけ。置き換えで書く）。make が投げたら何も書かない
    */
   async writeQuality(make: (cur: ProjectConfig) => QualityConfig): Promise<ProjectConfig> {
     const path = join(this.dataDir, "project.yaml");
-    await this.lockProject(async () => {
-      await this.loadProject();
-      await writeQualityFile(path, qualityPlain(make(this.project)));
-      await this.loadProject();
-    });
+    await this.loadProject();
+    await writeQualityFile(path, qualityPlain(make(this.project)));
+    await this.loadProject();
     this.emit({ type: "changed", kind: "project" });
     return this.project;
   }
 
-  /** project.yaml を読み直して書くまでを、別のプロセス（CLI・serve）の保存と1つずつにする（設定・品質基準・参照先・形の版の記録で共有） */
-  lockProject<T>(fn: () => Promise<T>): Promise<T> {
-    return withFileLock(join(this.dataDir, PROJECT_LOCK), fn, { busyMessage: "project.yaml を保存できませんでした（別のプロセスが保存中です。少し待ってやり直してください）" });
-  }
-
   /**
-   * マイルストーンを、ロックの中で読んだ最新の並びから作り直して書く（CLI の milestone の操作。指定した項目のほかを巻き戻さない）。
+   * マイルストーンを、読み直した最新の並びから作り直して書く（CLI の milestone の操作。指定した項目のほかを巻き戻さない）。
    * fn が投げたら何も書かない
    */
   async updateMilestones(fn: (cur: readonly Milestone[]) => Milestone[], opts: MilestoneSaveOpts = {}): Promise<ProjectConfig> {
@@ -369,17 +351,15 @@ export class Workspace {
 
   private async writeProject(make: (cur: ProjectConfig) => ProjectConfig, opts: MilestoneSaveOpts): Promise<ProjectConfig> {
     const path = join(this.dataDir, "project.yaml");
-    await this.lockProject(async () => {
-      await this.loadProject();
-      const now = milestonesVersion(this.project.milestones);
-      if (opts.milestonesVersion !== undefined && opts.milestonesVersion !== now) throw new MilestonesConflictError(opts.milestonesVersion, now);
-      const next = make(this.project);
-      next.milestones = next.milestones.map((m) => tidyMilestoneGoals(m));
-      const problems = [...milestoneVersionProblems(next.milestones), ...next.milestones.flatMap((m) => milestoneGoalProblems(m))];
-      if (problems.length) throw new ProjectInputError(problems.join(" / "));
-      await writeProjectFile(path, next);
-      await this.loadProject();
-    });
+    await this.loadProject();
+    const now = milestonesVersion(this.project.milestones);
+    if (opts.milestonesVersion !== undefined && opts.milestonesVersion !== now) throw new MilestonesConflictError(opts.milestonesVersion, now);
+    const next = make(this.project);
+    next.milestones = next.milestones.map((m) => tidyMilestoneGoals(m));
+    const problems = [...milestoneVersionProblems(next.milestones), ...next.milestones.flatMap((m) => milestoneGoalProblems(m))];
+    if (problems.length) throw new ProjectInputError(problems.join(" / "));
+    await writeProjectFile(path, next);
+    await this.loadProject();
     this.emit({ type: "changed", kind: "project" });
     return this.project;
   }
@@ -439,12 +419,12 @@ export class Workspace {
     for (const l of this.pathListeners) l(rel);
     const [top, rid, kind, file] = rel.split(/[\\/]/);
     if (top === MILESTONE_REVIEWS_DIR) {
-      // レビューの履歴（ほかのプロセスの実行・取消）。ロックのフォルダ .locks は除く
+      // レビューの履歴（ほかのプロセスの実行・取消）。. で始まるもの（以前のロックのフォルダなど）は除く
       if (rid && !rid.startsWith(".")) this.emit({ type: "milestone-review", milestone: rid });
       return;
     }
     if (top === RELEASE_NOTES_DIR) {
-      // リリースノートの作成・更新・削除（ロックのファイル .<ID>.lock は除く）
+      // リリースノートの作成・更新・削除（. で始まるもの（以前のロックのファイルなど）は除く）
       if (rid?.endsWith(".md") && !rid.startsWith(".") && kind === undefined) this.emit({ type: "changed", kind: "release-note", milestone: rid.slice(0, -3) });
       return;
     }
