@@ -22,7 +22,7 @@ const forbidden: Summarizer = {
 };
 
 async function setup() {
-  const repo = await makeRepo({ milestones: [{ id: "v1", title: "最初のリリース", purpose: "検索を速くする" }, { id: "v2", title: "次" }] });
+  const repo = await makeRepo({ milestones: [{ id: "v1", version: "v1", title: "最初のリリース", purpose: "検索を速くする" }, { id: "v2", version: "v2", title: "次" }] });
   const ctx = await openTestProject(repo.dataDir, undefined, { summarizer: forbidden });
   const a = await newRequest(ctx, { title: "検索", status: "done", milestone: "v1", body: "要望の本文: 社外秘のメモ" });
   await newTask(ctx, a.id, { title: "索引を作る", status: "done", record: "検索の索引を足した。応答が速くなった", body: "タスクの本文: 作業の手順" });
@@ -162,7 +162,7 @@ describe("手元のエージェントのリリースノートの要約", () => {
     const prep = p3(["release-notes", "generate", "v1", "--prepare", "--json"]);
     expect(prep.code, prep.err).toBe(0);
     const p = prep.json();
-    expect(p).toMatchObject({ milestone: "v1", status: "running", engine: "local" });
+    expect(p).toMatchObject({ version: "v1", status: "running", engine: "local" });
     writeFileSync(p.outputs[0], "x");
     expect(p3(["release-notes", "generate", "v1", "--complete", "--run", p.run, "--json"]).json()).toMatchObject({ code: "invalid_result", run: p.run });
 

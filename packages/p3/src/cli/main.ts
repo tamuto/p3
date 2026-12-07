@@ -17,6 +17,7 @@ import { agentsText, diagnoseAgents } from "./agentsStatus.ts";
 import { readsOnly } from "@infodb/p3-tasks/cli/readOnly.ts";
 import { checkRepeatedRepo, parse } from "@infodb/p3-tasks/cli/args.ts";
 import { Output } from "@infodb/p3-tasks/cli/output.ts";
+import { milestoneNamesAt } from "@infodb/p3-tasks/core/milestones.ts";
 import { observerCommand, observerNeedsProject, observerWrites, type ObserverResult } from "@infodb/p3-observer/cli/observerCli.ts";
 import { resolveActor } from "@infodb/p3-tasks/features/settings/cli/projectSettings.ts";
 import { PRODUCTS_OPTION_REMOVED } from "@infodb/p3-app/core/products.ts";
@@ -216,7 +217,7 @@ async function main(argv: string[]): Promise<number> {
   // 観測の項目キーと値。決めたプロジェクトのデータのフォルダの observer/metrics/ だけを読み書きする（tasks のデータは開かない）
   if (cmd === "observer") {
     const r = await observerCommand(args, {
-      target: { dataDir: target.dataDir },
+      target: { dataDir: target.dataDir, milestones: await milestoneNamesAt(target.dataDir) },
       actor: resolveActor(o.actor ?? process.env.P3_ACTOR, cwd),
       name: o.name,
       type: o.type,

@@ -3,7 +3,7 @@ import type { P3Context } from "../../../core/context.ts";
 import { extractMaterial } from "./material.ts";
 import type { SummaryEngine } from "./generate.ts";
 import { checkMilestoneId, ReleaseNoteError } from "./store.ts";
-import { compareMilestoneIds, sortMilestones } from "../../../shared/milestoneOrder.ts";
+import { compareMilestoneIds, milestoneLabel, sortMilestones } from "../../../shared/milestoneOrder.ts";
 import { completionPlanOf } from "./completeRequests.ts";
 
 /**
@@ -31,13 +31,13 @@ export async function releaseOverview(ctx: P3Context): Promise<{ milestones: Rel
   const known = sortMilestones(ws.project.milestones);
   const orphans = ids.filter((id) => !known.some((m) => m.id === id)).sort(compareMilestoneIds);
   const milestones: ReleaseNoteSummary[] = [
-    ...(await Promise.all(known.map(async (m) => ({ milestone: m.id, title: m.title, due: m.due, done: m.done, known: true, requests: count(m.id), note: await noteState(m.id) })))),
-    ...(await Promise.all(orphans.map(async (id) => ({ milestone: id, title: id, known: false, requests: count(id), note: await noteState(id) })))),
+    ...(await Promise.all(known.map(async (m) => ({ milestone: m.id, version: m.version, title: m.title, due: m.due, done: m.done, known: true, requests: count(m.id), note: await noteState(m.id) })))),
+    ...(await Promise.all(orphans.map(async (id) => ({ milestone: id, version: milestoneLabel([], id), title: milestoneLabel([], id), known: false, requests: count(id), note: await noteState(id) })))),
   ];
   const warnings: ReleaseWarning[] = orphans.map((id) => ({
     code: "unknown_milestone",
     target: id,
-    message: `リリースノート ${id} のマイルストーンが project.yaml にありません（読めます。マイルストーンを足し直すか、不要ならファイルを消してください）`,
+    message: `リリースノート ${milestoneLabel([], id)} のマイルストーンが project.yaml にありません（読めます。マイルストーンを足し直すか、不要ならファイルを消してください）`,
   }));
   return { milestones, warnings };
 }
@@ -47,7 +47,7 @@ export async function releaseMaterial(ctx: P3Context, mid: string): Promise<Rele
   checkMilestoneId(mid);
   const material = await extractMaterial(ctx.ws.dataDir, mid);
   if (!material.milestone.known && !(await ctx.ws.releaseNotes.ids()).includes(mid)) {
-    throw new ReleaseNoteError("not_found", mid, `マイルストーンがありません: ${mid}`);
+    throw new ReleaseNoteError("not_found", mid, `マイルストーンがありません: ${milestoneLabel([], mid)}`);
   }
   return material;
 }

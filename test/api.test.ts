@@ -1,9 +1,11 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { apiRoutes } from "../packages/tasks/src/server/api/routes.ts";
 import { makeProject, newRequest, newTask } from "./helpers.ts";
 
-async function setup() {
-  const p = await makeProject();
+async function setup(config: Parameters<typeof makeProject>[0] = {}) {
+  const p = await makeProject(config);
   const app = apiRoutes(p.ctx);
   const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
     const res = await app.request(path, {
@@ -136,6 +138,37 @@ describe("REST API", () => {
     const created = await call("POST", "/requests", { title: "最初から", milestone: "v2", due: "2026-12-01", tags: ["ui"] });
     expect(created.body).toMatchObject({ milestone: "v2", due: "2026-12-01", tags: ["ui"], status: "draft" });
     expect((await call("POST", "/requests", { title: "x", milestone: "nope" })).status).toBe(400);
+  });
+
+  it("マイルストーン: 版を書いていない既存の 1.0.2 を 1.1.0 にしても、ID・要望・ノートの保存先・データの形は変わらない", async () => {
+    // 以前の p3 が書いた形（版を書かない。ID がそのまま版）
+    const { call, ctx, rid, dataDir } = await setup({ milestones: [{ id: "1.0.2", version: "1.0.2", title: "機能改善" }] });
+    const yaml0 = await readFile(join(dataDir, "project.yaml"), "utf8");
+    expect(yaml0).not.toContain("version:");
+    expect((await call("PATCH", `/requests/${rid}`, { milestone: "1.0.2" })).body.milestone).toBe("1.0.2");
+    expect((await call("PUT", "/release-notes/1.0.2", { body: "本文" })).status).toBe(200);
+    const project = (await call("GET", "/project")).body;
+    expect(project.project.milestones).toEqual([{ id: "1.0.2", version: "1.0.2", title: "機能改善" }]);
+
+    const renamed = await call("PUT", "/project", { milestones: [{ id: "1.0.2", version: "1.1.0", title: "機能改善" }], milestonesVersion: project.milestonesVersion });
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    const yaml1 = await readFile(join(dataDir, "project.yaml"), "utf8");
+    expect(yaml1).toContain("id: 1.0.2");
+    expect(yaml1).toContain("version: 1.1.0");
+    expect(yaml1.match(/dataFormat.*/)?.[0]).toBe(yaml0.match(/dataFormat.*/)?.[0]);
+    expect(ctx.ws.requests.get(rid)?.milestone).toBe("1.0.2");
+    expect(await readdir(join(dataDir, "release-notes"))).toContain("1.0.2.md");
+    // 版で指す。改版の前の版は該当なし
+    expect((await call("GET", "/release-notes/1.1.0")).body.note.body).toBe("本文");
+    expect((await call("GET", "/release-notes/1.0.2")).status).toBe(404);
+    expect((await call("PATCH", `/requests/${rid}`, { milestone: "1.0.2" })).status).toBe(400);
+    expect((await call("GET", "/release-notes")).body.milestones.map((m: any) => [m.milestone, m.version])).toEqual([["1.0.2", "1.1.0"]]);
+    // 古い照合の値・版の重複・新しい行（ID はサーバが振る）
+    expect((await call("PUT", "/project", { milestones: [{ id: "1.0.2", version: "1.3.0", title: "古い" }], milestonesVersion: project.milestonesVersion })).status).toBe(409);
+    const cur = (await call("GET", "/project")).body.project;
+    expect((await call("PUT", "/project", { milestones: [...cur.milestones, { version: "1.1.0", title: "重複" }] })).status).toBe(400);
+    const added = await call("PUT", "/project", { milestones: [...cur.milestones, { version: "1.2.0", title: "次" }] });
+    expect(added.body.milestones[1]).toMatchObject({ id: expect.stringMatching(/^\d{6}-[0-9a-z]{5}$/), version: "1.2.0" });
   });
 
   it("タスクを完了にでき、以前の版の済み（checked）は入力にしても書かない", async () => {

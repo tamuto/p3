@@ -27,13 +27,17 @@ const k = (key: string) => `/keys/${encodeURIComponent(key)}`;
 
 export interface KeyListing {
   keys: KeySummary[];
+  /** 値に付いたマイルストーンの ID（人には見せない） */
   milestones: string[];
+  /** 絞り込みの選択肢（value を ?m= に、label を表示に） */
+  milestoneChoices: { value: string; label: string }[];
   unreadable: { file: string; reason: string }[];
 }
 
 export const observerApi = {
   keys: (milestone?: string) => call<KeyListing>("GET", `/keys${q(milestone)}`),
-  key: (key: string, milestone?: string) => call<{ key: MetricKey; values: MetricValue[] }>("GET", `${k(key)}${q(milestone)}`),
+  /** values の milestone は ID。表示は milestoneLabels（ID → 版） */
+  key: (key: string, milestone?: string) => call<{ key: MetricKey; values: MetricValue[]; milestoneLabels: Record<string, string> }>("GET", `${k(key)}${q(milestone)}`),
   createKey: (input: Record<string, unknown>) => call<MetricKey>("POST", "/keys", input),
   updateKey: (key: string, input: Record<string, unknown>) => call<MetricKey>("PUT", k(key), input),
   deleteKey: (key: string, rev: number) => call<{ deleted: string }>("DELETE", `${k(key)}?rev=${rev}`),

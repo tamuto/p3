@@ -95,6 +95,7 @@ const OPTIONS = {
   source: { type: "string" },
   width: { type: "string" },
   version: { type: "string" },
+  "if-match": { type: "string" },
   file: { type: "string" },
   "based-on": { type: "string" },
   // 確認事項への回答（p3 answer）

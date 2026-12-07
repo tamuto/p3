@@ -7,7 +7,7 @@ import { makeProject, newRequest, newTask } from "./helpers.ts";
 
 /** 要望・タスクの変更の手順（CLI と API が同じものを呼ぶ） */
 async function setup() {
-  const p = await makeProject({ milestones: [{ id: "v1", title: "最初" }] });
+  const p = await makeProject({ milestones: [{ id: "v1", version: "v1", title: "最初" }] });
   const events: ServerEvent[] = [];
   p.ctx.ws.on((e) => events.push(e));
   const req = await newRequest(p.ctx, { title: "要望", status: "active" });

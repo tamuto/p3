@@ -43,7 +43,7 @@ function snapshot(dir: string): Record<string, string> {
 
 /** 書き込みの材料（要望・タスク・マイルストーン）をそろえてから、データの形を新しくする */
 async function futureProject(format = DATA_FORMAT + 1) {
-  const p = await makeProject({ milestones: [{ id: "v1", title: "最初", purpose: "試す" }] });
+  const p = await makeProject({ milestones: [{ id: "v1", version: "v1", title: "最初", purpose: "試す" }] });
   const req = await newRequest(p.ctx, { title: "要望", status: "active" });
   const { task } = await createTask(p.ctx, req.id, { title: "作業", criteria: ["動く"] }, "ai:test");
   await p.ctx.ws.releaseNotes.create("v1", { title: "t", body: "本文", sources: [] });
@@ -101,7 +101,7 @@ describe("自分より新しい形のデータ", () => {
     await refused("タスクの更新", () => ctx.ws.tasksOf(rid).update(tid, { status: "doing" }));
     await refused("タスクのアーカイブ", () => archiveTask(ctx, rid, tid));
     await refused("要望のアーカイブ", () => archiveRequest(ctx, rid));
-    await refused("マイルストーン", () => ctx.ws.updateMilestones((ms) => [...ms, { id: "v2", title: "次" }]));
+    await refused("マイルストーン", () => ctx.ws.updateMilestones((ms) => [...ms, { id: "v2", version: "v2", title: "次" }]));
     await refused("設定", () => ctx.ws.saveProject({ description: "変える" }));
     await refused("品質基準", () => ctx.ws.writeQuality(() => ({ standards: [] })));
     await refused("参照先", () => addRepo(ctx.ws, "docs"));

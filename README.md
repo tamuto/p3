@@ -32,6 +32,7 @@ npx @infodb/p3 serve
 | --- | --- |
 | 参加する・新しく作る・Preflight を使えるようにする | [はじめかた](docs/getting-started.md) |
 | 要望を書いてから閉じるまで | [使い方](docs/usage.md) |
+| マイルストーン（版）でまとめる・版を変える | [使い方](docs/usage.md#マイルストーンでまとめる) |
 | p3 そのものを開発する・公開する | [開発](docs/development.md) |
 
 すべてのコマンドは `npx @infodb/p3 help` で見られます。

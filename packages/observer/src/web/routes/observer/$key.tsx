@@ -63,7 +63,7 @@ function KeyDetail() {
           )}
           {!load.value.key.system && <AddValue k={load.value.key} milestone={m} onAdded={reload} />}
           <Section title={`値 ${load.value.values.length} 件${m ? `（マイルストーン ${m}）` : ""}`}>
-            <Values k={load.value.key} values={load.value.values} onDelete={(id) => void act(() => observerApi.deleteValue(key, id))} />
+            <Values k={load.value.key} values={load.value.values} labels={load.value.milestoneLabels} onDelete={(id) => void act(() => observerApi.deleteValue(key, id))} />
           </Section>
         </>
       )}
@@ -163,7 +163,7 @@ function AddValue({ k, milestone, onAdded }: { k: MetricKey; milestone?: string;
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
           {text("at", "いつの値か（任意）", "YYYY-MM-DD か日時。省くと今。期間の値は期間の終わりの日")}
-          {text("milestone", "マイルストーン（任意）")}
+          {text("milestone", "マイルストーン（任意。版）")}
           {text("target", "対象（任意）", "要望 ID・タスク ID など")}
           {text("note", "メモ（任意）")}
         </div>
@@ -175,7 +175,8 @@ function AddValue({ k, milestone, onAdded }: { k: MetricKey; milestone?: string;
   );
 }
 
-function Values({ k, values, onDelete }: { k: MetricKey; values: MetricValue[]; onDelete: (id: string) => void }) {
+/** labels: 値のマイルストーンの ID → 人向けの版 */
+function Values({ k, values, labels, onDelete }: { k: MetricKey; values: MetricValue[]; labels: Record<string, string>; onDelete: (id: string) => void }) {
   if (!values.length) return <Empty>まだ値がありません。</Empty>;
   return (
     <div className="overflow-x-auto">
@@ -197,7 +198,7 @@ function Values({ k, values, onDelete }: { k: MetricKey; values: MetricValue[]; 
                 {formatValue(v.value)}
                 {k.unit ? ` ${k.unit}` : ""}
               </td>
-              <td className="py-2 pr-3 break-all">{[v.target, v.milestone, v.note].filter(Boolean).join("・") || <span className="text-fg-4">なし</span>}</td>
+              <td className="py-2 pr-3 break-all">{[v.target, v.milestone && (labels[v.milestone] ?? v.milestone), v.note].filter(Boolean).join("・") || <span className="text-fg-4">なし</span>}</td>
               <td className="py-2 pr-3 break-all">
                 {v.by}
                 <div data-aux className="font-mono text-sm text-fg-4">{v.id}</div>

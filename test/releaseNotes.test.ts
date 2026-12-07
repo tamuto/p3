@@ -11,8 +11,8 @@ import type { ServerEvent } from "../packages/tasks/src/shared/types.ts";
 import { makeProject, newRequest, newTask } from "./helpers.ts";
 
 const MS = [
-  { id: "v1", title: "最初のリリース" },
-  { id: "v2", title: "次" },
+  { id: "v1", version: "v1", title: "最初のリリース" },
+  { id: "v2", version: "v2", title: "次" },
 ];
 
 async function setup() {
@@ -272,7 +272,7 @@ describe("マイルストーンの削除の保護と、消えたマイルスト�
     await saveReleaseNote(ctx, "v1", { body: "1" });
     await saveReleaseNote(ctx, "v2", { body: "2" });
     // 桁の違う ID を登録の順で並べ、v1・v2 は登録から外す（ノートは残る）
-    await ctx.ws.saveProject({ milestones: [{ id: "0.9", title: "九" }, { id: "0.10", title: "十" }] });
+    await ctx.ws.saveProject({ milestones: [{ id: "0.9", version: "0.9", title: "九" }, { id: "0.10", version: "0.10", title: "十" }] });
     const o = await releaseOverview(ctx);
     expect(o.milestones.map((m) => [m.milestone, m.known, m.note.state])).toEqual([
       ["0.10", true, "none"],

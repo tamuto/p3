@@ -34,7 +34,8 @@ import { useUnsaved } from "../../../web/lib/unsaved.ts";
  *   - 保存は編集を始めたときの版で行う（外で変わっていれば競合。最新の版に差し替えない）
  *   - 保存しても要望・マイルストーンの状態は変えない（要望の一括完了は別の操作。実行しても本文の入力は残す）
  */
-export function ReleaseNotePanel({ milestone, onDirtyChange }: { milestone: string; onDirtyChange?: (dirty: boolean) => void }) {
+/** milestone: サーバに渡す指定（版。登録から消えたものは ID）/ id: 変更通知と照らす ID / name: 人向けの版 */
+export function ReleaseNotePanel({ milestone, id: mid, name, onDirtyChange }: { milestone: string; id: string; name: string; onDirtyChange?: (dirty: boolean) => void }) {
   const { tick, reload } = useAppData();
   const [detail, setDetail] = useState<ReleaseNoteDetail>();
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -78,7 +79,7 @@ export function ReleaseNotePanel({ milestone, onDirtyChange }: { milestone: stri
     void loadGen();
   }, [loadGen]);
   useServerEvents((e) => {
-    if (e.type === "release-generation" && e.milestone === milestone) void loadGen(e.id);
+    if (e.type === "release-generation" && e.milestone === mid) void loadGen(e.id);
   });
 
   if (!detail || !draft)
@@ -133,7 +134,7 @@ export function ReleaseNotePanel({ milestone, onDirtyChange }: { milestone: stri
   return (
     <div className="min-w-0 space-y-6">
       <header className="space-y-1">
-        <Heading level={2} className="break-words">{m.title} <span className="font-mono text-base text-fg-4">{m.id}</span></Heading>
+        <Heading level={2} className="break-words">{m.title} <span className="font-mono text-base text-fg-4">{name}</span></Heading>
         <p className="text-fg-4">
           {m.due ? `期限 ${m.due}・` : ""}
           {m.done ? "リリース済み" : "未リリース"}・
@@ -146,6 +147,7 @@ export function ReleaseNotePanel({ milestone, onDirtyChange }: { milestone: stri
       <div className="space-y-3">
         <MaterialView material={detail.material} />
         <CompleteRequests
+          milestone={milestone}
           plan={detail.completion}
           title={m.title}
           onChanged={() => {

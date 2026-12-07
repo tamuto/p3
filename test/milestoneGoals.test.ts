@@ -62,20 +62,20 @@ describe("目的・予定機能の規則", () => {
 
 describe("保存と読み込み（Workspace）", () => {
   it("目的・予定機能の無い旧形式は空として読み、目的だけ・予定機能だけでも保存でき、無関係な保存で落ちない", async () => {
-    const { ctx, dataDir } = await makeProject({ milestones: [{ id: "v1", title: "最初" }] });
-    expect(ctx.ws.project.milestones[0]).toEqual({ id: "v1", title: "最初", due: undefined, done: undefined });
+    const { ctx, dataDir } = await makeProject({ milestones: [{ id: "v1", version: "v1", title: "最初" }] });
+    expect(ctx.ws.project.milestones[0]).toEqual({ id: "v1", version: "v1", title: "最初", due: undefined, done: undefined });
     await ctx.ws.updateMilestones((ms) => ms.map((m) => ({ ...m, purpose: "在庫の確認を\n速くする\n" })));
     expect(ctx.ws.project.milestones[0].purpose).toBe("在庫の確認を\n速くする");
     expect(ctx.ws.project.milestones[0].goals).toBeUndefined();
-    await ctx.ws.saveProject({ milestones: [{ id: "v2", title: "次", goals: [{ id: "G1", text: " 通知 " }] }, ...ctx.ws.project.milestones] });
+    await ctx.ws.saveProject({ milestones: [{ id: "v2", version: "v2", title: "次", goals: [{ id: "G1", text: " 通知 " }] }, ...ctx.ws.project.milestones] });
     expect(ctx.ws.project.milestones[0]).toMatchObject({ id: "v2", goals: [{ id: "G1", text: "通知" }] });
     expect(ctx.ws.project.milestones[0].purpose).toBeUndefined();
     // 名前・期限だけの更新（目的・予定機能のキーが無い）と設定の保存では落ちない
-    await ctx.ws.saveProject({ milestones: [{ id: "v2", title: "次の名前", due: "2026-12-01" }, { id: "v1", title: "最初", done: true }] });
+    await ctx.ws.saveProject({ milestones: [{ id: "v2", version: "v2", title: "次の名前", due: "2026-12-01" }, { id: "v1", version: "v1", title: "最初", done: true }] });
     await ctx.ws.saveProject({ name: "改名", preflight: { instructions: "観点" } });
     expect(ctx.ws.project.milestones).toEqual([
-      { id: "v2", title: "次の名前", due: "2026-12-01", done: undefined, goals: [{ id: "G1", text: "通知" }] },
-      { id: "v1", title: "最初", due: undefined, done: true, purpose: "在庫の確認を\n速くする" },
+      { id: "v2", version: "v2", title: "次の名前", due: "2026-12-01", done: undefined, goals: [{ id: "G1", text: "通知" }] },
+      { id: "v1", version: "v1", title: "最初", due: undefined, done: true, purpose: "在庫の確認を\n速くする" },
     ]);
     const yaml = readFileSync(join(dataDir, "project.yaml"), "utf8");
     expect(yaml).toContain("purpose: |-");
@@ -96,9 +96,9 @@ describe("保存と読み込み（Workspace）", () => {
   });
 
   it("不正な値は ProjectInputError で何も書かない。版が違えば MilestonesConflictError で何も書かない", async () => {
-    const { ctx, dataDir } = await makeProject({ milestones: [{ id: "v1", title: "最初" }] });
+    const { ctx, dataDir } = await makeProject({ milestones: [{ id: "v1", version: "v1", title: "最初" }] });
     const before = readFileSync(join(dataDir, "project.yaml"), "utf8");
-    await expect(ctx.ws.saveProject({ milestones: [{ id: "v1", title: "最初", goals: [{ id: "G1", text: "" }] }] })).rejects.toBeInstanceOf(ProjectInputError);
+    await expect(ctx.ws.saveProject({ milestones: [{ id: "v1", version: "v1", title: "最初", goals: [{ id: "G1", text: "" }] }] })).rejects.toBeInstanceOf(ProjectInputError);
     const v = ctx.ws.milestonesVersion;
     await ctx.ws.saveProject({ name: "名前だけ" }, { milestonesVersion: v });
     // 設定の項目の変更は版を変えない
@@ -113,7 +113,7 @@ describe("保存と読み込み（Workspace）", () => {
 
 describe("API", () => {
   async function setup() {
-    const p = await makeProject({ milestones: [{ id: "v1", title: "最初" }] });
+    const p = await makeProject({ milestones: [{ id: "v1", version: "v1", title: "最初" }] });
     const app = apiRoutes(p.ctx);
     const call = async (method: string, path: string, body?: unknown) => {
       const res = await app.request(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -127,7 +127,7 @@ describe("API", () => {
     const got = await call("GET", "/project");
     const v = got.body.milestonesVersion as string;
     expect(v).toMatch(/^[0-9a-f]{16}$/);
-    const ok = await call("PUT", "/project", { milestones: [{ id: "v1", title: "最初", purpose: "目的", goals: [{ id: "G1", text: "通知" }] }], milestonesVersion: v });
+    const ok = await call("PUT", "/project", { milestones: [{ id: "v1", version: "v1", title: "最初", purpose: "目的", goals: [{ id: "G1", text: "通知" }] }], milestonesVersion: v });
     expect(ok.status).toBe(200);
     expect(ok.body.milestones[0]).toMatchObject({ purpose: "目的", goals: [{ id: "G1", text: "通知" }] });
     const stale = await call("PUT", "/project", { milestones: [], milestonesVersion: v });
@@ -138,13 +138,13 @@ describe("API", () => {
 
   it("版なしの古い形の保存（目的・予定機能のキーなし）は今の値を残す。null で消す。不正な値は 400", async () => {
     const { call } = await setup();
-    await call("PUT", "/project", { milestones: [{ id: "v1", title: "最初", purpose: "目的", goals: [{ id: "G1", text: "通知" }] }] });
-    const old = await call("PUT", "/project", { milestones: [{ id: "v1", title: "改名", done: true }] });
+    await call("PUT", "/project", { milestones: [{ id: "v1", version: "v1", title: "最初", purpose: "目的", goals: [{ id: "G1", text: "通知" }] }] });
+    const old = await call("PUT", "/project", { milestones: [{ id: "v1", version: "v1", title: "改名", done: true }] });
     expect(old.body.milestones[0]).toMatchObject({ title: "改名", done: true, purpose: "目的", goals: [{ id: "G1", text: "通知" }] });
-    const cleared = await call("PUT", "/project", { milestones: [{ id: "v1", title: "改名", purpose: null, goals: null }] });
+    const cleared = await call("PUT", "/project", { milestones: [{ id: "v1", version: "v1", title: "改名", purpose: null, goals: null }] });
     expect(cleared.body.milestones[0].purpose).toBeUndefined();
     expect(cleared.body.milestones[0].goals).toBeUndefined();
-    const bad = await call("PUT", "/project", { milestones: [{ id: "v1", title: "改名", goals: [{ id: "G1", text: "a" }, { id: "G1", text: "b" }] }] });
+    const bad = await call("PUT", "/project", { milestones: [{ id: "v1", version: "v1", title: "改名", goals: [{ id: "G1", text: "a" }, { id: "G1", text: "b" }] }] });
     expect(bad.status).toBe(400);
     expect(bad.body.error).toContain("重複");
   });
@@ -186,12 +186,12 @@ describe("CLI", () => {
     expect(p3(root, ["milestone", "show", "nope"]).code).toBe(1);
   });
 
-  it("--version が古ければ競合（終了コード 3）で何も書かない", async () => {
+  it("--if-match が古ければ競合（終了コード 3）で何も書かない", async () => {
     const root = await cliProject();
     p3(root, ["milestone", "add", "v1"]);
     const v = p3(root, ["milestone", "show", "v1", "--json"]).json().milestonesVersion as string;
-    expect(p3(root, ["milestone", "goal", "add", "v1", "一つ目", "--version", v]).code).toBe(0);
-    const r = p3(root, ["milestone", "goal", "add", "v1", "二つ目", "--version", v]);
+    expect(p3(root, ["milestone", "goal", "add", "v1", "一つ目", "--if-match", v]).code).toBe(0);
+    const r = p3(root, ["milestone", "goal", "add", "v1", "二つ目", "--if-match", v]);
     expect(r.code).toBe(3);
     expect(r.err).toContain("競合");
     expect(p3(root, ["milestone", "show", "v1", "--json"]).json().goals).toEqual([{ id: "G1", text: "一つ目" }]);
@@ -208,8 +208,8 @@ describe("CLI", () => {
 
     const v = p3(root, ["milestone", "show", "v1", "--json"]).json().milestonesVersion as string;
     const both = await Promise.all([
-      p3Async(root, ["milestone", "purpose", "v1", "--body", "A の目的", "--version", v]),
-      p3Async(root, ["milestone", "purpose", "v1", "--body", "B の目的", "--version", v]),
+      p3Async(root, ["milestone", "purpose", "v1", "--body", "A の目的", "--if-match", v]),
+      p3Async(root, ["milestone", "purpose", "v1", "--body", "B の目的", "--if-match", v]),
     ]);
     expect(both.map((r) => r.code).sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual([0, 3]);
   });

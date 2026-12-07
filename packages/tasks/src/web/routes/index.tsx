@@ -272,7 +272,7 @@ function ProgressPage() {
                   .map((m) => (
                     <span key={m.id} className="absolute top-1 -translate-x-1/2" style={{ left: x(m.due!) + px / 2 }}>
                       <Hint content={`${m.title}\n${m.due}${m.done ? "（リリース済み）" : ""}`}>
-                        <span className={cx("text-base whitespace-nowrap", m.done ? "text-fg-4" : "font-medium text-special")}>◆ {m.id}</span>
+                        <span className={cx("text-base whitespace-nowrap", m.done ? "text-fg-4" : "font-medium text-special")}>◆ {m.version}</span>
                       </Hint>
                     </span>
                   ))}

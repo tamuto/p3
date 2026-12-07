@@ -34,15 +34,17 @@ function setup() {
   expect(p3(root, ["move", "T001", "done", "--req", a, "--record", "検索の索引を足した"]).code).toBe(0);
   expect(p3(root, ["request", "set", a, "status=resolved"]).code).toBe(0);
   const b = p3(root, ["request", "new", "途中", "--milestone", "v1", "--json"]).json().id as string;
-  return { root, a, b, file: join(root, ".p3", "release-notes", "v1.md") };
+  // ノートの保存先は版ではなく p3 が振った ID
+  const id = p3(root, ["milestone", "show", "v1", "--json"]).json().id as string;
+  return { root, a, b, file: join(root, ".p3", "release-notes", `${id}.md`) };
 }
 
 describe("p3 release-notes", () => {
   it("一覧・対象の要望と警告・生成の案（保存しない）・保存・版による更新・本文だけの出力", () => {
     const { root, a, b, file } = setup();
     const ls = p3(root, ["release-notes", "--json"]).json();
-    expect(ls.milestones.map((m: any) => [m.milestone, m.requests, m.note.state])).toEqual([
-      // 登録の順（v1, v2）ではなく、ID のバージョンの降順
+    expect(ls.milestones.map((m: any) => [m.version, m.requests, m.note.state])).toEqual([
+      // 登録の順（v1, v2）ではなく、版の降順
       ["v2", 0, "none"],
       ["v1", 2, "none"],
     ]);
@@ -64,7 +66,7 @@ describe("p3 release-notes", () => {
     expect(gen.err).toContain("保存はしていません");
     expect(existsSync(file)).toBe(false);
     const genJson = p3(root, ["release-notes", "generate", "v1", "--engine", "mock", "--json"]).json();
-    expect(genJson).toMatchObject({ status: "completed", engine: "mock", milestone: "v1", items: [{ sources: [a, `${a}/T001`] }] });
+    expect(genJson).toMatchObject({ status: "completed", engine: "mock", items: [{ sources: [a, `${a}/T001`] }] });
     expect(genJson.materialHash).toBe(show.material.hash);
 
     // 新規保存（ファイルから）

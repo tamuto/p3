@@ -20,6 +20,7 @@ function toPlain(cfg: ProjectConfig): Partial<Record<keyof ProjectConfig, unknow
           Object.fromEntries(
             Object.entries({
               id: m.id,
+              version: m.version !== m.id ? m.version : undefined,
               title: m.title,
               due: m.due,
               done: m.done || undefined,

@@ -1,6 +1,6 @@
 // CLI を別のプロセスで動かして確かめる: 要望の表示と管理（show --brief・対応済・マイルストーン・親子）。
 // 共通の準備（CLI の呼び出し・テストごとの個人設定・初期化済みのプロジェクト）は cliHelpers.ts
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { p3, initialized, relate } from "./cliHelpers.ts";
@@ -149,14 +149,55 @@ describe("p3 milestone と要望の管理項目", () => {
     expect(text).toContain("■ マイルストーンなし");
     expect(p3(root, ["milestone", "rm", "v0.2"]).err).toContain("使用中のマイルストーンは消せません");
     expect(p3(root, ["milestone", "set", "v0.2", "--done"]).code).toBe(0);
-    expect(p3(root, ["milestone", "--json"]).json()).toEqual([{ id: "v0.2", title: "要望単位の運用", due: "2026-11-30", done: true }]);
+    const [m] = p3(root, ["milestone", "--json"]).json();
+    expect(m).toEqual({ id: expect.stringMatching(/^\d{6}-[0-9a-z]{5}$/), version: "v0.2", title: "要望単位の運用", due: "2026-11-30", done: true });
   });
 
-  it("一覧・進捗・概要はマイルストーンを ID のバージョンの降順に出す（project.yaml の順は変えない）", async () => {
+  it("ID は p3 が振り、人は版で指す。版を変えても要望・観測の値・ノートは付け替えず、改版の前の版では当たらない", async () => {
+    const { root, rid } = await initialized();
+    const added = p3(root, ["milestone", "add", "1.0.2", "--title", "機能改善"]);
+    expect(added.code, added.err).toBe(0);
+    const id = p3(root, ["milestone", "show", "1.0.2", "--json"]).json().id as string;
+    expect(id).toMatch(/^\d{6}-[0-9a-z]{5}$/);
+    // 人向けの表示に ID は出さない
+    for (const args of [[], ["show", "1.0.2"]]) expect(p3(root, ["milestone", ...args]).out).not.toContain(id);
+    expect(p3(root, ["milestone", "add", "1.0.2"]).err).toContain("同じ版のマイルストーンが既にあります");
+    expect(p3(root, ["request", "set", rid, "milestone=1.0.2"]).code).toBe(0);
+    expect(p3(root, ["request", "show", rid, "--json"]).json().item.milestone).toBe(id);
+    expect(p3(root, ["observer", "key", "add", "dev.score", "--name", "点", "--type", "number"]).code).toBe(0);
+    expect(p3(root, ["observer", "value", "add", "dev.score", "5", "--milestone", "1.0.2"]).code).toBe(0);
+    expect(p3(root, ["observer", "value", "add", "dev.score", "6", "--milestone", "9.9.9"]).err).toContain("マイルストーンがありません");
+    expect(p3(root, ["release-notes", "save", "1.0.2", "--body", "本文"]).code).toBe(0);
+    const yaml = () => readFileSync(join(root, ".p3", "project.yaml"), "utf8");
+    const before = readdirSync(join(root, ".p3", "release-notes"));
+
+    // 版だけを変える（競合の確かめは --if-match）
+    const stale = p3(root, ["milestone", "show", "1.0.2", "--json"]).json().milestonesVersion as string;
+    const renamed = p3(root, ["milestone", "set", "1.0.2", "--version", "1.1.0", "--if-match", stale]);
+    expect(renamed.code, renamed.err).toBe(0);
+    expect(renamed.out).toContain("版 1.0.2 → 1.1.0");
+    expect(p3(root, ["milestone", "set", "1.1.0", "--title", "x", "--if-match", stale]).code).toBe(3);
+    expect(yaml()).toContain(`id: ${id}`);
+    expect(yaml()).toContain("version: 1.1.0");
+    expect(p3(root, ["request", "show", rid, "--json"]).json().item.milestone).toBe(id);
+    expect(p3(root, ["request", "show", rid]).out).toMatch(/milestone\s+1\.1\.0/);
+    expect(p3(root, ["request", "ls", "--milestone", "1.1.0", "--json"]).json().map((r: any) => r.id)).toEqual([rid]);
+    expect(p3(root, ["request", "ls", "--milestone", "1.0.2", "--json"]).json()).toEqual([]);
+    expect(p3(root, ["milestone", "show", "1.0.2"]).code).toBe(1);
+    expect(p3(root, ["observer", "show", "dev.score", "--milestone", "1.1.0", "--json"]).json().values.map((v: any) => v.value)).toEqual([5]);
+    expect(p3(root, ["release-notes", "export", "1.1.0"]).out).toBe("本文\n");
+    expect(readdirSync(join(root, ".p3", "release-notes"))).toEqual(before);
+    expect(p3(root, ["release-notes"]).out).toContain("1.1.0");
+    // 版の重複は改版でも断る
+    p3(root, ["milestone", "add", "1.2.0"]);
+    expect(p3(root, ["milestone", "set", "1.2.0", "--version", "1.1.0"]).err).toContain("同じ版のマイルストーンが既にあります");
+  });
+
+  it("一覧・進捗・概要はマイルストーンを版の降順に出す（project.yaml の順は変えない）", async () => {
     const { root, rid } = await initialized();
     for (const id of ["v0.9", "v0.10", "v0.2"]) expect(p3(root, ["milestone", "add", id, "--title", `題 ${id}`]).code).toBe(0);
     const yaml = readFileSync(join(root, ".p3", "project.yaml"), "utf8");
-    expect(p3(root, ["milestone", "--json"]).json().map((m: any) => m.id)).toEqual(["v0.10", "v0.9", "v0.2"]);
+    expect(p3(root, ["milestone", "--json"]).json().map((m: any) => m.version)).toEqual(["v0.10", "v0.9", "v0.2"]);
     const ls = p3(root, ["milestone"]).out;
     expect(ls.indexOf("v0.10")).toBeLessThan(ls.indexOf("v0.9"));
     expect(ls.indexOf("v0.9")).toBeLessThan(ls.indexOf("v0.2"));
@@ -169,7 +210,7 @@ describe("p3 milestone と要望の管理項目", () => {
     const pos = ["（v0.10", "（v0.2", "マイルストーンなし"].map((h) => text.indexOf(h));
     expect(pos.every((x) => x >= 0), text).toBe(true);
     expect([...pos].sort((x, y) => x - y)).toEqual(pos);
-    expect(b.milestone).toBe("v0.10");
+    expect(b.milestone).toBe(p3(root, ["milestone", "show", "v0.10", "--json"]).json().id);
     // 表示だけでは project.yaml を書き換えない（登録の順のまま）
     expect(readFileSync(join(root, ".p3", "project.yaml"), "utf8")).toBe(yaml);
     expect(yaml.indexOf("v0.9")).toBeLessThan(yaml.indexOf("v0.10"));

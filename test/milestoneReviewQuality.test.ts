@@ -25,7 +25,7 @@ const codex = (scenario: string) =>
   });
 
 async function setup(reviewer?: Summarizer, quality = true) {
-  const repo = await makeRepo({ milestones: [{ id: "v1", title: "最初", purpose: "在庫の確認を速くする", goals: [{ id: "G1", text: "在庫の一覧" }] }] });
+  const repo = await makeRepo({ milestones: [{ id: "v1", version: "v1", title: "最初", purpose: "在庫の確認を速くする", goals: [{ id: "G1", text: "在庫の一覧" }] }] });
   mkdirSync(join(repo.root, "src"), { recursive: true });
   writeFileSync(join(repo.root, "src", "stock.ts"), "export const list = () => [];\n");
   git(repo.root, "add", "src");

@@ -141,7 +141,8 @@ export function normalizeProject(d: Record<string, unknown>): ProjectConfig {
           .filter((m): m is Record<string, unknown> => !!m && typeof m === "object" && !!(m as Record<string, unknown>).id)
           .map((m) => ({
             id: String(m.id),
-            title: str(m.title) ?? String(m.id),
+            version: str(m.version) ?? String(m.id),
+            title: str(m.title) ?? str(m.version) ?? String(m.id),
             due: date(m.due),
             done: m.done === true ? true : undefined,
             ...milestoneGoalsOf(m),

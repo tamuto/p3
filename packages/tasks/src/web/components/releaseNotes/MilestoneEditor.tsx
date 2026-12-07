@@ -7,7 +7,7 @@ import { useAppCtx } from "../../lib/appCtx.ts";
 import { useUnsaved } from "../../lib/unsaved.ts";
 import { Empty, Alert, Button, cx, Disclosure, inputCls, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
 
-/** 編集中の1行。orig は取り込んだときの ID（足した行には無い）。使用中・ノートありの判定は orig で見る */
+/** 編集中の1行。orig は取り込んだときの ID（足した行には無く、保存のときにサーバが振る）。使用中・ノートありの判定は orig で見る */
 interface Row {
   key: number;
   orig?: string;
@@ -16,19 +16,20 @@ interface Row {
 
 let nextKey = 0;
 const rowsOf = (ms: readonly Milestone[]): Row[] => ms.map((m) => ({ key: nextKey++, orig: m.id, m }));
-/** 行の key を ID のバージョンの降順に（shared/milestoneOrder.ts） */
-const orderOf = (rows: readonly Row[]): number[] => [...rows].sort((a, b) => compareMilestoneIds(a.m.id, b.m.id)).map((r) => r.key);
+/** 行の key を版の降順に（shared/milestoneOrder.ts） */
+const orderOf = (rows: readonly Row[]): number[] => [...rows].sort((a, b) => compareMilestoneIds(a.m.version, b.m.version)).map((r) => r.key);
 /** 取り込んだときにリリース済みだった行の key（「リリース済み」の欄に出す。編集の間は付け外ししても移さない） */
 const releasedOf = (rows: readonly Row[]): ReadonlySet<number> => new Set(rows.filter((r) => r.m.done).map((r) => r.key));
 
 /**
  * マイルストーンの追加・変更・削除とリリース済み（リリースノートの「マイルストーン」タブ）。保存は milestones だけを送る
- * （プロジェクトの基本は設定の画面が別に保存する）。消す・ID を変える規則はサーバ（requestOps.ts の checkMilestoneRemoval）のもので、
- * 画面は要望・ノートのある行の ID と削除を止めて理由を出すだけ。
+ * （プロジェクトの基本は設定の画面が別に保存する）。人が書くのは版で、ID は見せない（足した行は ID なしで送り、サーバが振る）。
+ * 版はいつでも変えられる（参照は ID なので、要望・ノート・レビューは付け替えない）。消す規則はサーバ（requestOps.ts の
+ * checkMilestoneRemoval）のもので、画面は要望・ノートのある行の削除を止めて理由を出すだけ。
  *
  *   - 未リリースの行を並べ、取り込んだときにリリース済みだった行は「リリース済み（N件）」の閉じた欄にまとめる（開けば同じ行で編集・削除
  *     できる。閉じても入力は残る）。欄は取り込んだときに決め、編集の間に「リリース済み」を付け外ししても移さない（保存して取り込み直すと移る）
- *   - 行は取り込んだときに ID の降順に並べ、編集の間は動かさない（ID を書き換えても動かない。足した行は未リリースの最後）。保存する順
+ *   - 行は取り込んだときに版の降順に並べ、編集の間は動かさない（版を書き換えても動かない。足した行は未リリースの最後）。保存する順
  *     （project.yaml）は行の元の順のままで、表示のために並べ替えない。保存して取り込み直すと降順に並べ直す
  *   - 外（CLI・ほかの画面・エディタ）で変わったら、編集中でなければ取り込む。編集中は入力を残して知らせ、読み直しを選べる
  *   - 保存は編集を始めたときの版（milestonesVersion）を付けて送る。その後に外で変わっていればサーバが断り（409）、入力は残す
@@ -43,7 +44,7 @@ export function MilestoneEditor({
   onDirtyChange,
 }: {
   noteIds: ReadonlySet<string>;
-  /** レビューの履歴のあるマイルストーン（ID の変更・削除はできない） */
+  /** レビューの履歴のあるマイルストーン（削除はできない） */
   reviewIds?: ReadonlySet<string>;
   unknownNotes: readonly string[];
   onDirtyChange?: (dirty: boolean) => void;
@@ -117,7 +118,7 @@ export function MilestoneEditor({
   const toggle = (key: number) => setOpen((o) => (o.has(key) ? new Set([...o].filter((k) => k !== key)) : new Set([...o, key])));
   const add = () => {
     const key = nextKey++;
-    edit([...rows, { key, m: { id: "", title: "" } }]);
+    edit([...rows, { key, m: { id: "", version: "", title: "" } }]);
     setOrder([...order, key]);
     focusAdded.current = true;
   };
@@ -127,7 +128,7 @@ export function MilestoneEditor({
     try {
       // 目的・予定機能も必ず送る（空は消す意味。キーを省くとサーバは今の値を残す）
       await api.saveProject({
-        milestones: rows.map((r) => ({ ...r.m, purpose: r.m.purpose ?? "", goals: r.m.goals ?? [] })),
+        milestones: rows.map(({ orig, m: { id: _id, ...m } }) => ({ ...(orig ? { id: orig } : {}), ...m, purpose: m.purpose ?? "", goals: m.goals ?? [] })),
         milestonesVersion: baseVersion,
       });
       setDirty(false);
@@ -143,13 +144,13 @@ export function MilestoneEditor({
 
   /** そのマイルストーンに入っている要望の数 */
   const inMilestone = (id: string) => ctx.requests.filter((p) => p.request.milestone === id).length;
-  /** 元の ID を変えられない・消せない理由（要望が使っている・ノートがある） */
+  /** 消せない理由（要望が使っている・ノートがある・レビューの履歴がある）。版はいつでも変えられる */
   const lockOf = (r: Row): string | null => {
     if (r.orig === undefined) return null;
     const n = inMilestone(r.orig);
-    if (n) return `要望 ${n} 件が使っているので、ID の変更と削除はできません（要望のマイルストーンを外してから）`;
-    if (noteIds.has(r.orig)) return "リリースノートがあるので、ID の変更と削除はできません";
-    if (reviewIds.has(r.orig)) return "レビューの履歴があるので、ID の変更と削除はできません";
+    if (n) return `要望 ${n} 件が使っているので、削除はできません（要望のマイルストーンを外してから）`;
+    if (noteIds.has(r.orig)) return "リリースノートがあるので、削除はできません";
+    if (reviewIds.has(r.orig)) return "レビューの履歴があるので、削除はできません";
     return null;
   };
   const byKey = new Map(rows.map((r) => [r.key, r]));
@@ -163,13 +164,11 @@ export function MilestoneEditor({
       <li key={key} className="flex flex-wrap items-center gap-2 border-b border-line-soft pb-3">
         <input
           ref={r.orig === undefined && key === order[order.length - 1] ? added : undefined}
-          aria-label="ID"
-          className={cx(inputCls, "!w-32 font-mono", lock && "bg-surface-2 text-fg-4")}
-          value={r.m.id}
-          placeholder="v0.2"
-          readOnly={!!lock}
-          title={lock ?? undefined}
-          onChange={(e) => update(key, { id: e.target.value })}
+          aria-label="版"
+          className={cx(inputCls, "!w-32 font-mono")}
+          value={r.m.version}
+          placeholder="1.1.0"
+          onChange={(e) => update(key, { version: e.target.value })}
         />
         <input aria-label="名前" className={cx(inputCls, "!w-auto min-w-40 flex-1")} value={r.m.title} placeholder="名前" onChange={(e) => update(key, { title: e.target.value })} />
         <input aria-label="期限" type="date" className={`${inputCls} !w-44 shrink-0`} value={r.m.due ?? ""} onChange={(e) => update(key, { due: e.target.value || undefined })} />
@@ -218,7 +217,7 @@ export function MilestoneEditor({
         </Disclosure>
       )}
       <Button onClick={add}>＋ マイルストーンを追加</Button>
-      {unknownNotes.length > 0 && <Alert tone="warn" live="off">⚠ project.yaml に無いマイルストーンのノート: {unknownNotes.join(", ")}（「リリースノート」タブで読めます。同じ ID のマイルストーンを足すと定義に戻ります）</Alert>}
+      {unknownNotes.length > 0 && <Alert tone="warn" live="off">⚠ project.yaml に無いマイルストーンのノート: {unknownNotes.join(", ")}（「リリースノート」タブで読めます）</Alert>}
       <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4">
         <Button variant="primary" disabled={!dirty || busy} onClick={() => void save()}>
           保存

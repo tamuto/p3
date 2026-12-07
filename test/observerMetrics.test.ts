@@ -191,15 +191,19 @@ describe("API と CLI", () => {
 
   it("CLI で項目キーを登録して値を足し、show・list で見え、observer/metrics/ だけを書く", async () => {
     const { root } = await initialized();
+    // 値に付けるマイルストーンは登録にある版だけ（未登録の版は断る）
+    expect(p3(root, ["milestone", "add", "0.18.0"]).code).toBe(0);
+    const mid = p3(root, ["milestone", "show", "0.18.0", "--json"]).json().id as string;
     const before = snapshot(`${root}/.p3`);
     const add = p3(root, ["observer", "key", "add", "cost.ai", "--name", "AI の費用", "--type", "number", "--unit", "円", "--max", "50000", "--json"]);
     expect(add.code, add.err).toBe(0);
     expect(p3(root, ["observer", "value", "add", "cost.ai", "12000", "--at", "2026-11-30", "--milestone", "0.18.0", "--json"]).code).toBe(0);
+    expect(p3(root, ["observer", "value", "add", "cost.ai", "1", "--milestone", "9.9.9"]).err).toContain("マイルストーンがありません");
     expect(p3(root, ["observer", "value", "add", "cost.ai", "高い"]).code).toBe(1);
     expect(p3(root, ["observer", "key", "set", "cost.ai", "--rev", "9", "--name", "x"]).code).toBe(3);
     expect(p3(root, ["observer", "value", "add", "p3.task.rework", "1"]).code).toBe(1);
     const shown = p3(root, ["observer", "show", "cost.ai", "--json"]).json();
-    expect(shown.values).toEqual([expect.objectContaining({ value: 12000, milestone: "0.18.0" })]);
+    expect(shown.values).toEqual([expect.objectContaining({ value: 12000, milestone: mid })]);
     const text = p3(root, ["observer", "show", "cost.ai"]).out;
     expect(text).toContain("目安    50000 円 以下（並べて見せるだけで、判定はしません）");
     expect(p3(root, ["observer", "list", "--milestone", "0.18.0", "--json"]).json().keys.find((k: { key: string }) => k.key === "cost.ai").count).toBe(1);

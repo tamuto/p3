@@ -1,3 +1,4 @@
+import { milestoneLabel } from "../../../shared/milestoneOrder.ts";
 import type { ReleaseMaterial, RequestCompletionPlan, RequestCompletionResult } from "../../../shared/types.ts";
 import type { P3Context } from "../../../core/context.ts";
 import { updateRequest } from "../../../core/requestOps.ts";
@@ -25,7 +26,8 @@ import { checkMilestoneId, ReleaseNoteError } from "./store.ts";
 /** 材料から判定する（書かない） */
 export function completionPlanOf(material: ReleaseMaterial): RequestCompletionPlan {
   const plan: RequestCompletionPlan = { milestone: material.milestone.id, basedOn: material.hash, ready: false, targets: [], alreadyDone: [], skipped: [], blockers: [] };
-  if (!material.milestone.known) plan.blockers.push({ target: material.milestone.id, reason: `マイルストーン ${material.milestone.id} は project.yaml にありません` });
+  // target は要望 ID と同じ形になりうる（p3 が振るマイルストーンの ID）ので、要望と取り違えないよう前に付ける
+  if (!material.milestone.known) plan.blockers.push({ target: `milestone:${material.milestone.id}`, reason: `マイルストーン ${milestoneLabel([], material.milestone.id)} は project.yaml にありません` });
   for (const w of material.warnings.filter((x) => x.code === "broken_request")) plan.blockers.push({ target: w.target, reason: w.message });
   for (const r of material.requests) {
     if (r.status === "rejected") plan.skipped.push(r.id);
@@ -102,7 +104,7 @@ async function snapshot(ctx: P3Context, mid: string) {
   const snap = await Workspace.snapshot(ctx.ws.dataDir);
   const material = materialOf(snap, mid);
   if (!material.milestone.known && !(await ctx.ws.releaseNotes.ids()).includes(mid)) {
-    throw new ReleaseNoteError("not_found", mid, `マイルストーンがありません: ${mid}`);
+    throw new ReleaseNoteError("not_found", mid, `マイルストーンがありません: ${milestoneLabel([], mid)}`);
   }
   return { snap, material, plan: completionPlanOf(material) };
 }

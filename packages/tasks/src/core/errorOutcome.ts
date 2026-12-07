@@ -20,6 +20,7 @@ import { ConflictError, NotFoundError } from "./store/collection.ts";
 import { DataDirError, ProjectNotResolvedError } from "./store/locate.ts";
 import { MilestonesConflictError, ProjectInputError, ReloadError } from "./store/workspace.ts";
 import { UserConfigError } from "./userConfig.ts";
+import { UnknownMilestoneError } from "./milestones.ts";
 
 /**
  * エラーから CLI の終了コード・標準エラーと、API の HTTP の状態・応答への対応（1 か所の表）。CLI（cli/tasksCli.ts の reportError）と
@@ -77,6 +78,7 @@ export function errorOutcome(e: unknown): ErrorOutcome | undefined {
   }
   if (e instanceof ReviewCancelRefused) return { exit: 3, cli: e.message, ...coded(409, e.code) };
   if (e instanceof QualityInputError) return { exit: e.code === "quality_conflict" ? 3 : 1, cli: e.message, ...coded(e.code === "quality_conflict" ? 409 : 400, e.code) };
+  if (e instanceof UnknownMilestoneError) return { exit: 2, cli: e.message, ...coded(404, e.code) };
   if (e instanceof MilestonesConflictError) return { exit: 3, cli: conflict(e), ...coded(409, e.code, { milestonesVersion: e.current }) };
   // 規則に合わない入力（何も書いていない）。CLI は前置きなし
   if (e instanceof AcceptanceInputError || e instanceof RequirementInputError || e instanceof EvidenceFileError) return { exit: 1, cli: e.message, ...coded(400, e.code) };

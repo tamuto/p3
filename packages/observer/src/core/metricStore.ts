@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { protectDataDir } from "@infodb/p3-shared/node/dataFormat.ts";
 import { dataFs, createExclusive, nowIso, withFileLock, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
 import { byNewest, cardOf, checkKeyInput, checkValueInput, keyProblem, SYSTEM_KEYS, SYSTEM_PREFIX, systemKey, type KeySummary, type MetricKey, type MetricValue, type Problem, type SystemKey } from "../shared/metric.ts";
+import type { MilestoneNames } from "../shared/status.ts";
 
 /**
  * 観測の項目キーと値の保存（docs/architecture.md「p3-observer」の「保存」）。プロジェクトのデータのフォルダの observer/metrics/ だけを読み書きする
@@ -15,6 +16,27 @@ import { byNewest, cardOf, checkKeyInput, checkValueInput, keyProblem, SYSTEM_KE
 const FORMAT = 1;
 
 export type MetricErrorCode = "invalid" | "not_found" | "conflict" | "in_use" | "forbidden" | "unreadable";
+/** 人が指したマイルストーンの版を、値に保存する ID にする（引き直しが無ければそのまま） */
+export function milestoneRef(names: MilestoneNames | undefined, version: string | undefined, mode: "read" | "write"): string | undefined {
+  if (!version || !names) return version;
+  const id = names[mode](version);
+  if (id !== undefined) return id;
+  if (mode === "read") throw new MetricError("not_found", `マイルストーンがありません: ${version}`);
+  throw new MetricError("invalid", `マイルストーンがありません: ${version}`, [{ path: "milestone", message: "登録にあるマイルストーンの版を指定してください" }]);
+}
+
+/** 値に付いたマイルストーンの ID と人向けの版の対応（API の milestoneLabels） */
+export function milestoneLabels(names: MilestoneNames | undefined, ids: Iterable<string>): Record<string, string> {
+  return Object.fromEntries([...new Set(ids)].map((id) => [id, names ? names.label(id) : id]));
+}
+
+/**
+ * 絞り込みの選択肢: 表示は版、指定（value）は版で引き直せればその版、引き直せないもの（登録から消えた記録）は ID のまま
+ */
+export function milestoneChoices(names: MilestoneNames | undefined, ids: Iterable<string>): { value: string; label: string }[] {
+  return Object.entries(milestoneLabels(names, ids)).map(([id, label]) => ({ value: !names || names.read(label) === id ? label : id, label }));
+}
+
 export class MetricError extends Error {
   constructor(
     readonly code: MetricErrorCode,

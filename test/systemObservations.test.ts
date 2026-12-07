@@ -17,7 +17,7 @@ import { initialized, p3 } from "./cliHelpers.ts";
  * 同じ状態の再送・成果物の追記では記録しない。記録に失敗しても操作は止めず、CLI・API の結果で知らせる
  */
 async function setup() {
-  const p = await makeProject({ milestones: [{ id: "v1", title: "v1" }] });
+  const p = await makeProject({ milestones: [{ id: "v1", version: "v1", title: "v1" }] });
   const r = await newRequest(p.ctx, { title: "請求", milestone: "v1" });
   const values = async (key: SystemKey) => (await new MetricStore(p.dataDir).get(key)).values.map((v) => ({ value: v.value, target: v.target, milestone: v.milestone, by: v.by }));
   return { ...p, rid: r.id, values };

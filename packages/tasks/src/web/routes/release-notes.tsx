@@ -10,6 +10,10 @@ import { api } from "../lib/api.ts";
 import { useAppData } from "../lib/appData.tsx";
 import { latestOnly, STALE } from "../lib/latest.ts";
 import { optionalString } from "../lib/search.ts";
+import { milestoneLabel } from "../../shared/milestoneOrder.ts";
+
+/** URL（?m=）とサーバに渡す指定: 登録にあるものは版、登録から消えた記録は ID（版が無い） */
+const keyOf = (m: ReleaseNoteSummary) => (m.known ? m.version : m.milestone);
 
 const TABS = [
   { id: "review", label: "レビュー", hint: "マイルストーンの目的・予定機能に対して実装のコードと履歴を確かめた達成の度合い・不足・意図しない変更（参考の記録）" },
@@ -39,7 +43,7 @@ function ReleaseNotesPage() {
   const { m, tab = "milestones", run } = Route.useSearch();
   const navigate = Route.useNavigate();
   const [unsaved, setUnsaved] = useState<Record<Tab, boolean>>({ notes: false, milestones: false, review: false });
-  /** レビューの履歴のあるマイルストーン（ID の変更・削除を止める。project.yaml に無いものもレビューのタブで読める） */
+  /** レビューの履歴のあるマイルストーン（削除を止める。project.yaml に無いものもレビューのタブで読める） */
   const [reviewed, setReviewed] = useState<string[]>([]);
   const onNoteDirty = useCallback((d: boolean) => setUnsaved((u) => (u.notes === d ? u : { ...u, notes: d })), []);
   const onMilestonesDirty = useCallback((d: boolean) => setUnsaved((u) => (u.milestones === d ? u : { ...u, milestones: d })), []);
@@ -67,19 +71,21 @@ function ReleaseNotesPage() {
   });
 
   const noteIds = useMemo(() => new Set(list?.milestones.filter((x) => x.note.state !== "none").map((x) => x.milestone)), [list]);
-  const unknownNotes = useMemo(() => list?.milestones.filter((x) => !x.known).map((x) => x.milestone) ?? [], [list]);
+  const unknownNotes = useMemo(() => list?.milestones.filter((x) => !x.known).map((x) => x.version) ?? [], [list]);
   const reviewIds = useMemo(() => new Set(reviewed), [reviewed]);
   /** レビューのタブの一覧: ノートの一覧（登録したマイルストーンと孤立したノート）に、孤立したレビューの履歴を足す */
   const reviewItems = useMemo<ReleaseNoteSummary[]>(
     () => [
       ...(list?.milestones ?? []),
-      ...reviewed.filter((id) => !list?.milestones.some((x) => x.milestone === id)).map((id) => ({ milestone: id, title: id, known: false, requests: 0, note: { state: "none" as const } })),
+      ...reviewed.filter((id) => !list?.milestones.some((x) => x.milestone === id)).map((id) => ({ milestone: id, version: milestoneLabel([], id), title: milestoneLabel([], id), known: false, requests: 0, note: { state: "none" as const } })),
     ],
     [list, reviewed],
   );
   /** 指定（?m=）が無いときにタブごとに選ぶもの（defaultSelection） */
   const selected = m ?? defaultSelection(list?.milestones ?? []);
   const reviewSelected = m ?? defaultSelection(reviewItems);
+  /** 選んだ指定の ID（変更通知と照らす）と人向けの名前。一覧に無い指定（改版の前の版など）はそのまま渡し、サーバが該当なしを返す */
+  const pick = (items: readonly ReleaseNoteSummary[], key: string) => items.find((x) => keyOf(x) === key) ?? { milestone: key, version: key };
   const selectTab = (t: Tab) => void navigate({ search: (prev) => ({ ...prev, tab: t === "milestones" ? undefined : t, run: undefined }), replace: true });
   return (
     <div className="w-full space-y-6 px-4 pt-6 pb-10 sm:px-6 lg:px-8 lg:pt-8">
@@ -119,6 +125,7 @@ function ReleaseNotesPage() {
               <MilestoneReviewPanel
                 key={reviewSelected}
                 milestone={reviewSelected}
+                id={pick(reviewItems, reviewSelected).milestone}
                 run={run}
                 milestonesDirty={unsaved.milestones}
                 onSelectRun={(r) => void navigate({ search: (prev) => ({ ...prev, run: r }) })}
@@ -149,7 +156,9 @@ function ReleaseNotesPage() {
         ) : (
           <div className="grid gap-6 lg:grid-cols-[16rem_minmax(0,1fr)]">
             <MilestoneList items={list.milestones} warnings={list.warnings} selected={selected} tab="notes" />
-            {selected && <ReleaseNotePanel key={selected} milestone={selected} onDirtyChange={onNoteDirty} />}
+            {selected && (
+              <ReleaseNotePanel key={selected} milestone={selected} id={pick(list.milestones, selected).milestone} name={pick(list.milestones, selected).version} onDirtyChange={onNoteDirty} />
+            )}
           </div>
         )}
       </TabPanel>
@@ -174,7 +183,7 @@ function MilestoneList({
   const shown = items.filter((m) => !(m.known && m.done));
   const released = items.filter((m) => m.known && m.done);
   // リリース済みは閉じた欄にまとめる。選んでいるものがリリース済みなら開く（URL の ?m=・既定の選択・選び直し）
-  const selectedReleased = released.some((m) => m.milestone === selected);
+  const selectedReleased = released.some((m) => keyOf(m) === selected);
   const [open, setOpen] = useState(selectedReleased);
   useEffect(() => {
     if (selectedReleased) setOpen(true);
@@ -183,15 +192,15 @@ function MilestoneList({
     <li key={m.milestone}>
       <Link
         to="/release-notes"
-        search={{ m: m.milestone, tab }}
-        aria-current={m.milestone === selected ? "page" : undefined}
+        search={{ m: keyOf(m), tab }}
+        aria-current={keyOf(m) === selected ? "page" : undefined}
         className={cx(
           "block rounded-md px-3 py-2 focus-visible:ring-2 focus-visible:ring-accent-solid focus-visible:outline-none",
-          m.milestone === selected ? "bg-accent-soft text-accent-strong" : "hover:bg-surface-2",
+          keyOf(m) === selected ? "bg-accent-soft text-accent-strong" : "hover:bg-surface-2",
         )}
       >
         <span className="block font-medium break-words">
-          {m.title} <span className="font-mono text-sm text-fg-4">{m.milestone}</span>
+          {m.title} <span className="font-mono text-sm text-fg-4">{m.version}</span>
         </span>
         <span className="block text-base text-fg-4">
           {tab === "review" ? "" : `${noteLabel(m)}・`}要望 {m.requests} 件{m.done ? "・リリース済み" : ""}
@@ -217,11 +226,12 @@ function MilestoneList({
 }
 
 /**
- * ?m= が無いときに選ぶマイルストーン: 先頭の定義済みの未リリース → 無ければ最も新しいリリース済み（一覧は ID の降順）→ 無ければ先頭
+ * ?m= が無いときに選ぶマイルストーン: 先頭の定義済みの未リリース → 無ければ最も新しいリリース済み（一覧は版の降順）→ 無ければ先頭
  * （project.yaml に無いノート・レビューの履歴だけのとき）
  */
 function defaultSelection(items: readonly ReleaseNoteSummary[]): string | undefined {
-  return (items.find((m) => m.known && !m.done) ?? items.find((m) => m.known && m.done) ?? items[0])?.milestone;
+  const m = items.find((x) => x.known && !x.done) ?? items.find((x) => x.known && x.done) ?? items[0];
+  return m && keyOf(m);
 }
 
 const noteLabel = (m: ReleaseNoteSummary) => (m.note.state === "ok" ? "保存済み" : m.note.state === "invalid" ? "ノートを読めません" : "ノートなし");

@@ -21,12 +21,12 @@ export const AI_MANIFEST = {
   endpoints: [
     { method: "GET", path: "/api/mode", desc: "serve の形 {mode: single（project: 名前）| all-projects, products: この serve の製品（常に tasks・observer の両方）}" },
     { method: "GET", path: "/api/observer/status", desc: "p3-observer の起動状態 {product, version（共通の版）, state, dataDir, products}。どの serve でも使える" },
-    { method: "GET", path: "/api/observer/keys[?milestone=<ID>]", desc: "観測の項目キーの一覧（システムの項目 p3.… を含む）と最後の値・値の数 {keys, milestones（値に付いたマイルストーン）, unreadable}。プロジェクトを跨ぐ serve は /api/projects/<名前>/observer/..." },
+    { method: "GET", path: "/api/observer/keys[?milestone=<版>]", desc: "観測の項目キーの一覧（システムの項目 p3.… を含む）と最後の値・値の数 {keys, milestones（値に付いたマイルストーンの ID）, milestoneChoices（{value, label}）, unreadable}。プロジェクトを跨ぐ serve は /api/projects/<名前>/observer/..." },
     { method: "POST", path: "/api/observer/keys", desc: "項目キーを登録する {key（英小文字・数字・.・_・-）, name, type: number|string|boolean|json, unit?, description?, guide?: {min?, max?} | {expected?}}。誤りは 400 {code: invalid, problems}" },
-    { method: "GET", path: "/api/observer/keys/:key[?milestone=<ID>]", desc: "項目キーと値（新しい順）{key, values: [{id, at, value, by, recordedAt, target?, milestone?, note?}]}" },
+    { method: "GET", path: "/api/observer/keys/:key[?milestone=<版>]", desc: "項目キーと値（新しい順）{key, values: [{id, at, value, by, recordedAt, target?, milestone?（ID）, note?}], milestoneLabels（ID → 版）}" },
     { method: "PUT", path: "/api/observer/keys/:key", desc: "項目キーを変える {rev, name, type, …}。版が違えば 409 {code: conflict, current}、値があるのに type を変えると 409 in_use" },
     { method: "DELETE", path: "/api/observer/keys/:key?rev=<版>", desc: "項目キーを消す（値があれば 409 in_use）" },
-    { method: "POST", path: "/api/observer/keys/:key/values", desc: "値を足す {value, at?（日付か日時。省くと今）, target?, milestone?, note?}。何を実行して得たかは受け取らない。システムの項目は 403" },
+    { method: "POST", path: "/api/observer/keys/:key/values", desc: "値を足す {value, at?（日付か日時。省くと今）, target?, milestone?（登録にある版）, note?}。何を実行して得たかは受け取らない。システムの項目は 403" },
     { method: "DELETE", path: "/api/observer/keys/:key/values/:id", desc: "値を消す（システムの項目は 403）" },
     {
       method: "GET",
@@ -44,13 +44,14 @@ export const AI_MANIFEST = {
         "POST {ops: [{op: add | replace | edit | remove, ...}]} で操作を順に当てて quality だけを書く（replace の base（編集を始めたときの一覧）が今と違えば 409 quality_conflict、" +
         "規則に合わなければ 400 quality_invalid、読めない設定は 400 quality_unreadable。設定の保存 PUT /api/project は quality を書かない）。タスクを作るときに作業先に当てはまる基準を受け入れ基準に足す。コマンドは実行しない",
     },
-    { method: "GET", path: "/api/project", desc: "プロジェクト設定と milestonesVersion（マイルストーンの版）" },
+    { method: "GET", path: "/api/project", desc: "プロジェクト設定と milestonesVersion（マイルストーンの照合の値）。milestones の各項目は id（p3 が振る中の識別子。参照に使う）と version（人が見て指定する版）を持つ" },
     {
       method: "PUT",
       path: "/api/project",
       desc:
-        "プロジェクト設定を項目ごとに保存する。milestones の各項目は purpose（目的）・goals（予定機能 {id, text}）を持てる（キーを省くと今の値を残す。null・空で消す）。" +
-        "milestonesVersion を付けると最新の版と照らし、違えば 409 code: milestones_conflict で何も書かない",
+        "プロジェクト設定を項目ごとに保存する。milestones の各項目は version（版。必須・重複不可）と、既にある行は id（新しい行は省くとサーバが振る）を持つ。" +
+        "purpose（目的）・goals（予定機能 {id, text}）も持てる（キーを省くと今の値を残す。null・空で消す）。" +
+        "milestonesVersion を付けると最新と照らし、違えば 409 code: milestones_conflict で何も書かない",
     },
     {
       method: "POST",
@@ -66,7 +67,7 @@ export const AI_MANIFEST = {
     },
     { method: "PUT|DELETE", path: "/api/repos/:name/path", desc: "参照先のこのマシンのパス（個人設定）。このマシンのローカルの画面（Origin）からだけ" },
     { method: "GET", path: "/api/requests[?parent=<要望ID>]", desc: "要望の一覧と進捗（更新の新しい順。parent で直下の子だけを親の表示順に）。止まっている自分のタスクの数 blocked と配下の数 subtree.blocked（作業中にも数える）、タスクの印に停止の今の値 block と証拠の概要 evidence（{met, total, metByBasis, problems}。met は根拠が read・machine の満たしただけ。本文は載せない。基準も証拠も無ければ省く）" },
-    { method: "POST", path: "/api/requests", desc: "要望の作成（parent で子の要望にする。省いた期限・マイルストーン・タグは親から写す）" },
+    { method: "POST", path: "/api/requests", desc: "要望の作成（milestone は版で渡し、ID にして保存する。parent で子の要望にする。省いた期限・マイルストーン・タグは親から写す）" },
     {
       method: "GET",
       path: "/api/requests/:rid",
@@ -191,7 +192,7 @@ export const AI_MANIFEST = {
         "評価のあとで要望のタイトル・本文が変わった（か確かめられない）run は 409 code: stale_input {inputMatch} で何も書かない（再評価する）。候補の rev の競合は 409 code: rev_conflict。" +
         "分割の run は子の要望を作る {version?}: 結果は {created, failed, pending}（失敗があれば 207。同じ要求でやり直せる）。親の題・本文・子の集合が変わった run は stale_input（inputMatch.changed に children）、確認のあとで案が変わったら 409 code: drafts_changed",
     },
-    { method: "GET", path: "/api/release-notes", desc: "マイルストーンごとのリリースノートの有無（ok / invalid / none）・要望の数。project.yaml に無いノートは known: false と警告" },
+    { method: "GET", path: "/api/release-notes", desc: "マイルストーンごとのリリースノートの有無（ok / invalid / none）・要望の数。milestone は ID、version は版。project.yaml に無いノートは known: false と警告。以下の :mid は版（登録から消えたものは ID。改版の前の版は 404 unknown_milestone）" },
     {
       method: "GET",
       path: "/api/release-notes/:mid",
@@ -223,7 +224,7 @@ export const AI_MANIFEST = {
       path: "/api/release-generations/:id[/cancel]",
       desc: "生成1件 {status: running|completed|failed|cancelled, failure?, items（文と出典）, markdown（本文の案）, warnings, materialChanged, log} / 取り消し",
     },
-    { method: "GET", path: "/api/milestone-reviews", desc: "レビューの履歴のあるマイルストーン {milestones}（project.yaml に無い孤立も。履歴のあるマイルストーンは消せず ID も変えられない）" },
+    { method: "GET", path: "/api/milestone-reviews", desc: "レビューの履歴のあるマイルストーンの ID {milestones}（project.yaml に無い孤立も。履歴のあるマイルストーンは消せない。版は変えられる）" },
     { method: "GET", path: "/api/milestones/:mid/review-preview", desc: "マイルストーンレビューの今の材料（比較単位・目的・要望の件数と状態・参照先のコード・範囲・警告・hash）。何も書かない" },
     {
       method: "GET|POST",

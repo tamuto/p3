@@ -17,6 +17,7 @@ import type { Summarizer } from "../../../core/preflight/engine.ts";
 import { classifyAiFailure, pickReviewer, ReviewRunner, startedNow } from "../../../core/reviewRuns.ts";
 import { LOCAL_INSTRUCTIONS_FILE, LocalResultError, linkProblems, localInstructionsDoc, localNext, localWriteScope, waitingMessage, type LocalPrepared, type LocalWaits } from "../../../core/localRun.ts";
 import type { Workspace } from "../../../core/store/workspace.ts";
+import { milestoneName } from "../../../core/milestones.ts";
 import { extractMaterial } from "./material.ts";
 
 /**
@@ -56,6 +57,8 @@ export type SummaryEngine = "codex" | "mock";
 export const LOCAL_SUMMARY_RESULT = "result.json";
 
 export class ReleaseGenerator {
+  /** 人向けの文に出すマイルストーンの名前（版） */
+  private readonly name = (mid: string) => milestoneName(this.ws, mid);
   private jobs = new Map<string, ReleaseGeneration>();
   private aborts = new Map<string, AbortController>();
   private done = new Map<string, Promise<ReleaseGeneration>>();
@@ -145,7 +148,7 @@ export class ReleaseGenerator {
 
   /** 実行中の生成（このプロセス）か、手元のエージェントの結果を待っている run があれば、その案内 */
   private async busy(mid: string): Promise<string | undefined> {
-    if ([...this.jobs.values()].some((j) => j.milestone === mid && j.status === "running")) return `${mid} の要約は生成中です（終わるのを待つか取り消してください）`;
+    if ([...this.jobs.values()].some((j) => j.milestone === mid && j.status === "running")) return `${this.name(mid)} の要約は生成中です（終わるのを待つか取り消してください）`;
     return this.waits?.find(mid);
   }
 
@@ -154,7 +157,7 @@ export class ReleaseGenerator {
     if (!(await this.ws.releaseGenerations.hasHistory(mid).catch(() => false))) return undefined;
     for (const id of await this.ws.releaseGenerations.runIds(mid)) {
       const r = await this.ws.releaseGenerations.readRun(mid, id).catch(() => undefined);
-      if (r?.status === "running") return waitingMessage(`${mid} の要約`, `p3 release-notes generate ${mid}`, r.id);
+      if (r?.status === "running") return waitingMessage(`${this.name(mid)} の要約`, `p3 release-notes generate ${this.name(mid)}`, r.id);
     }
     return undefined;
   }
@@ -174,16 +177,16 @@ export class ReleaseGenerator {
     const runDir = store.runDir(mid, run.id);
     const resultFile = join(runDir, LOCAL_SUMMARY_RESULT);
     const instructions = join(runDir, LOCAL_INSTRUCTIONS_FILE);
-    const next = localNext(`p3 release-notes generate ${mid}`, run.id);
+    const next = localNext(`p3 release-notes generate ${this.name(mid)}`, run.id);
     const p = summaryInput(fixed, resultFile);
     run.log.push({ at: new Date().toISOString(), kind: "info", text: `手元のエージェントの結果を待っています（指示: ${LOCAL_INSTRUCTIONS_FILE}。取り込みは ${next.complete}）` });
     await this.runner.begin(
       mid,
       async () => {
         await store.create(fixed, run);
-        await writeFileAtomic(instructions, localInstructionsDoc(`P3 のリリースノートの要約の指示（${mid}）`, `${p.instructions}\n${localWriteScope(runDir, [LOCAL_SUMMARY_RESULT], "run.json・input.json")}`, p.prompt));
+        await writeFileAtomic(instructions, localInstructionsDoc(`P3 のリリースノートの要約の指示（${this.name(mid)}）`, `${p.instructions}\n${localWriteScope(runDir, [LOCAL_SUMMARY_RESULT], "run.json・input.json")}`, p.prompt));
       },
-      ({ run: r }) => new GenerationRejected("running", waitingMessage(`${mid} の要約`, `p3 release-notes generate ${mid}`, r.id)),
+      ({ run: r }) => new GenerationRejected("running", waitingMessage(`${this.name(mid)} の要約`, `p3 release-notes generate ${this.name(mid)}`, r.id)),
     );
     this.emitLocal(run);
     return { run, runDir, instructions, outputs: [resultFile], next };

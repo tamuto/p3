@@ -1,18 +1,18 @@
 import { readFileSync } from "node:fs";
 import { UsageError } from "@infodb/p3-shared/node/usage.ts";
 import { observerStatus } from "../core/status.ts";
-import { MetricError, MetricStore, type MetricErrorCode } from "../core/metricStore.ts";
+import { MetricError, MetricStore, milestoneChoices, milestoneLabels, milestoneRef, type MetricErrorCode } from "../core/metricStore.ts";
 import { directionOf, formatGuide, formatValue, METRIC_AGGREGATE_LABEL, METRIC_DIRECTION_LABEL, METRIC_TYPE_LABEL, parseValueText, type KeySummary, type MetricKey, type MetricValue, type Problem } from "../shared/metric.ts";
 import type { MetricTarget } from "../shared/status.ts";
 
 export const OBSERVER_USAGE = [
   "p3 observer status [--json]",
-  "p3 observer list [--milestone <ID>] [--json]（項目キーの一覧。システムの項目を含む）",
-  "p3 observer show <キー> [--milestone <ID>] [--json]（項目キーと値。新しい順）",
+  "p3 observer list [--milestone <版>] [--json]（項目キーの一覧。システムの項目を含む）",
+  "p3 observer show <キー> [--milestone <版>] [--json]（項目キーと値。新しい順）",
   "p3 observer key add <キー> --name <名前> --type number|string|boolean|json [--unit <単位>] [--body <説明>] [--min <下限>] [--max <上限>] [--expected <期待する値>] [--aggregate sum|avg|last]（カードに出す数。合計・平均は数値だけ） [--direction higher|lower|none]（望ましい向き）",
   "p3 observer key set <キー> --rev <今の版> [--name ..] [--type ..] [--unit ..] [--body ..] [--min ..] [--max ..] [--expected ..] [--aggregate ..] [--direction ..]（省いた項目は今のまま。--unit= のように空にすると外す）",
   "p3 observer key rm <キー> --rev <今の版>（値があれば断る）",
-  "p3 observer value add <キー> <値|-> [--at <日付か日時>] [--target <対象>] [--milestone <ID>] [--note <メモ>]（- は標準入力。構造化データは JSON）",
+  "p3 observer value add <キー> <値|-> [--at <日付か日時>] [--target <対象>] [--milestone <版>] [--note <メモ>]（- は標準入力。構造化データは JSON）",
   "p3 observer value rm <キー> <値 ID>",
 ].join("\n  ");
 
@@ -61,20 +61,22 @@ export async function observerCommand(args: string[], opts: ObserverCliOptions =
   }
   if (!opts.target) throw new Error("observer: プロジェクトが決まっていません");
   const store = new MetricStore(opts.target.dataDir);
+  const names = opts.target.milestones;
   const actor = opts.actor ?? "human:cli";
   const arity = (n: number, usage: string) => {
     if (rest.length !== n) throw new UsageError(`使い方: ${usage}`);
   };
   try {
     if (sub === "list" || sub === "ls") {
-      arity(0, "p3 observer list [--milestone <ID>]");
-      const l = await store.list(opts.milestone);
-      return { data: l, text: listText(l.keys, l.unreadable, opts.milestone) };
+      arity(0, "p3 observer list [--milestone <版>]");
+      const l = await store.list(milestoneRef(names, opts.milestone, "read"));
+      return { data: { ...l, milestoneChoices: milestoneChoices(names, l.milestones) }, text: listText(l.keys, l.unreadable, opts.milestone) };
     }
     if (sub === "show") {
-      arity(1, "p3 observer show <キー> [--milestone <ID>]");
-      const r = await store.get(rest[0], opts.milestone);
-      return { data: r, text: showText(r.key, r.values, opts.milestone) };
+      arity(1, "p3 observer show <キー> [--milestone <版>]");
+      const r = await store.get(rest[0], milestoneRef(names, opts.milestone, "read"));
+      const labels = milestoneLabels(names, r.values.flatMap((v) => (v.milestone ? [v.milestone] : [])));
+      return { data: { ...r, milestoneLabels: labels }, text: showText(r.key, r.values, opts.milestone, labels) };
     }
     const [op, key, ...more] = rest;
     if (sub === "key") {
@@ -102,7 +104,7 @@ export async function observerCommand(args: string[], opts: ObserverCliOptions =
       if ((opts.valueTarget?.length ?? 0) > 1) throw new UsageError("--target は1つだけ指定できます");
       const { key: k } = await store.get(key);
       const text = more[0] === "-" ? readFileSync(0, "utf8") : more[0];
-      const v = await store.addValue(key, { value: parseValueText(k.type, text), at: opts.at, target: opts.valueTarget?.[0], milestone: opts.milestone, note: opts.note }, actor);
+      const v = await store.addValue(key, { value: parseValueText(k.type, text), at: opts.at, target: opts.valueTarget?.[0], milestone: milestoneRef(names, opts.milestone, "write"), note: opts.note }, actor);
       return { data: v, text: `値を足しました: ${key} ${v.id} = ${formatValue(v.value)}${k.unit ? ` ${k.unit}` : ""}（${v.at}）` };
     }
     if (op === "rm") {
@@ -142,7 +144,7 @@ function listText(keys: KeySummary[], unreadable: { file: string; reason: string
   return lines.join("\n");
 }
 
-function showText(k: MetricKey, values: MetricValue[], milestone?: string): string {
+function showText(k: MetricKey, values: MetricValue[], milestone: string | undefined, labels: Record<string, string>): string {
   const guide = formatGuide(k);
   const lines = [
     `${k.key}  ${k.name}${k.system ? "  [システムの項目。p3 が記録します]" : `  版 ${k.rev}`}`,
@@ -154,7 +156,7 @@ function showText(k: MetricKey, values: MetricValue[], milestone?: string): stri
     `値 ${values.length} 件${milestone ? `（マイルストーン ${milestone}）` : ""}`,
   ];
   for (const v of values) {
-    const extra = [v.target && `対象 ${v.target}`, v.milestone && `マイルストーン ${v.milestone}`, v.note && `メモ ${v.note}`].filter(Boolean).join("・");
+    const extra = [v.target && `対象 ${v.target}`, v.milestone && `マイルストーン ${labels[v.milestone] ?? v.milestone}`, v.note && `メモ ${v.note}`].filter(Boolean).join("・");
     lines.push(`  ${v.id}  ${v.at}  ${formatValue(v.value)}${unitOf(k)}  ${v.by}${extra ? `  ${extra}` : ""}`);
   }
   return lines.join("\n");

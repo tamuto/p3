@@ -29,11 +29,15 @@ import { Heading, Empty, Alert, Badge, Button, cx, PlainButton } from "@infodb/p
  */
 export function MilestoneReviewPanel({
   milestone,
+  id,
   run,
   onSelectRun,
   milestonesDirty,
 }: {
+  /** サーバに渡す指定（版。登録から消えたものは ID） */
   milestone: string;
+  /** 変更通知と照らす ID */
+  id: string;
   run?: string;
   onSelectRun: (run: string | undefined) => void;
   milestonesDirty: boolean;
@@ -62,7 +66,7 @@ export function MilestoneReviewPanel({
     void load();
   }, [load, tick]);
   useServerEvents((e) => {
-    if (e.type === "milestone-review" && e.milestone === milestone) void load();
+    if (e.type === "milestone-review" && e.milestone === id) void load();
   });
 
   const ok = (items ?? []).filter((x): x is Extract<ReviewListItem, { state: "ok" }> => x.state === "ok");

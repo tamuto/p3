@@ -20,7 +20,7 @@ import { makeRepo, newRequest, newTask, openTestProject } from "./helpers.ts";
 
 /** 画面の API（app.request で呼ぶ。serve は起動しない） */
 async function setup(summarizer?: Summarizer) {
-  const repo = await makeRepo({ milestones: [{ id: "v1", title: "最初のリリース" }, { id: "v2", title: "次" }] });
+  const repo = await makeRepo({ milestones: [{ id: "v1", version: "v1", title: "最初のリリース" }, { id: "v2", version: "v2", title: "次" }] });
   const ctx = await openTestProject(repo.dataDir, undefined, { summarizer });
   const app = apiRoutes(ctx);
   const call = async (method: string, path: string, body?: unknown) => {

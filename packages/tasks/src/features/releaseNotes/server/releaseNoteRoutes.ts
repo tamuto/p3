@@ -1,3 +1,4 @@
+import { milestoneName, milestoneRecordId } from "../../../core/milestones.ts";
 import { apiError } from "../../../core/errorOutcome.ts";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
@@ -34,6 +35,8 @@ const actorOf = (c: Context) => c.req.header("x-p3-actor") ?? "human:web";
 
 export function releaseNoteRoutes(ctx: P3Context) {
   const app = new Hono();
+  /** URL の版をマイルストーンの ID にする（登録から消えたものは ID のまま。改版の前の版は 404） */
+  const mid = (c: Context) => milestoneRecordId(ctx.ws, c.req.param("mid") ?? "");
 
   // エラーの状態と code は core/errorOutcome.ts の表。版の競合・既にあるときは今のノート（読めれば）を添える（画面は入力を残したまま見比べる）
   app.onError(async (err, c) => {
@@ -48,32 +51,32 @@ export function releaseNoteRoutes(ctx: P3Context) {
   });
 
   app.get("/release-notes", async (c) => c.json(await releaseOverview(ctx)));
-  app.get("/release-notes/:mid", async (c) => c.json(await releaseNoteDetail(ctx, c.req.param("mid"))));
+  app.get("/release-notes/:mid", async (c) => c.json(await releaseNoteDetail(ctx, mid(c))));
   app.put("/release-notes/:mid", async (c) => {
     const b = saveInput.parse(await c.req.json());
-    return c.json(await saveReleaseNote(ctx, c.req.param("mid"), b, actorOf(c)));
+    return c.json(await saveReleaseNote(ctx, mid(c), b, actorOf(c)));
   });
   app.get("/release-notes/:mid/export", async (c) => {
-    const mid = c.req.param("mid");
-    const body = await exportReleaseNote(ctx, mid);
+    const id = mid(c);
+    const body = await exportReleaseNote(ctx, id);
     return c.body(body, 200, {
       "Content-Type": "text/markdown; charset=utf-8",
-      "Content-Disposition": `attachment; filename="release-notes-${mid}.md"`,
+      "Content-Disposition": `attachment; filename="release-notes-${milestoneName(ctx.ws, id)}.md"`,
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "no-store",
     });
   });
   app.post("/release-notes/:mid/complete-requests", async (c) => {
     const { basedOn } = z.object({ basedOn: z.string().min(1) }).parse(await c.req.json().catch(() => ({})));
-    const r = await completeMilestoneRequests(ctx, c.req.param("mid"), basedOn, actorOf(c));
+    const r = await completeMilestoneRequests(ctx, mid(c), basedOn, actorOf(c));
     if (r.failed) return c.json({ error: `${r.failed.id} で止まりました: ${r.failed.reason}`, code: "partial", result: r }, 409);
     return c.json(r);
   });
   app.post("/release-notes/:mid/generate", async (c) => {
     const { engine } = z.object({ engine: z.enum(["codex", "mock"]).optional() }).parse(await c.req.json().catch(() => ({})));
-    return c.json(await startGeneration(ctx, c.req.param("mid"), actorOf(c), engine), 202);
+    return c.json(await startGeneration(ctx, mid(c), actorOf(c), engine), 202);
   });
-  app.get("/release-notes/:mid/generations", (c) => c.json(ctx.releaseGenerator.list(c.req.param("mid"))));
+  app.get("/release-notes/:mid/generations", (c) => c.json(ctx.releaseGenerator.list(mid(c))));
   app.get("/release-generations/:id", (c) => {
     const g = ctx.releaseGenerator.get(c.req.param("id"));
     return g ? c.json(g) : c.json({ error: `生成がありません: ${c.req.param("id")}（serve を起動し直すと消えます）`, code: "not_found" }, 404);

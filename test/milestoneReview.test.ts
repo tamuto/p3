@@ -35,9 +35,9 @@ function codex(scenario: string, logFile: string, launched: unknown[] = []) {
 }
 
 const MS = [
-  { id: "v1", title: "最初", purpose: "在庫の確認を速くする", goals: [{ id: "G1", text: "在庫の一覧" }, { id: "G2", text: "在庫切れの通知" }] },
-  { id: "v2", title: "目的だけ", purpose: "店舗の負担を減らす" },
-  { id: "v3", title: "空" },
+  { id: "v1", version: "v1", title: "最初", purpose: "在庫の確認を速くする", goals: [{ id: "G1", text: "在庫の一覧" }, { id: "G2", text: "在庫切れの通知" }] },
+  { id: "v2", version: "v2", title: "目的だけ", purpose: "店舗の負担を減らす" },
+  { id: "v3", version: "v3", title: "空" },
 ];
 
 async function setup(reviewer?: Summarizer, opts: { timeoutMs?: number; probe?: OwnerProbe } = {}) {
