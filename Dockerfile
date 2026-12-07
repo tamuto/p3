@@ -44,7 +44,7 @@ LABEL org.opencontainers.image.title="infodb p3" \
       org.opencontainers.image.description="要望ごとにフォルダを分けて管理するファイルベースのタスク管理（Preflight は Codex）。既定はプロジェクトを跨ぐ serve" \
       org.opencontainers.image.source="https://github.com/tamuto/p3" \
       org.opencontainers.image.url="https://github.com/tamuto/p3" \
-      org.opencontainers.image.documentation="https://github.com/tamuto/p3/blob/main/docs/installation.md" \
+      org.opencontainers.image.documentation="https://github.com/tamuto/p3/blob/main/docs/getting-started.md" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="${P3_VERSION}"
 RUN apt-get update \

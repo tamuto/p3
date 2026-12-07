@@ -36,6 +36,8 @@ describe("npm pack の中身だけで動く", () => {
       expect(files).toContain(doc);
       for (const { target } of links(doc)) expect(files, `${doc} → ${target}`).toContain(target);
     }
+    // 以前の文書（docs/old）は配らない
+    expect(files.filter((f) => f.startsWith("docs/old/"))).toEqual([]);
     // ソース・設定・テスト・開発用のものは入れない（実行はビルド済みの lib/。tsx・esbuild を利用者の環境に入れない）
     const unwanted = files.filter((f) => /^(\.env|\.p3|\.claude\/|\.serena\/|test\/|scripts\/|src\/|packages\/|build-src\/|node_modules\/|tsconfig|vite\.config|vitest\.config|pnpm-)/.test(f) || f.endsWith(".ts"));
     expect(unwanted).toEqual([]);

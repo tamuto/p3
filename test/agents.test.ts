@@ -214,7 +214,7 @@ describe("置く入口（同梱のスキルと AGENTS.md / CLAUDE.md の節）",
   });
 });
 
-describe("docs の写し", () => {
+describe("節のスキルの参照", () => {
   it("節のスキルの参照は、置いた先だけを書く（両方のときが AGENTS_SNIPPET）", () => {
     expect(agentsSnippet(["claude", "codex"])).toBe(AGENTS_SNIPPET);
     expect(agentsSnippet(["codex", "claude"])).toBe(AGENTS_SNIPPET); // 順は固定
@@ -223,10 +223,5 @@ describe("docs の写し", () => {
     expect(claude).not.toContain(".agents/skills");
     expect(agentsSnippet(["codex"])).toContain("同じ入口のスキル: `.agents/skills/p3/SKILL.md`（Codex）\n");
     expect(AGENTS_SNIPPET).toContain("`.claude/skills/p3/SKILL.md`（Claude Code）・`.agents/skills/p3/SKILL.md`（Codex）。中身は同じ");
-  });
-
-  it("docs/architecture.md に載せた追記の内容は AGENTS_SNIPPET と同じ", () => {
-    const doc = readFileSync(new URL("../docs/architecture.md", import.meta.url), "utf8");
-    expect(doc).toContain(`\`\`\`markdown${AGENTS_SNIPPET.trimEnd()}\n\`\`\``);
   });
 });

@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
- * README と docs/ の文書の相対リンクと見出しのアンカーを読む（test/docs.test.ts と test/package.test.ts で確かめる）。
+ * README と docs/ 直下の文書の相対リンクと見出しのアンカーを読む（test/docs.test.ts と test/pack.test.ts で確かめる。docs/old は読まない）。
  * 文言そのものは固定しない
  */
 export const ROOT = fileURLToPath(new URL("..", import.meta.url));
