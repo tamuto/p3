@@ -1,3 +1,4 @@
+import { milestoneNames } from "@infodb/p3-tasks/core/milestones.ts";
 import { Hono, type Context } from "hono";
 import type { P3Context } from "@infodb/p3-tasks/core/context.ts";
 import { ProjectRegistry, RegistryError } from "../../core/projectRegistry.ts";
@@ -36,7 +37,7 @@ export function projectsRoutes(registry: ProjectRegistry, opts: { products?: rea
     let r = routes.get(ctx);
     if (!r) {
       r = new Hono();
-      if (products.includes("observer")) r.route("/observer", observerRoutes({ products, target: { dataDir: ctx.ws.dataDir } }));
+      if (products.includes("observer")) r.route("/observer", observerRoutes({ products, target: { dataDir: ctx.ws.dataDir, milestones: milestoneNames(ctx.ws) } }));
       r.route("/", apiRoutes(ctx, { notify: (kind) => registry.notify(kind) }));
       // 無い API は 404 の JSON（画面の index.html に流さない）
       r.all("*", (c) => c.json({ error: `API がありません: ${c.req.method} ${new URL(c.req.url).pathname}` }, 404));

@@ -92,10 +92,15 @@ export function RequestMeta({ ctx, data, drafts }: { ctx: AppCtx; data: RequestD
           <input type="date" className={`${inputCls} !w-44`} value={request.due ?? ""} onChange={(e) => void save({ due: e.target.value || null })} />
         </Field>
         <Field label="マイルストーン">
-          <select className={`${inputCls} !w-56`} value={request.milestone ?? ""} onChange={(e) => void save({ milestone: e.target.value || null })}>
+          {/* 送るのは版（サーバが ID に引き直す）。登録に無い値は選べないので（なし）に見える */}
+          <select
+            className={`${inputCls} !w-56`}
+            value={ctx.info.project.milestones.find((m) => m.id === request.milestone)?.version ?? ""}
+            onChange={(e) => void save({ milestone: e.target.value || null })}
+          >
             <option value="">（なし）</option>
             {milestoneChoices(ctx.info.project.milestones, request.milestone).map((m) => (
-              <option key={m.id} value={m.id}>
+              <option key={m.id} value={m.version}>
                 {m.title}
                 {m.due ? `（${m.due}）` : ""}
               </option>

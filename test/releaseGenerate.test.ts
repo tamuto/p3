@@ -26,7 +26,7 @@ function codex(scenario: string, logFile: string, launched: unknown[], opts: { c
 }
 
 async function setup(summarizer?: Summarizer, timeoutMs?: number) {
-  const repo = await makeRepo({ milestones: [{ id: "v1", title: "最初のリリース" }] });
+  const repo = await makeRepo({ milestones: [{ id: "v1", version: "v1", title: "最初のリリース" }] });
   const ctx = await openTestProject(repo.dataDir, undefined, { summarizer });
   if (timeoutMs) ctx.releaseGenerator = new ReleaseGenerator(ctx.ws, { codex: summarizer }, { timeoutMs });
   const a = await newRequest(ctx, { title: "検索", status: "done", milestone: "v1", body: "要望の本文: 社外秘のメモ" });
@@ -170,7 +170,7 @@ describe("要約の生成（偽の頼み先）", () => {
         return { message: "{}", seconds: 0 };
       },
     };
-    const repo = await makeRepo({ milestones: [{ id: "v1", title: "空" }, { id: "v2", title: "大きい" }] });
+    const repo = await makeRepo({ milestones: [{ id: "v1", version: "v1", title: "空" }, { id: "v2", version: "v2", title: "大きい" }] });
     const ctx = await openTestProject(repo.dataDir, undefined, { summarizer: fake });
     const r = await newRequest(ctx, { title: "記録なし", status: "done", milestone: "v1" });
     await newTask(ctx, r.id, { title: "x", status: "done" });

@@ -5,7 +5,8 @@ import { nextGoalId } from "../shared/milestoneGoals.ts";
 import { QUALITY_VERDICT_LABELS, REVIEW_STATUS_LABELS, REVIEW_VERDICT_LABELS, REVIEW_VERDICTS, type ReviewVerdict } from "../features/milestoneReview/shared/milestoneReview.ts";
 import type { ReviewDetail } from "../features/milestoneReview/core/service.ts";
 import { type P3Context } from "../core/context.ts";
-import { archiveRequest, checkMilestone, checkMilestoneRemoval, createRequest, orderChildren, updateRequest } from "../core/requestOps.ts";
+import { milestoneName, milestoneRecordId } from "../core/milestones.ts";
+import { archiveRequest, checkMilestoneRemoval, createRequest, orderChildren, updateRequest } from "../core/requestOps.ts";
 import { hierarchyNow, resolvedIssue } from "../core/requestStatus.ts";
 import { hierarchyView } from "../core/hierarchy.ts";
 import { resolveRequestId } from "../core/ops.ts";
@@ -15,7 +16,8 @@ import { briefRequest, formatBriefRequest, formatFamily } from "./showView.ts";
 
 import { UsageError } from "@infodb/p3-shared/node/usage.ts";
 import { tagsFrom } from "../shared/tags.ts";
-import { sortMilestones } from "../shared/milestoneOrder.ts";
+import { findMilestone, MILESTONE_VERSION, milestoneIdFor, milestoneLabel, sortMilestones } from "../shared/milestoneOrder.ts";
+import { newRequestId } from "@infodb/p3-shared/node/fsutil.ts";
 import { parse, splitPair, list, date, readBody, readAttachFiles } from "./args.ts";
 import { Output, formatEntity, deps, reopenedNote, warn } from "./output.ts";
 import { completeOrProblems, localMode, printPrepared } from "./localCommands.ts";
@@ -41,7 +43,6 @@ export async function requestCommand(
     case "add": {
       const title = rest.join(" ").trim();
       if (!title) throw new UsageError("タイトルを指定してください");
-      checkMilestone(ctx, o.milestone);
       const files = await readAttachFiles(o.attach ?? []);
       const r = await createRequest(
         ctx,
@@ -77,12 +78,13 @@ export async function requestCommand(
       const status = o.status?.split(",");
       // --parent: 直下の子だけを、親の表示順（子の一覧・詳細・画面と同じ）で
       const parent = o.parent === undefined ? undefined : parentArg(o.parent);
+      const milestoneFilter = o.milestone && milestoneRecordId(ctx.ws, o.milestone);
       const reqs = (parent === undefined ? ctx.ws.requests.list() : hierarchyNow(ctx.ws).children(parent))
         .filter((r) => !status || status.includes(r.status))
-        .filter((r) => !o.milestone || r.milestone === o.milestone)
+        .filter((r) => !milestoneFilter || r.milestone === milestoneFilter)
         .filter((r) => !o.tag?.length || o.tag.some((t) => r.tags.includes(t)));
       return out.result(reqs, () =>
-        table(reqs.map((r) => [r.id, r.status, r.title, r.milestone ?? "", r.due ?? "", r.tags.map((t) => `#${t}`).join(" "), r.parent ? `↑${r.parent}` : ""])) || "要望はありません",
+        table(reqs.map((r) => [r.id, r.status, r.title, r.milestone ? milestoneName(ctx.ws, r.milestone) : "", r.due ?? "", r.tags.map((t) => `#${t}`).join(" "), r.parent ? `↑${r.parent}` : ""])) || "要望はありません",
       );
     }
     case "show": {
@@ -171,110 +173,121 @@ export async function requestCommand(
 
 /** マイルストーン（リリース）。複数の要望をまとめる単位で、project.yaml に書く */
 const MILESTONE_USAGE =
-  "p3 milestone [ls | show <id> | add <id> | set <id> | rm <id> | purpose <id> (--body 本文|- | --file ファイル | --off) | goal add <id> <文> | goal set <id> <G番号> <文> | goal rm <id> <G番号> | review <id> | reviews <id> | review-show <id> <run> | review-cancel <id> <run>]";
+  "p3 milestone [ls | show <版> | add <版> | set <版> [--version <新しい版>] | rm <版> | purpose <版> (--body 本文|- | --file ファイル | --off) | goal add <版> <文> | goal set <版> <G番号> <文> | goal rm <版> <G番号> | review <版> | reviews <版> | review-show <版> <run> | review-cancel <版> <run>]";
 
 /**
- * マイルストーンの操作。保存はロックの中で読んだ最新の並びから作り直す（Workspace.updateMilestones。指定した項目のほかを巻き戻さない）。
- * --version（show --json の milestonesVersion）を付けると、その版から変わっていれば競合（終了コード 3）で何も書かない
+ * マイルストーンの操作。人が指すのは版で、ID は p3 が振る（add で要望 ID と同じ形を振る。人には見せない）。
+ * 保存はロックの中で読んだ最新の並びから作り直す（Workspace.updateMilestones。指定した項目のほかを巻き戻さない）。
+ * --if-match（show --json の milestonesVersion）を付けると、その時から変わっていれば競合（終了コード 3）で何も書かない
  */
 export async function milestoneCommand(ctx: P3Context, out: Output, args: string[], o: ReturnType<typeof parse>["values"], actor?: string): Promise<number> {
-  const [sub, id] = args;
-  if (sub === "review" || sub === "reviews" || sub === "review-show" || sub === "review-cancel") return reviewCommand(ctx, out, args, o, actor);
+  const [sub, version] = args;
   const ms = ctx.ws.project.milestones;
+  /** 版のマイルストーンの ID（無い版は使い方の誤り） */
+  const idOf = (v: string | undefined, cmd: string): string => {
+    if (!v) throw new UsageError(`p3 milestone ${cmd} <版>`);
+    const m = findMilestone(ms, v);
+    if (!m) throw new UsageError(`マイルストーンがありません: ${v}（p3 milestone ls）`);
+    return m.id;
+  };
+  if (sub === "review" || sub === "reviews" || sub === "review-show" || sub === "review-cancel") {
+    if (!version) throw new UsageError(`p3 milestone ${sub} <版>${sub === "review-show" || sub === "review-cancel" ? " <run>" : ""}`);
+    // 履歴は登録から消えたマイルストーンの分も読める（実行は登録にあるものだけ。core が断る）
+    const mid = milestoneIdFor(ms, version);
+    if (!mid) throw new UsageError(`マイルストーンがありません: ${version}（p3 milestone ls）`);
+    return reviewCommand(ctx, out, [sub, mid, ...args.slice(2)], o, actor);
+  }
   const count = (mid: string) => ctx.ws.requests.list().filter((r) => r.milestone === mid).length;
-  const save = { milestonesVersion: o.version };
+  const save = { milestonesVersion: o["if-match"] };
   /** 最新の並びの中で id のマイルストーンを変える（無ければ使い方の誤り） */
   const change = async (mid: string, fn: (m: Milestone) => Milestone): Promise<Milestone> => {
     const p = await ctx.ws.updateMilestones((cur) => {
-      if (!cur.some((m) => m.id === mid)) throw new UsageError(`マイルストーンがありません: ${mid}`);
+      if (!cur.some((m) => m.id === mid)) throw new UsageError(`マイルストーンがありません: ${version}`);
       return cur.map((m) => (m.id === mid ? fn(m) : m));
     }, save);
     return p.milestones.find((m) => m.id === mid)!;
   };
-  const needId = (cmd: string) => {
-    if (!id) throw new UsageError(`p3 milestone ${cmd} <id>`);
-    return id;
-  };
-  if (sub === "add" || sub === "set") {
-    if (!id || !/^[A-Za-z0-9._-]+$/.test(id)) throw new UsageError(`p3 milestone ${sub} <id>（英数字と . _ -）`);
-    const make = (cur: Milestone | undefined): Milestone => ({
-      ...cur,
-      id,
-      title: o.title ?? cur?.title ?? id,
-      due: o.due !== undefined ? (o.due ? date(o.due) : undefined) : cur?.due,
-      done: o.done ?? cur?.done,
-    });
-    let existed = false;
-    const p = await ctx.ws.updateMilestones((cur) => {
-      const was = cur.find((m) => m.id === id);
-      existed = !!was;
-      if (sub === "add" && was) throw new UsageError(`既にあります: ${id}（変えるなら p3 milestone set）`);
-      if (sub === "set" && !was) throw new UsageError(`マイルストーンがありません: ${id}`);
-      return was ? cur.map((m) => (m.id === id ? make(m) : m)) : [...cur, make(undefined)];
-    }, save);
+  if (sub === "add") {
+    if (!version || !MILESTONE_VERSION.test(version)) throw new UsageError("p3 milestone add <版>（英数字と . _ -）");
+    if (o.version !== undefined) throw new UsageError("add の版は p3 milestone add <版> で指定します（--version は set で版を変えるとき）");
+    const id = newRequestId();
+    const p = await ctx.ws.updateMilestones(
+      (cur) => [...cur, { id, version, title: o.title ?? version, due: o.due ? date(o.due) : undefined, done: o.done }],
+      save,
+    );
     const next = p.milestones.find((m) => m.id === id)!;
-    return out.result(next, () => `${existed ? "更新" : "追加"}しました: ${next.title}（${id}${next.due ? ` · ${next.due}` : ""}）`);
+    return out.result(next, () => `追加しました: ${next.version}  ${next.title}${next.due ? ` · ${next.due}` : ""}`);
+  }
+  if (sub === "set") {
+    const mid = idOf(version, "set");
+    const m = await change(mid, (cur) => ({
+      ...cur,
+      version: o.version ?? cur.version,
+      title: o.title ?? cur.title,
+      due: o.due !== undefined ? (o.due ? date(o.due) : undefined) : cur.due,
+      done: o.done ?? cur.done,
+    }));
+    return out.result(m, () => `更新しました: ${m.version}${m.version !== version ? `（版 ${version} → ${m.version}）` : ""}  ${m.title}${m.due ? ` · ${m.due}` : ""}`);
   }
   if (sub === "rm" || sub === "remove") {
-    if (!id || !ms.some((m) => m.id === id)) throw new UsageError(`マイルストーンがありません: ${id ?? ""}`);
-    await checkMilestoneRemoval(ctx, ms.filter((m) => m.id !== id).map((m) => m.id));
-    await ctx.ws.updateMilestones((cur) => cur.filter((m) => m.id !== id), save);
-    return out.result({ removed: id }, () => `外しました: ${id}`);
+    const mid = idOf(version, "rm");
+    await checkMilestoneRemoval(ctx, ms.filter((m) => m.id !== mid).map((m) => m.id));
+    await ctx.ws.updateMilestones((cur) => cur.filter((m) => m.id !== mid), save);
+    return out.result({ removed: mid, version }, () => `外しました: ${version}`);
   }
   if (sub === "show") {
-    const mid = needId("show");
-    const m = ms.find((x) => x.id === mid);
-    if (!m) throw new UsageError(`マイルストーンがありません: ${mid}`);
-    return out.result({ ...m, requests: count(mid), milestonesVersion: ctx.ws.milestonesVersion }, () => formatMilestone(m, count(mid)));
+    const m = ms.find((x) => x.id === idOf(version, "show"))!;
+    return out.result({ ...m, requests: count(m.id), milestonesVersion: ctx.ws.milestonesVersion }, () => formatMilestone(m, count(m.id)));
   }
   if (sub === "purpose") {
-    const mid = needId("purpose");
+    const mid = idOf(version, "purpose");
     const given = [o.off, o.body !== undefined, o.file !== undefined].filter(Boolean).length;
-    if (given !== 1) throw new UsageError(`p3 milestone purpose ${mid} --body 本文|- か --file ファイル か --off（どれか1つ）`);
+    if (given !== 1) throw new UsageError(`p3 milestone purpose ${version} --body 本文|- か --file ファイル か --off（どれか1つ）`);
     const text = o.off ? "" : o.file !== undefined ? await readFile(resolvePath(process.cwd(), o.file), "utf8") : readBody(o.body);
     const m = await change(mid, (x) => ({ ...x, purpose: text }));
-    return out.result(m, () => (m.purpose ? `目的を保存しました: ${mid}` : `目的を外しました: ${mid}`));
+    return out.result(m, () => (m.purpose ? `目的を保存しました: ${m.version}` : `目的を外しました: ${m.version}`));
   }
   if (sub === "goal") {
-    const [, op, mid, a, b] = args;
-    if (!mid || !["add", "set", "rm", "remove"].includes(op ?? "")) throw new UsageError("p3 milestone goal add <id> <文> | goal set <id> <G番号> <文> | goal rm <id> <G番号>");
+    const [, op, v, a, b] = args;
+    if (!v || !["add", "set", "rm", "remove"].includes(op ?? "")) throw new UsageError("p3 milestone goal add <版> <文> | goal set <版> <G番号> <文> | goal rm <版> <G番号>");
+    const mid = idOf(v, `goal ${op}`);
     if (op === "add") {
-      if (a === undefined) throw new UsageError(`p3 milestone goal add ${mid} <文>`);
+      if (a === undefined) throw new UsageError(`p3 milestone goal add ${v} <文>`);
       let gid = "";
       const m = await change(mid, (x) => {
         gid = nextGoalId(x.goals ?? []);
         return { ...x, goals: [...(x.goals ?? []), { id: gid, text: a }] };
       });
-      return out.result({ ...m, added: gid }, () => `予定機能を追加しました: ${mid} ${gid}`);
+      return out.result({ ...m, added: gid }, () => `予定機能を追加しました: ${v} ${gid}`);
     }
-    if (!a) throw new UsageError(`p3 milestone goal ${op} ${mid} <G番号>`);
+    if (!a) throw new UsageError(`p3 milestone goal ${op} ${v} <G番号>`);
     const exists = (x: Milestone) => {
-      if (!(x.goals ?? []).some((g) => g.id === a)) throw new UsageError(`予定機能がありません: ${mid} ${a}`);
+      if (!(x.goals ?? []).some((g) => g.id === a)) throw new UsageError(`予定機能がありません: ${v} ${a}`);
     };
     if (op === "set") {
-      if (b === undefined) throw new UsageError(`p3 milestone goal set ${mid} ${a} <文>`);
+      if (b === undefined) throw new UsageError(`p3 milestone goal set ${v} ${a} <文>`);
       const m = await change(mid, (x) => (exists(x), { ...x, goals: (x.goals ?? []).map((g) => (g.id === a ? { ...g, text: b } : g)) }));
-      return out.result(m, () => `予定機能を更新しました: ${mid} ${a}`);
+      return out.result(m, () => `予定機能を更新しました: ${v} ${a}`);
     }
     const m = await change(mid, (x) => (exists(x), { ...x, goals: (x.goals ?? []).filter((g) => g.id !== a) }));
-    return out.result({ ...m, removed: a }, () => `予定機能を外しました: ${mid} ${a}`);
+    return out.result({ ...m, removed: a }, () => `予定機能を外しました: ${v} ${a}`);
   }
   if (sub && sub !== "ls" && sub !== "list") throw new UsageError(MILESTONE_USAGE);
   const shown = sortMilestones(ms);
   return out.result(
     shown,
     () =>
-      table(shown.map((m) => [m.id, m.title, m.due ?? "", m.done ? "済" : "", `要望 ${count(m.id)}`, m.purpose ? "目的あり" : "", m.goals?.length ? `予定機能 ${m.goals.length}` : ""])) ||
-      "マイルストーンはありません（p3 milestone add v0.1 --title 最初のリリース --due 2026-11-30）",
+      table(shown.map((m) => [m.version, m.title, m.due ?? "", m.done ? "済" : "", `要望 ${count(m.id)}`, m.purpose ? "目的あり" : "", m.goals?.length ? `予定機能 ${m.goals.length}` : ""])) ||
+      "マイルストーンはありません（p3 milestone add 0.1.0 --title 最初のリリース --due 2026-11-30）",
   );
 }
 
 /** milestone show の人向けの表示 */
 function formatMilestone(m: Milestone, requests: number): string {
-  const lines = [`${m.id}  ${m.title}${m.due ? `  期限 ${m.due}` : ""}${m.done ? "  リリース済み" : ""}  要望 ${requests}`, "", "目的:"];
-  lines.push(m.purpose ? m.purpose.split("\n").map((l) => `  ${l}`).join("\n") : `  （なし。p3 milestone purpose ${m.id} --file 目的.md）`);
+  const lines = [`${m.version}  ${m.title}${m.due ? `  期限 ${m.due}` : ""}${m.done ? "  リリース済み" : ""}  要望 ${requests}`, "", "目的:"];
+  lines.push(m.purpose ? m.purpose.split("\n").map((l) => `  ${l}`).join("\n") : `  （なし。p3 milestone purpose ${m.version} --file 目的.md）`);
   lines.push("", "予定している機能・目標:");
-  lines.push(m.goals?.length ? m.goals.map((g) => `  ${g.id}  ${g.text}`).join("\n") : `  （なし。p3 milestone goal add ${m.id} "文"）`);
+  lines.push(m.goals?.length ? m.goals.map((g) => `  ${g.id}  ${g.text}`).join("\n") : `  （なし。p3 milestone goal add ${m.version} "文"）`);
   return lines.join("\n");
 }
 
@@ -287,7 +300,7 @@ function formatMilestone(m: Milestone, requests: number): string {
  */
 async function reviewCommand(ctx: P3Context, out: Output, args: string[], o: ReturnType<typeof parse>["values"], actor?: string): Promise<number> {
   const [sub, mid, run] = args;
-  if (!mid) throw new UsageError(`p3 milestone ${sub} <id>${sub === "review-show" || sub === "review-cancel" ? " <run>" : ""}`);
+  const name = milestoneLabel(ctx.ws.project.milestones, mid);
   const svc = ctx.milestoneReview;
   if (sub === "reviews") {
     const items = await svc.list(mid);
@@ -300,31 +313,31 @@ async function reviewCommand(ctx: P3Context, out: Output, args: string[], o: Ret
                 : [x.run.id, REVIEW_STATUS_LABELS[x.run.status], x.run.startedAt.slice(0, 16).replace("T", " "), verdictSummary(x.verdicts), x.run.error ?? ""],
             ),
           )
-        : `レビューの履歴はありません（p3 milestone review ${mid}）`,
+        : `レビューの履歴はありません（p3 milestone review ${name}）`,
     );
   }
   if (sub === "review-show" || sub === "review-cancel") {
-    if (!run) throw new UsageError(`p3 milestone ${sub} ${mid} <run>`);
+    if (!run) throw new UsageError(`p3 milestone ${sub} ${name} <run>`);
     if (sub === "review-show") {
       const d = await svc.get(mid, run);
-      return out.result(d, () => formatReview(d));
+      return out.result(d, () => formatReview(d, name));
     }
-    return cancelReview(svc, out, mid, run, o, actor);
+    return cancelReview(svc, out, mid, name, run, o, actor);
   }
   // 手元のエージェントに頼む（core/localRun.ts の契約。--cancel は手元の run も Codex / Mock の run も review-cancel と同じ）
-  const local = localMode(o, `p3 milestone review ${mid}`, "MR-...");
-  if (local === "prepare") return printPrepared(out, "レビュー", await svc.prepare(mid, actor), { milestone: mid });
-  if (local === "cancel") return cancelReview(svc, out, mid, o.run!, o, actor);
+  const local = localMode(o, `p3 milestone review ${name}`, "MR-...");
+  if (local === "prepare") return printPrepared(out, "レビュー", await svc.prepare(mid, actor), { milestone: mid, version: name });
+  if (local === "cancel") return cancelReview(svc, out, mid, name, o.run!, o, actor);
   if (local === "complete") {
-    return completeOrProblems(out, o.json, { milestone: mid, run: o.run! }, async () => {
+    return completeOrProblems(out, o.json, { milestone: mid, version: name, run: o.run! }, async () => {
       const r = await svc.complete(mid, o.run!);
       const d = await svc.get(mid, o.run!);
-      return out.result({ ...d, already: r.already }, () => `${r.already ? `${o.run} は取り込み済みです（何も変えていません）` : `${o.run} を取り込みました`}\n${formatReview(d)}`);
+      return out.result({ ...d, already: r.already }, () => `${r.already ? `${o.run} は取り込み済みです（何も変えていません）` : `${o.run} を取り込みました`}\n${formatReview(d, name)}`);
     });
   }
   if (o.engine !== undefined && o.engine !== "codex" && o.engine !== "mock") throw new UsageError("--engine は codex か mock");
   const started = await svc.start(mid, actor, o.engine);
-  process.stderr.write(`レビューを始めました: ${mid}/${started.id}（Ctrl-C で取り消す）\n`);
+  process.stderr.write(`レビューを始めました: ${name}/${started.id}（Ctrl-C で取り消す）\n`);
   let shown = 0;
   const tick = setInterval(() => {
     void svc.get(mid, started.id).then((d) => {
@@ -343,17 +356,17 @@ async function reviewCommand(ctx: P3Context, out: Output, args: string[], o: Ret
     else process.stderr.write(`${REVIEW_STATUS_LABELS[d.run.status]}: ${d.run.error ?? ""}\n`);
     return 1;
   }
-  return out.result(d, () => formatReview(d));
+  return out.result(d, () => formatReview(d, name));
 }
 
-async function cancelReview(svc: P3Context["milestoneReview"], out: Output, mid: string, run: string, o: ReturnType<typeof parse>["values"], actor?: string): Promise<number> {
+async function cancelReview(svc: P3Context["milestoneReview"], out: Output, mid: string, name: string, run: string, o: ReturnType<typeof parse>["values"], actor?: string): Promise<number> {
   const r = await svc.cancel(mid, run, actor, { acknowledgeStopped: o["acknowledge-stopped"] });
   return out.result(r, () =>
     r.requested
-      ? `取消を頼みました: ${mid}/${run}（実行しているプロセスが見つけて止めます）`
+      ? `取消を頼みました: ${name}/${run}（実行しているプロセスが見つけて止めます）`
       : r.run.abandoned
-        ? `中断にしました: ${mid}/${run}（記録の上で終わりにしました。ほかの環境で動いているプロセスを止めたとは限りません）`
-        : `終わりにしました: ${mid}/${run}（${REVIEW_STATUS_LABELS[r.run.status]}${r.run.error ? `: ${r.run.error}` : ""}）`,
+        ? `中断にしました: ${name}/${run}（記録の上で終わりにしました。ほかの環境で動いているプロセスを止めたとは限りません）`
+        : `終わりにしました: ${name}/${run}（${REVIEW_STATUS_LABELS[r.run.status]}${r.run.error ? `: ${r.run.error}` : ""}）`,
   );
 }
 
@@ -363,12 +376,12 @@ function verdictSummary(v: Partial<Record<ReviewVerdict, number>> | undefined): 
 }
 
 /** review-show の人向けの表示 */
-function formatReview(d: ReviewDetail): string {
+function formatReview(d: ReviewDetail, name: string): string {
   const { run, input, result } = d;
-  const lines = [`${run.milestone}/${run.id}  ${REVIEW_STATUS_LABELS[run.status]}  ${run.startedAt}${run.startedBy ? `  ${run.startedBy}` : ""}  (${run.engine})`];
+  const lines = [`${name}/${run.id}  ${REVIEW_STATUS_LABELS[run.status]}  ${run.startedAt}${run.startedBy ? `  ${run.startedBy}` : ""}  (${run.engine})`];
   if (run.error) lines.push(`  ${run.error}`);
   if (d.owner && d.owner.state !== "local" && d.owner.state !== "alive") {
-    lines.push(`  実行しているプロセスを確かめられません（${"reason" in d.owner ? d.owner.reason : ""}）。止まっていると確かめたら p3 milestone review-cancel ${run.milestone} ${run.id} --acknowledge-stopped`);
+    lines.push(`  実行しているプロセスを確かめられません（${"reason" in d.owner ? d.owner.reason : ""}）。止まっていると確かめたら p3 milestone review-cancel ${name} ${run.id} --acknowledge-stopped`);
   }
   if (input) {
     lines.push("", "評価したときの目的:", input.milestone.purpose ? input.milestone.purpose.split("\n").map((l) => `  ${l}`).join("\n") : "  （なし）");

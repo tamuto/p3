@@ -28,14 +28,14 @@ function KeyList() {
       {load.kind === "error" && <Alert>観測の項目を読めませんでした: {load.message}</Alert>}
       {load.kind === "ok" && (
         <>
-          {load.value.milestones.length > 0 && (
+          {load.value.milestoneChoices.length > 0 && (
             <label className="flex max-w-sm flex-col gap-1">
               マイルストーン
               <select className={inputCls} value={m ?? ""} onChange={(e) => void navigate({ to: "/observer", search: { m: e.target.value || undefined } })}>
                 <option value="">すべての値</option>
-                {load.value.milestones.map((x) => (
-                  <option key={x} value={x}>
-                    {x}
+                {load.value.milestoneChoices.map((x) => (
+                  <option key={x.value} value={x.value}>
+                    {x.label}
                   </option>
                 ))}
               </select>

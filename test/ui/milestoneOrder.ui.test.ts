@@ -1,5 +1,5 @@
-// マイルストーンの並び: 新しい要望と要望の管理情報の選ぶ欄・リリースノートの一覧・設定の一覧を ID のバージョンの降順で出す。
-// 選んだ ID は保ち、表示だけでは project.yaml を書き換えない。リリースノートの「マイルストーン」タブは編集の間は行を動かさず、
+// マイルストーンの並び: 新しい要望と要望の管理情報の選ぶ欄・リリースノートの一覧・設定の一覧を版の降順で出す。
+// 選んだマイルストーンは保ち、表示だけでは project.yaml を書き換えない。リリースノートの「マイルストーン」タブは編集の間は行を動かさず、
 // 保存した後に降順に並べ直す。要望の選ぶ欄はリリース済みを出さない（その要望の今の値なら、その1件は残す）。
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,11 +24,15 @@ async function prepare(env: UiEnv) {
 
 const optionValues = (select: Locator) => select.locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
 
-describe.skipIf(!inject("chromium").available)("マイルストーンの並び（ID のバージョンの降順）", () => {
+describe.skipIf(!inject("chromium").available)("マイルストーンの並び（版の降順）", () => {
   let s: Scenario;
   let yaml = "";
   const projectYaml = () => readFileSync(join(s.env.repo, ".p3", "project.yaml"), "utf8");
-  const milestoneOf = async (id: string) => (JSON.parse(await s.env.p3(["request", "show", id, "--json"])) as { item: { milestone?: string } }).item.milestone;
+  /** 要望のマイルストーンの版（保存してあるのは ID） */
+  const milestoneOf = async (id: string) => {
+    const mid = (JSON.parse(await s.env.p3(["request", "show", id, "--json"])) as { item: { milestone?: string } }).item.milestone;
+    return (JSON.parse(await s.env.p3(["milestone", "--json"])) as { id: string; version: string }[]).find((m) => m.id === mid)?.version ?? mid;
+  };
   beforeAll(async () => {
     s = await openScenario("マイルストーンの並び", { prepare });
     yaml = projectYaml();
@@ -37,7 +41,7 @@ describe.skipIf(!inject("chromium").available)("マイルストーンの並び�
     await s?.close();
   });
 
-  it("要望の選ぶ欄は降順で、「（なし）」が先頭。選んだ ID はそのまま保存する", async () => {
+  it("要望の選ぶ欄は降順で、「（なし）」が先頭。選んだマイルストーンをそのまま保存する", async () => {
     const { page, step } = s;
     let created = "";
     await step("新しい要望", async () => {
@@ -87,7 +91,7 @@ describe.skipIf(!inject("chromium").available)("マイルストーンの並び�
   it("マイルストーンのタブは降順で出し、編集の間は行を動かさず正しい行を変える・消す。保存すると降順に並べ直す（保存の順は登録の順のまま）", async () => {
     const { page, step } = s;
     const panel = page.getByRole("tabpanel", { name: "マイルストーン" });
-    const idInputs = panel.getByPlaceholder("v0.2", { exact: true });
+    const idInputs = panel.getByPlaceholder("1.1.0", { exact: true });
     const shownIds = () => idInputs.evaluateAll((is) => is.map((i) => (i as HTMLInputElement).value));
     const row = (k: number) => idInputs.nth(k).locator("xpath=..");
     await step("開いたときは降順", async () => {
@@ -96,7 +100,7 @@ describe.skipIf(!inject("chromium").available)("マイルストーンの並び�
       expect(await shownIds()).toEqual(["v0.10", "v0.9", "v0.2", "v0.1"]);
       expect(projectYaml()).toBe(yaml);
     });
-    await step("v0.2 の ID を書き換えても行は動かず、入力を続けられる", async () => {
+    await step("v0.2 の版を書き換えても行は動かず、入力を続けられる", async () => {
       const input = idInputs.nth(2);
       await input.click();
       await input.press("End");
@@ -121,18 +125,19 @@ describe.skipIf(!inject("chromium").available)("マイルストーンの並び�
       await panel.getByRole("button", { name: "保存", exact: true }).click();
       await until.visible(panel.getByText("保存しました"));
       await expect.poll(shownIds).toEqual(["v1.0", "v0.11", "v0.10", "v0.9"]);
-      const ms = JSON.parse(await s.env.p3(["milestone", "--json"])) as { id: string; title: string }[];
-      expect(ms.map((m) => [m.id, m.title])).toEqual([
+      const ms = JSON.parse(await s.env.p3(["milestone", "--json"])) as { version: string; title: string }[];
+      expect(ms.map((m) => [m.version, m.title])).toEqual([
         ["v1.0", "一・〇"],
         ["v0.11", "十一"],
         ["v0.10", "十"],
         ["v0.9", "九"],
       ]);
-      // project.yaml は登録の順のまま（v0.2 を書き換えた場所に v0.11、消した v0.1 は無く、足した v1.0 は最後）
+      // project.yaml は登録の順のまま（v0.2 の行は版が v0.11 に、消した v0.1 は無く、足した v1.0 は最後）
       const saved = projectYaml();
-      const at = (id: string) => saved.indexOf(`id: ${id}\n`);
+      const at = (v: string) => saved.indexOf(`version: ${v}\n`);
       expect([at("v0.9"), at("v0.11"), at("v0.10"), at("v1.0")].every((x, i, a) => x >= 0 && (i === 0 || a[i - 1] < x)), saved).toBe(true);
-      expect(saved).not.toContain("id: v0.1\n");
+      expect(saved).not.toContain("version: v0.1\n");
+      expect(saved).not.toContain("version: v0.2\n");
     });
   });
 

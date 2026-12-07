@@ -7,6 +7,7 @@ import { currentOwner, type OwnerProbe, type OwnerState } from "../../../core/pr
 import { classifyAiFailure, pickReviewer, ReviewCancelRefused, ReviewRunner, startedNow } from "../../../core/reviewRuns.ts";
 import type { Summarizer } from "../../../core/preflight/engine.ts";
 import type { Workspace } from "../../../core/store/workspace.ts";
+import { milestoneName } from "../../../core/milestones.ts";
 import { extractReviewInput } from "./material.ts";
 import { InvalidReview, parseReview, REVIEW_INPUT_LIMIT, reviewPrompt, type ReviewLocals } from "./review.ts";
 import { checkReviewMilestoneId, newReviewRunId } from "./store.ts";
@@ -54,6 +55,8 @@ export interface ReviewDetail extends ReviewRecord {
 }
 
 export class MilestoneReviewService {
+  /** 人向けの文に出すマイルストーンの名前（版） */
+  private readonly name = (mid: string) => milestoneName(this.ws, mid);
   /** 実行の骨組み（二重の開始・時間切れ・取消・回復・遅れた結果の拒否）は reviewRuns.ts の ReviewRunner（タスクの AI レビューと共通） */
   private runner: ReviewRunner<ReviewRun, ReviewResult, ReviewRecord>;
 
@@ -81,11 +84,11 @@ export class MilestoneReviewService {
     if (expectedHash !== undefined && expectedHash !== input.hash) {
       throw new ReviewRejected("material_changed", "確かめた後で材料（目的・要望・タスク・コード・品質基準）が変わりました。もう一度確かめてから始めてください");
     }
-    if (!input.milestone.known) throw new ReviewRejected("unknown_milestone", `マイルストーンがありません: ${mid}`);
+    if (!input.milestone.known) throw new ReviewRejected("unknown_milestone", `マイルストーンがありません: ${this.name(mid)}`);
     if (!input.units.length) {
       throw new ReviewRejected(
         "no_goals",
-        `マイルストーン ${mid} に目的も予定機能もありません。先に書いてください（画面のリリースノートの「マイルストーン」タブ、または p3 milestone purpose ${mid} --file 目的.md / p3 milestone goal add ${mid} "文"）`,
+        `マイルストーン ${this.name(mid)} に目的も予定機能もありません。先に書いてください（画面のリリースノートの「マイルストーン」タブ、または p3 milestone purpose ${this.name(mid)} --file 目的.md / p3 milestone goal add ${this.name(mid)} "文"）`,
       );
     }
     const { instructions, prompt, size } = reviewPrompt(input);
@@ -105,12 +108,12 @@ export class MilestoneReviewService {
   /** 実行中・待っている run があるときの断り */
   private busy(mid: string) {
     return ({ run: r, owner: o }: { run: ReviewRun; owner: { state: "local" } | OwnerState }) => {
-      if (r.engine === "local") return new ReviewRejected("running", waitingMessage(`${mid} のレビュー`, `p3 milestone review ${mid}`, r.id), r.id);
+      if (r.engine === "local") return new ReviewRejected("running", waitingMessage(`${this.name(mid)} のレビュー`, `p3 milestone review ${this.name(mid)}`, r.id), r.id);
       const hint =
         o.state === "unknown"
-          ? `。実行しているプロセスを確かめられません（${o.reason}）。止まっていると確かめたら p3 milestone review-cancel ${mid} ${r.id} --acknowledge-stopped で中断できます`
+          ? `。実行しているプロセスを確かめられません（${o.reason}）。止まっていると確かめたら p3 milestone review-cancel ${this.name(mid)} ${r.id} --acknowledge-stopped で中断できます`
           : "。終わるのを待つか取り消してください";
-      return new ReviewRejected("running", `${mid} のレビューは実行中です（${r.id}）${hint}`, r.id);
+      return new ReviewRejected("running", `${this.name(mid)} のレビューは実行中です（${r.id}）${hint}`, r.id);
     };
   }
 
@@ -171,7 +174,7 @@ export class MilestoneReviewService {
     const run: ReviewRun = { id: newReviewRunId(), milestone: mid, status: "running", engine: "local", startedAt: startedNow(), ...(actor ? { startedBy: actor } : {}), inputHash: input.hash, log: [] };
     const runDir = this.store.runDir(mid, run.id);
     const resultFile = join(runDir, LOCAL_REVIEW_RESULT);
-    const next = localNext(`p3 milestone review ${mid}`, run.id);
+    const next = localNext(`p3 milestone review ${this.name(mid)}`, run.id);
     const p = reviewPrompt(input, { refPath: (c) => locals[c.name] ?? c.name, resultFile });
     const instructions = join(runDir, LOCAL_INSTRUCTIONS_FILE);
     run.log.push({ at: new Date().toISOString(), kind: "info", text: `手元のエージェントの結果を待っています（指示: ${LOCAL_INSTRUCTIONS_FILE}。取り込みは ${next.complete}）` });
@@ -179,7 +182,7 @@ export class MilestoneReviewService {
       mid,
       async () => {
         await this.store.create(input, run);
-        await writeFileAtomic(instructions, localInstructionsDoc(`P3 のマイルストーンのレビューの指示（${mid}）`, `${p.instructions}\n${localWriteScope(runDir, [LOCAL_REVIEW_RESULT], "run.json・input.json")}`, p.prompt));
+        await writeFileAtomic(instructions, localInstructionsDoc(`P3 のマイルストーンのレビューの指示（${this.name(mid)}）`, `${p.instructions}\n${localWriteScope(runDir, [LOCAL_REVIEW_RESULT], "run.json・input.json")}`, p.prompt));
       },
       this.busy(mid),
     );
@@ -218,7 +221,7 @@ export class MilestoneReviewService {
     if (!(await this.store.hasHistory(mid).catch(() => false))) return undefined;
     for (const id of await this.store.runIds(mid)) {
       const r = await this.store.readRun(mid, id).catch(() => undefined);
-      if (r?.status === "running" && r.engine === "local") return waitingMessage(`${mid} のレビュー`, `p3 milestone review ${mid}`, r.id);
+      if (r?.status === "running" && r.engine === "local") return waitingMessage(`${this.name(mid)} のレビュー`, `p3 milestone review ${this.name(mid)}`, r.id);
     }
     return undefined;
   }

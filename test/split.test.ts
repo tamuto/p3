@@ -15,7 +15,7 @@ import { makeProject, newTask } from "./helpers.ts";
 const bullets = (n: number) => Array.from({ length: n }, (_, i) => `- 項目${i + 1}`).join("\n");
 
 async function setup(n = 6) {
-  const p = await makeProject({ milestones: [{ id: "v1", title: "最初" }] });
+  const p = await makeProject({ milestones: [{ id: "v1", version: "v1", title: "最初" }] });
   const parent = await createRequest(p.ctx, { title: "大きい要望", body: bullets(n), milestone: "v1", tags: ["big"], due: "2026-12-01" });
   const run = async (rid = parent.id) => {
     const { id } = await p.ctx.preflight.start(rid, { engine: "mock" });
@@ -47,12 +47,12 @@ describe("Mock の両モード", () => {
   it("Codex の依頼文に分割の基準・子の案の形・親の目的・今ある子を入れる", () => {
     const job = {
       project: { name: "p", description: "", repos: {}, milestones: [], branchPattern: "req/{id}", preflight: { instructions: "" } },
-      request: { id: "261001-aaaaa", title: "子", status: "draft", areas: [], tags: [], rev: 1, createdAt: "", updatedAt: "", body: "範囲" },
+      request: { id: "261001-aaaaa", version: "261001-aaaaa", title: "子", status: "draft", areas: [], tags: [], rev: 1, createdAt: "", updatedAt: "", body: "範囲" },
       refs: [],
       dataDir: "/tmp/data",
       runDir: "/tmp/data/requests/261001-aaaaa/preflight/PF-1",
-      parent: { id: "261001-bbbbb", title: "親の題", body: "親の目的" },
-      children: [{ id: "261001-ccccc", title: "孫", status: "draft" }],
+      parent: { id: "261001-bbbbb", version: "261001-bbbbb", title: "親の題", body: "親の目的" },
+      children: [{ id: "261001-ccccc", version: "261001-ccccc", title: "孫", status: "draft" }],
     } as unknown as PreflightJob;
     const text = codexPrompt(job);
     expect(text).toContain("想定するタスクの数が 6 以上");

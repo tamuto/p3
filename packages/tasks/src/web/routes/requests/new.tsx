@@ -88,8 +88,8 @@ function NewRequest() {
         <Field label="マイルストーン（任意）">
           <select className={`${inputCls} !w-56`} value={milestone} onChange={(e) => setMilestone(e.target.value)}>
             <option value="">（なし）</option>
-            {milestoneChoices(ctx.info.project.milestones, milestone).map((m) => (
-              <option key={m.id} value={m.id}>
+            {milestoneChoices(ctx.info.project.milestones).map((m) => (
+              <option key={m.id} value={m.version}>
                 {m.title}
                 {m.due ? `（${m.due}）` : ""}
               </option>

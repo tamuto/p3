@@ -111,7 +111,7 @@ export async function config(ws: Workspace, args: string[]): Promise<{ data: unk
     `name           ${p.name}`,
     `description    ${p.description || "（なし）"}`,
     `repos          ${p.repos.map((r) => r.name).join(", ") || "（なし）"}  (p3 repo ls)`,
-    `milestones     ${sortMilestones(p.milestones).map((m) => `${m.id}${m.due ? `(${m.due})` : ""}${m.done ? "[済]" : ""}`).join(", ") || "（なし）"}`,
+    `milestones     ${sortMilestones(p.milestones).map((m) => `${m.version}${m.due ? `(${m.due})` : ""}${m.done ? "[済]" : ""}`).join(", ") || "（なし）"}`,
     `branchPattern  ${p.branchPattern}`,
     `instructions   ${p.preflight.instructions || "（なし）"}`,
     "",

@@ -12,7 +12,7 @@ import { makeProject, newRequest, newTask } from "./helpers.ts";
 
 /** 親子の完了の判定・祖先を戻す・進捗・リリースノート（docs/architecture.md の「状態と完了の判定」「進捗とリリースノート」） */
 async function setup() {
-  const p = await makeProject({ milestones: [{ id: "v1", title: "最初" }, { id: "v2", title: "次" }] });
+  const p = await makeProject({ milestones: [{ id: "v1", version: "v1", title: "最初" }, { id: "v2", version: "v2", title: "次" }] });
   /** 要望（と、状態を指定したタスク）を作る。parent は親の ID */
   const add = async (title: string, status: string, tasks: string[] = [], parent?: string, milestone = "v1") => {
     await new Promise((r) => setTimeout(r, 2));

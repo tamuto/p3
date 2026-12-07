@@ -44,7 +44,7 @@ describe.skipIf(!inject("chromium").available)("マイルストーンレビュ�
       await panel(page).getByRole("link", { name: /目的・予定機能を書く・直す/ }).click();
       await until.url(page, /tab=milestones/);
       const mpanel = page.getByRole("tabpanel", { name: "マイルストーン" });
-      const ids = await mpanel.getByLabel("ID", { exact: true }).evaluateAll((is) => is.map((i) => (i as HTMLInputElement).value));
+      const ids = await mpanel.getByLabel("版", { exact: true }).evaluateAll((is) => is.map((i) => (i as HTMLInputElement).value));
       const row = mpanel.getByRole("listitem").nth(ids.indexOf("v1"));
       await row.getByRole("button", { name: /目的・予定機能/ }).click();
       await row.getByLabel("目的").fill("経費の申請を紙からなくす");
@@ -111,7 +111,9 @@ describe.skipIf(!inject("chromium").available)("マイルストーンレビュ�
       expect(runs[0].units.map((u) => u.id)).toEqual(["purpose"]);
     });
     await step("壊れた記録は読めない記録として出る", async () => {
-      const dir = join(s.env.repo, ".p3", "milestone-reviews", "v2", "MR-20260101-000000-abcd");
+      // 記録の置き場所は版ではなく p3 が振った ID
+      const id = (JSON.parse(await s.env.p3(["milestone", "show", "v2", "--json"])) as { id: string }).id;
+      const dir = join(s.env.repo, ".p3", "milestone-reviews", id, "MR-20260101-000000-abcd");
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "run.json"), "{ 壊れ");
       await reload(page);

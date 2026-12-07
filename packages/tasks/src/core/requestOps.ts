@@ -1,4 +1,5 @@
 import { REQUEST_FIELD_GROUPS, TASK_FIELD_GROUPS, withoutManaged } from "./store/fieldGroups.ts";
+import { milestoneIdOf, milestoneName, UnknownMilestoneError } from "./milestones.ts";
 import { acceptanceChanged, acceptanceSeqChanged, applyAcceptanceOps, type AcceptanceOp } from "../features/requirements/shared/acceptance.ts";
 import { applyBlockOp, checkBlockedStatus, type BlockOp } from "../shared/taskBlock.ts";
 import { qualityCriteria, QualityInputError } from "../features/quality/shared/quality.ts";
@@ -65,10 +66,19 @@ function changed(ctx: P3Context, kind: "task" | "request", request: string, ref?
   ctx.ws.emit({ type: "changed", kind, request, ref });
 }
 
-/** 要望のマイルストーンは project.yaml にあるものだけ */
+/** 要望のマイルストーンは project.yaml にあるものだけ（id は引き直した後の ID。親から写した値もここで確かめる） */
 export function checkMilestone(ctx: P3Context, id: string | null | undefined) {
-  if (id && !ctx.ws.project.milestones.some((m) => m.id === id)) {
-    throw new OpRuleError(`マイルストーンがありません: ${id}（p3 milestone add ${id} か、画面のリリースノートの「マイルストーン」タブで追加してください）`);
+  if (id && !ctx.ws.project.milestones.some((m) => m.id === id)) throw new OpRuleError(`マイルストーンがありません: ${milestoneName(ctx.ws, id)}`);
+}
+
+/** 人が指した版（milestone の入力）を ID にする。外す値（null・空）と未指定はそのまま */
+function withMilestoneId<T extends Partial<Request>>(ctx: P3Context, input: T): T {
+  if (!input.milestone) return input;
+  try {
+    return { ...input, milestone: milestoneIdOf(ctx.ws, input.milestone) };
+  } catch (e) {
+    if (!(e instanceof UnknownMilestoneError)) throw e;
+    throw new OpRuleError(`マイルストーンがありません: ${input.milestone}（p3 milestone add ${input.milestone} か、画面のリリースノートの「マイルストーン」タブで追加してください）`);
   }
 }
 
@@ -83,15 +93,15 @@ export async function checkMilestoneRemoval(ctx: P3Context, next: string[]): Pro
   const used = [...new Set(ctx.ws.requests.list().flatMap((r) => (r.milestone && removed.includes(r.milestone) ? [r.milestone] : [])))];
   if (used.length) {
     const n = (id: string) => ctx.ws.requests.list().filter((r) => r.milestone === id).length;
-    throw new OpRuleError(`使用中のマイルストーンは消せません: ${used.map((id) => `${id}（要望 ${n(id)} 件）`).join(", ")}。要望の milestone を外してから消してください`);
+    throw new OpRuleError(`使用中のマイルストーンは消せません: ${used.map((id) => `${milestoneName(ctx.ws, id)}（要望 ${n(id)} 件）`).join(", ")}。要望の milestone を外してから消してください`);
   }
   const notes = (await ctx.ws.releaseNotes.ids()).filter((id) => removed.includes(id));
   if (notes.length) {
-    throw new OpRuleError(`リリースノートのあるマイルストーンは消せません: ${notes.join(", ")}（release-notes/<ID>.md を残すなら消さないでください）`);
+    throw new OpRuleError(`リリースノートのあるマイルストーンは消せません: ${notes.map((id) => milestoneName(ctx.ws, id)).join(", ")}（ノートを残すなら消さないでください）`);
   }
   const reviewed = (await ctx.ws.milestoneReviews.milestones()).filter((id) => removed.includes(id));
   if (reviewed.length) {
-    throw new OpRuleError(`レビューの履歴のあるマイルストーンは消せません（ID も変えられません）: ${reviewed.join(", ")}（milestone-reviews/<ID>/ に残っています）`);
+    throw new OpRuleError(`レビューの履歴のあるマイルストーンは消せません: ${reviewed.map((id) => milestoneName(ctx.ws, id)).join(", ")}（版は変えられます）`);
   }
 }
 
@@ -252,7 +262,7 @@ export async function createRequest(ctx: P3Context, input: Partial<Request> & { 
     checkMilestone(ctx, inp.milestone);
     return ctx.ws.requests.create({ body: "", areas: [], tags: [], ...inp, status: "draft" }, actor);
   };
-  const { parent, ...rest } = input;
+  const { parent, ...rest } = withMilestoneId(ctx, input);
   const r = parent ? await withNewChild(ctx.ws, parent, rest, (inp) => create({ ...inp, title: input.title })) : await create(rest);
   changed(ctx, "request", r.id);
   if (r.parent) changed(ctx, "request", r.parent);
@@ -266,7 +276,7 @@ export async function createRequest(ctx: P3Context, input: Partial<Request> & { 
  */
 export async function updateRequest(ctx: P3Context, rid: string, input: Partial<Request>, opts: WriteOpts = {}): Promise<RequestResult> {
   // 確認事項への回答は操作（saveClarifyAnswer）でだけ変える（値をそのまま書く道は持たない）
-  const patch = withoutManaged(input, REQUEST_FIELD_GROUPS);
+  const patch = withMilestoneId(ctx, withoutManaged(input, REQUEST_FIELD_GROUPS));
   checkMilestone(ctx, patch.milestone);
   await checkStatusChange(ctx.ws, rid, patch.status);
   // 書く直前に読み直した値（観測のシステムの項目は、この値と書いた後の値で状態の変化を見る）

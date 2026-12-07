@@ -1,3 +1,5 @@
+import { newRequestId } from "@infodb/p3-shared/node/fsutil.ts";
+import { MILESTONE_VERSION } from "../../shared/milestoneOrder.ts";
 import { apiError } from "../../core/errorOutcome.ts";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -107,7 +109,10 @@ const projectPatch = z
     description: z.string(),
     milestones: z.array(
       z.object({
-        id: z.string().regex(/^[A-Za-z0-9._-]+$/, "マイルストーンの id は英数字と . _ -"),
+        /** 既にある行の ID（照合に使う。新しい行は省き、サーバが振る） */
+        id: z.string().min(1).optional(),
+        /** 人が見て指定する版（重複は保存の側で断る）。省くと、既にある行は今の版（無ければ id）のまま */
+        version: z.string().regex(MILESTONE_VERSION, "マイルストーンの版は英数字と . _ -").optional(),
         title: z.string().min(1),
         due: date.optional(),
         done: z.boolean().optional(),
@@ -126,10 +131,10 @@ const projectPatch = z
   })
   .partial()
   .superRefine((p, ctx) => {
-    for (const [label, ids] of [["マイルストーン", p.milestones?.map((x) => x.id) ?? []]] as const) {
-      const dup = ids.find((x, i) => ids.indexOf(x) !== i);
-      if (dup) ctx.addIssue({ code: "custom", message: `${label}の id が重複しています: ${dup}` });
-    }
+    const ids = p.milestones?.flatMap((x) => (x.id ? [x.id] : [])) ?? [];
+    const dup = ids.find((x, i) => ids.indexOf(x) !== i);
+    if (dup) ctx.addIssue({ code: "custom", message: `マイルストーンの id が重複しています: ${dup}` });
+    if (p.milestones?.some((x) => !x.id && !x.version)) ctx.addIssue({ code: "custom", message: "新しいマイルストーンには版（version）が要ります" });
   });
 
 /** null は「項目を消す」意味。frontmatter から外すため undefined に変換 */
@@ -195,10 +200,16 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
     }),
   );
   app.put("/project", async (c) => {
-    const { milestonesVersion, ...patch } = projectPatch.parse(await c.req.json());
+    const { milestonesVersion, milestones: rows, ...patch } = projectPatch.parse(await c.req.json());
     // 使っている要望・リリースノートのあるマイルストーンは消さない（CLI の milestone rm と同じ規則）
-    if (patch.milestones) await checkMilestoneRemoval(ctx, patch.milestones.map((m) => m.id));
-    const milestones = patch.milestones?.map((m) => Object.fromEntries(Object.entries(m).filter(([, v]) => v !== undefined)) as typeof m);
+    if (rows) await checkMilestoneRemoval(ctx, rows.flatMap((m) => (m.id ? [m.id] : [])));
+    // 新しい行（id なし）には ID を振る。人には版だけを見せる
+    const now = (id?: string) => ws.project.milestones.find((x) => x.id === id);
+    const milestones = rows?.map((m) => ({
+      ...(Object.fromEntries(Object.entries(m).filter(([, v]) => v !== undefined)) as typeof m),
+      id: m.id ?? newRequestId(),
+      version: m.version ?? now(m.id)?.version ?? m.id!,
+    }));
     return c.json(await ws.saveProject({ ...patch, ...(milestones ? { milestones } : {}) }, { milestonesVersion }));
   });
   app.get("/ai/manifest", (c) => c.json(AI_MANIFEST));

@@ -9,8 +9,8 @@ import type { ServerEvent } from "../packages/tasks/src/shared/types.ts";
 import { makeProject, newRequest, newTask } from "./helpers.ts";
 
 const MS = [
-  { id: "v1", title: "最初のリリース" },
-  { id: "v2", title: "次" },
+  { id: "v1", version: "v1", title: "最初のリリース" },
+  { id: "v2", version: "v2", title: "次" },
 ];
 
 async function setup() {
@@ -133,7 +133,7 @@ describe("マイルストーンの要望を一括で完了済にする", () => {
     // ノートだけが残ったマイルストーン
     await add("検索", "resolved", [{ status: "done", record: "x" }]);
     await saveReleaseNote(ctx, "v1", { body: "本文" });
-    await ctx.ws.saveProject({ milestones: [{ id: "v2", title: "次" }] });
+    await ctx.ws.saveProject({ milestones: [{ id: "v2", version: "v2", title: "次" }] });
     const p = await plan(ctx, "v1");
     expect(p.ready).toBe(false);
     expect(p.blockers[0].reason).toContain("project.yaml にありません");

@@ -1,3 +1,4 @@
+import { milestoneLabel } from "../../../shared/milestoneOrder.ts";
 import { createHash } from "node:crypto";
 import type { ReleaseMaterial, ReleaseRequestItem, ReleaseSource, ReleaseWarning, Request, Task } from "../../../shared/types.ts";
 import type { Hierarchy } from "../../../shared/hierarchy.ts";
@@ -30,7 +31,7 @@ const byId = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: 
 export function materialOf(ws: Workspace, mid: string): ReleaseMaterial {
   const m = ws.project.milestones.find((x) => x.id === mid);
   const warnings: ReleaseWarning[] = [];
-  if (!m) warnings.push({ code: "unknown_milestone", target: mid, message: `マイルストーン ${mid} は project.yaml にありません（直接編集で消えた可能性があります）` });
+  if (!m) warnings.push({ code: "unknown_milestone", target: mid, message: `マイルストーン ${milestoneLabel(ws.project.milestones, mid)} は project.yaml にありません（直接編集で消えた可能性があります）` });
   for (const [id, e] of ws.requests.errors) {
     warnings.push({ code: "broken_request", target: `requests/${id}/request.md`, message: `要望のファイルを読めないため、このマイルストーンに属するか分かりません: ${e}` });
   }
@@ -60,7 +61,7 @@ export function materialOf(ws: Workspace, mid: string): ReleaseMaterial {
   else if (!sources.some((s) => s.tasks.length)) warnings.push({ code: "no_sources", target: mid, message: "要約の材料（変更の記録のある完了したタスク）がありません。生成はできず、本文は手で書きます" });
 
   const material = {
-    milestone: { id: mid, title: m?.title ?? mid, due: m?.due, done: m?.done, known: !!m },
+    milestone: { id: mid, title: m?.title ?? milestoneLabel(ws.project.milestones, mid), due: m?.due, done: m?.done, known: !!m },
     requests,
     sources,
     warnings,

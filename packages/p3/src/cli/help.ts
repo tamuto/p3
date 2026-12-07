@@ -36,30 +36,31 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
                                  all は全参照先で、個別の名前とは一緒に使えない。--repo を繰り返せるのは quality add / set だけ。--how= で確かめ方を外す
                                タスクを作るときに、作業先に当てはまる基準を受け入れ基準に足す（既にあるタスクは変えない）。P3 はコマンドを実行しない
   progress                     要望ごとの進捗（マイルストーンごと。--all で完了・見送りも。既定でも対応済を出す）
-  milestone [ls | add <id> | set <id> | rm <id>]  マイルストーン（リリース）  --title 名前 --due YYYY-MM-DD --done
-  milestone show <id>          目的・予定している機能と版（--json の milestonesVersion）
-  milestone purpose <id>       目的を保存する  --body 本文|- / --file 目的.md / --off（外す）
-  milestone goal add <id> <文>  予定機能を足す（ID は G1, G2, ... を振り、振り直さない）。goal set <id> <G番号> <文> / goal rm <id> <G番号>
+  milestone [ls | add <版> | set <版> | rm <版>]  マイルストーン（リリース。人は版で指す。ID は p3 が振る）  --title 名前 --due YYYY-MM-DD --done
+  milestone set <版> --version <新しい版>  版を変える（要望・ノート・レビュー・観測の値は付け替えない）。--if-match <値> で競合を確かめる
+  milestone show <版>          目的・予定している機能（--json の milestonesVersion が --if-match の値）
+  milestone purpose <版>       目的を保存する  --body 本文|- / --file 目的.md / --off（外す）
+  milestone goal add <版> <文>  予定機能を足す（ID は G1, G2, ... を振り、振り直さない）。goal set <版> <G番号> <文> / goal rm <版> <G番号>
                                マイルストーンの変更はどれも --version <版> を付けると、その版から変わっていれば競合（終了コード 3）
-  milestone review <id>        目的・予定機能に対して参照先のコードと履歴を確かめるレビューを Codex で実行して待つ（記録する。--engine codex|mock。Ctrl-C で取消）
-  milestone review <id> --prepare  手元の対話エージェント（Claude Code など）でレビューする準備（モデルは呼ばない。指示と成果物 result.json を返す）
+  milestone review <版>        目的・予定機能に対して参照先のコードと履歴を確かめるレビューを Codex で実行して待つ（記録する。--engine codex|mock。Ctrl-C で取消）
+  milestone review <版> --prepare  手元の対話エージェント（Claude Code など）でレビューする準備（モデルは呼ばない。指示と成果物 result.json を返す）
                                --complete --run MR-...（確かめて記録する。問題があれば何も確定しない）/ --cancel --run MR-...（やめる）
-  milestone reviews <id>       レビューの履歴 / review-show <id> <run> 1回分 / review-cancel <id> <run> 取消
+  milestone reviews <版>       レビューの履歴 / review-show <版> <run> 1回分 / review-cancel <版> <run> 取消
                                （所有者を確かめられない run は --acknowledge-stopped で中断。無い → 2、実行中・終わっている → 3）
   release-notes [ls]           マイルストーンごとのリリースノートの有無と要望の数
-  release-notes show <id>       保存したノート（本文・版）と、対象の要望（収録 / 対象外）・警告（未完了・記録なし など）
-  release-notes generate <id>   変更の記録から機能の要約を Codex で生成し、本文の案を stdout に出す（保存しない。進み具合と出典は stderr。
+  release-notes show <版>       保存したノート（本文・照合の値）と、対象の要望（収録 / 対象外）・警告（未完了・記録なし など）
+  release-notes generate <版>   変更の記録から機能の要約を Codex で生成し、本文の案を stdout に出す（保存しない。進み具合と出典は stderr。
                                Ctrl-C で取り消す。材料が無ければ Codex を呼ばずに断る）--engine codex|mock（mock は要約しない試し用）
-  release-notes generate <id> --prepare  手元の対話エージェントで要約する準備（モデルは呼ばない。指示と成果物 result.json を返す）
+  release-notes generate <版> --prepare  手元の対話エージェントで要約する準備（モデルは呼ばない。指示と成果物 result.json を返す）
                                --complete --run RG-...（確かめて案を出す。保存しない）/ --cancel --run RG-...（やめる）
-  release-notes save <id>       本文を保存する  --body 本文|- / --file 本文.md  --based-on <材料の hash>（生成の案を元にしたとき）
-                               既にあるノートの更新は --version <版>（show で見る。違えば競合で終了コード 3）
-  release-notes export <id>     保存した本文だけを stdout に出す（出典・frontmatter は出さない）
-  release-notes complete-requests <id> --based-on <hash>
+  release-notes save <版>       本文を保存する  --body 本文|- / --file 本文.md  --based-on <材料の hash>（生成の案を元にしたとき）
+                               既にあるノートの更新は --version <照合の値>（show で見る。違えば競合で終了コード 3）
+  release-notes export <版>     保存した本文だけを stdout に出す（出典・frontmatter は出さない）
+  release-notes complete-requests <版> --based-on <hash>
                                対応済の要望を一括で完了済にする（見送り以外の全要望が全タスク完了のときだけ。タスクは変えない）。
                                できるか・対象・hash は show で見る。材料が変わっていれば何も変えずに終了コード 3、途中で止まったら非ゼロ
-                               例: p3 release-notes generate v0.2 > draft.md → 直す → p3 release-notes save v0.2 --file draft.md
-                                   p3 release-notes export v0.2 > RELEASE.md
+                               例: p3 release-notes generate 1.1.0 > draft.md → 直す → p3 release-notes save 1.1.0 --file draft.md
+                                   p3 release-notes export 1.1.0 > RELEASE.md
   whoami                       実行中の p3 の版・操作するプロジェクト・データの形（この p3 で書けるか）・変更者・今の要望・このマシンで Codex の Preflight を使えるか
   serve [--port] [--host]      ブラウザ用のビューアを起動（既定は個人設定の serve.port / serve.host か $P3_PORT / $P3_HOST）。
                                常にタスク管理（tasks）と観測基盤（observer。/observer）の両方を起動し、画面のナビゲーションで行き来する
@@ -69,14 +70,14 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
                                logout: --forget（このマシンの登録ごと消す）
   observer status              p3-observer（観測基盤）の起動状態と版（tasks と共通の版）。プロジェクトを決めず、何も作らない
                                --json で product・version・state・dataDir（null）
-  observer list [--milestone <ID>]   観測の項目キーの一覧とカードの数（システムの項目 p3.… を含む。データのフォルダの observer/metrics/）
-  observer show <キー> [--milestone <ID>]   項目キーと値（新しい順）。目安は並べて見せるだけで、判定はしない
+  observer list [--milestone <版>]   観測の項目キーの一覧とカードの数（システムの項目 p3.… を含む。データのフォルダの observer/metrics/）
+  observer show <キー> [--milestone <版>]   項目キーと値（新しい順）。目安は並べて見せるだけで、判定はしない
   observer key add <キー> --name <名前> --type number|string|boolean|json [--unit <単位>] [--body <説明>]
                                  [--min <下限>] [--max <上限>] [--expected <期待する値>] [--aggregate sum|avg|last] [--direction higher|lower|none]
                                  項目キーを登録する（英小文字・数字・.・_・-。p3. は作れない。--aggregate はカードに出す数で、合計・平均は数値だけ。既定は最後の値。--direction は望ましい向きで、既定はなし。判定はしない）
   observer key set <キー> --rev <今の版> [--name ..] [--type ..] …   変える（省いた項目は今のまま。値があるあいだは --type を変えられない）
   observer key rm <キー> --rev <今の版>   消す（値があれば断る）
-  observer value add <キー> <値|-> [--at <日付か日時>] [--target <対象>] [--milestone <ID>] [--note <メモ>]
+  observer value add <キー> <値|-> [--at <日付か日時>] [--target <対象>] [--milestone <版>] [--note <メモ>]
                                値を足す（- は標準入力。構造化データは JSON）。何を実行して得たかは受け取らない
   observer value rm <キー> <値 ID>   値を消す（直すときは消して入れ直す）。システムの項目の値は足す・消すことはできない
   codex update                 Codex のイメージを今すぐ作り直し、入った Codex の版を表示（Docker が要る。認証は要らない）
@@ -85,10 +86,10 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
                                --out 画像.png --width 1280。render update で描画のイメージを作り直す
 
 要望
-  request new <タイトル>         --body 本文|- --area パス --due YYYY-MM-DD --milestone id --tag 値（外部 ID・分類。繰り返し可）
+  request new <タイトル>         --body 本文|- --area パス --due YYYY-MM-DD --milestone 版 --tag 値（外部 ID・分類。繰り返し可）
                                --attach ファイル（PNG / JPEG / xlsx。繰り返し可。作る前に全部確かめ、だめなら要望を作らない）
                                --parent <要望>  子の要望にする（省いた期限・マイルストーン・タグは親から写す）
-  request ls                   一覧（--status draft,active ... --milestone id --tag 値。繰り返すとどれか。--parent <要望> で直下の子を表示順に）
+  request ls                   一覧（--status draft,active ... --milestone 版 --tag 値。繰り返すとどれか。--parent <要望> で直下の子を表示順に）
   request show [<要望>]         --brief 作業に要る項目だけ（本文・状態・ブランチ・タスクの一覧・親子）
   request set [<要望>] キー=値   title status due milestone tags areas parent（status: ${REQUEST_STATUSES.join(" ")}。parent= で親を外す）
                                --body 本文|-  本文を書き換える（- は標準入力。どの状態でも書き換えられる。--rev で楽観ロック）

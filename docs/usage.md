@@ -79,6 +79,24 @@ p3 ls --req k7m3x
 p3 request set k7m3x status=done       # 見送るなら status=rejected
 ```
 
+## マイルストーンでまとめる
+
+リリースする単位をマイルストーンと呼び、版（`1.1.0` など）で指します。
+
+```bash
+p3 milestone add 1.1.0 --title 機能改善            # 作る
+p3 request set k7m3x milestone=1.1.0               # 要望を入れる
+p3 milestone set 1.1.0 --version 1.2.0             # 版を変える
+```
+
+版を変えても、入れた要望・リリースノート・レビュー・観測の値はそのまま付いてきます。付け替えは要りません。
+画面では、「リリースノート」の「マイルストーン」タブで同じことができます。
+
+ほかの人と同時に変えそうなときは、`p3 milestone show 1.1.0 --json` の `milestonesVersion` を `--if-match` に付けます。
+間に誰かが変えていれば何も変えずに止まるので、読み直してからやり直します。
+
+**できたと分かる目安**: `p3 milestone ls` に新しい版が出て、`p3 request ls --milestone 1.2.0` に元の要望が並ぶ。
+
 ## 困ったとき
 
 p3 は止まったときに、理由と次にすることを表示します。出た案内に従ってください。

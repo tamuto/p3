@@ -1,3 +1,4 @@
+import { milestoneRecordId } from "../../../core/milestones.ts";
 import { apiError } from "../../../core/errorOutcome.ts";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
@@ -21,6 +22,8 @@ const actorOf = (c: Context) => c.req.header("x-p3-actor") ?? "human:web";
 
 export function milestoneReviewRoutes(ctx: P3Context) {
   const app = new Hono();
+  /** URL の版をマイルストーンの ID にする（登録から消えたものは ID のまま。改版の前の版は 404） */
+  const mid = (c: Context) => milestoneRecordId(ctx.ws, c.req.param("mid") ?? "");
   const svc = () => ctx.milestoneReview;
 
   // エラーの状態と code は core/errorOutcome.ts の表
@@ -34,9 +37,9 @@ export function milestoneReviewRoutes(ctx: P3Context) {
 
   app.get("/milestone-reviews", async (c) => c.json({ milestones: await ctx.ws.milestoneReviews.milestones() }));
   app.get("/milestones/:mid/review-preview", async (c) => {
-    const mid = c.req.param("mid");
-    checkReviewMilestoneId(mid);
-    const i = await extractReviewInput(ctx.ws.dataDir, mid, ctx.ws.refs());
+    const id = mid(c);
+    checkReviewMilestoneId(id);
+    const i = await extractReviewInput(ctx.ws.dataDir, id, ctx.ws.refs());
     const statuses: Record<string, number> = {};
     for (const r of i.requests) statuses[r.status] = (statuses[r.status] ?? 0) + 1;
     return c.json({
@@ -53,15 +56,15 @@ export function milestoneReviewRoutes(ctx: P3Context) {
       extractedAt: i.extractedAt,
     });
   });
-  app.get("/milestones/:mid/reviews", async (c) => c.json({ items: await svc().list(c.req.param("mid")) }));
+  app.get("/milestones/:mid/reviews", async (c) => c.json({ items: await svc().list(mid(c)) }));
   app.post("/milestones/:mid/reviews", async (c) => {
     const { engine, expectedHash } = z.object({ engine: z.enum(["codex", "mock"]).optional(), expectedHash: z.string().optional() }).parse(await c.req.json().catch(() => ({})));
-    return c.json(await svc().start(c.req.param("mid"), actorOf(c), engine, { expectedHash }), 202);
+    return c.json(await svc().start(mid(c), actorOf(c), engine, { expectedHash }), 202);
   });
-  app.get("/milestones/:mid/reviews/:run", async (c) => c.json(await svc().get(c.req.param("mid"), c.req.param("run"))));
+  app.get("/milestones/:mid/reviews/:run", async (c) => c.json(await svc().get(mid(c), c.req.param("run"))));
   app.post("/milestones/:mid/reviews/:run/cancel", async (c) => {
     const { acknowledgeStopped } = z.object({ acknowledgeStopped: z.boolean().optional() }).parse(await c.req.json().catch(() => ({})));
-    return c.json(await svc().cancel(c.req.param("mid"), c.req.param("run"), actorOf(c), { acknowledgeStopped }));
+    return c.json(await svc().cancel(mid(c), c.req.param("run"), actorOf(c), { acknowledgeStopped }));
   });
 
   return app;

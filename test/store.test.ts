@@ -139,11 +139,11 @@ describe("要望とタスク", () => {
   });
 
   it("要望の期限・マイルストーン・タグを読み書きする", async () => {
-    const { ctx } = await makeProject({ milestones: [{ id: "v1", title: "最初", due: "2026-11-30" }] });
+    const { ctx } = await makeProject({ milestones: [{ id: "v1", version: "v1", title: "最初", due: "2026-11-30" }] });
     const r = await newRequest(ctx, { title: "A", due: "2026-11-01", milestone: "v1", tags: ["ui", "bug"] });
     await ctx.ws.load();
     expect(ctx.ws.requests.get(r.id)).toMatchObject({ due: "2026-11-01", milestone: "v1", tags: ["ui", "bug"] });
-    expect(ctx.ws.project.milestones).toEqual([{ id: "v1", title: "最初", due: "2026-11-30", done: undefined }]);
+    expect(ctx.ws.project.milestones).toEqual([{ id: "v1", version: "v1", title: "最初", due: "2026-11-30", done: undefined }]);
   });
 
   it("別のプロセスが同じ番号のタスクを先に作っていたら次の番号にする", async () => {

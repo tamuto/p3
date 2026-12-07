@@ -19,6 +19,7 @@ import type {
   PreflightPulse,
   PreflightRun,
   RunLiveness,
+  Milestone,
   ProjectConfig,
   ProposedTask,
   Request,
@@ -256,7 +257,9 @@ export const api = {
   chatgptCancel: () => call("POST", "/chatgpt/cancel", {}),
   chatgptPaste: (url: string) => call<ChatGptState>("POST", "/chatgpt/paste", { url }),
   chatgptLogout: (forget = false) => call<{ revoked: boolean; message: string }>("POST", "/chatgpt/logout", { forget }),
-  saveProject: (patch: Partial<ProjectConfig> & { milestonesVersion?: string }) => call<ProjectConfig>("PUT", "/project", patch),
+  /** milestones の新しい行は id を省く（サーバが振る） */
+  saveProject: (patch: Omit<Partial<ProjectConfig>, "milestones"> & { milestones?: (Omit<Milestone, "id"> & { id?: string })[]; milestonesVersion?: string }) =>
+    call<ProjectConfig>("PUT", "/project", patch),
   repos: () => call<{ local: boolean; registered: boolean; repos: RepoInfo[] }>("GET", "/repos"),
   addRepo: (b: RepoInput & { name: string; path?: string }) => call<RepoRef>("POST", "/repos", b),
   updateRepo: (name: string, b: RepoInput) => call<RepoRef>("PATCH", `/repos/${encodeURIComponent(name)}`, b),

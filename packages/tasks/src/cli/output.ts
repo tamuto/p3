@@ -1,4 +1,5 @@
 import { requestRequirementView } from "../features/requirements/shared/clarify.ts";
+import { milestoneName } from "../core/milestones.ts";
 import { absRef } from "../shared/refs.ts";
 import { relationRole, type Request, type Task } from "../shared/types.ts";
 import { type P3Context } from "../core/context.ts";
@@ -32,7 +33,8 @@ export function formatEntity(ctx: P3Context, item: Task | Request, file: string)
   const skip = new Set(["id", "ref", "request", "title", "body", "relations", "repo", "record", "acceptanceCriteria", "acceptanceEvidence", "acceptanceSeq", "acceptanceProblems", "block", "blockHistory", "blockProblems", "clarifyAnswers", "requirementProblems", "reworkHistory", "reworkProblems"]);
   for (const [k, v] of Object.entries(item)) {
     if (skip.has(k) || v === undefined || (Array.isArray(v) && !v.length)) continue;
-    lines.push(`  ${k.padEnd(13)} ${typeof v === "object" ? JSON.stringify(v) : v}`);
+    const shown = k === "milestone" && typeof v === "string" ? milestoneName(ctx.ws, v) : v;
+    lines.push(`  ${k.padEnd(13)} ${typeof shown === "object" ? JSON.stringify(shown) : shown}`);
   }
   if (item.body.trim()) lines.push("", indent(item.body.trim()));
   if ("record" in item && item.record) lines.push("", "変更の記録:", indent(item.record));

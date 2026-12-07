@@ -689,8 +689,10 @@ export interface PreflightLogEntry {
 // ---------------------------------------------------------------------------
 
 export interface Milestone {
-  /** 要望の milestone に書く短い名前（例: v0.2） */
+  /** p3 が作るときに振る中の識別子（要望 ID と同じ形。既にあるものは昔の名前のまま）。要望の milestone・観測・ノートはこれで指す。人には見せない */
   id: string;
+  /** 人が見て指定する版（例: 1.1.0）。後から変えられる。project.yaml に書いていなければ id と同じ */
+  version: string;
   title: string;
   /** 予定日（YYYY-MM-DD） */
   due?: string;
@@ -926,7 +928,10 @@ export interface ReleaseLocalResult {
 
 /** マイルストーンごとのノートの有無（一覧） */
 export interface ReleaseNoteSummary {
+  /** マイルストーンの ID（ノートの保存先） */
   milestone: string;
+  /** 人向けの版（project.yaml に無いものは shared/milestoneOrder.ts の milestoneLabel） */
+  version: string;
   title: string;
   due?: string;
   done?: boolean;

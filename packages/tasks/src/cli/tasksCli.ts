@@ -129,7 +129,7 @@ export async function runTasksCommand(r: TasksRun): Promise<number> {
               const done = g.ps.reduce((n, p) => n + p.done, 0);
               const total = g.ps.reduce((n, p) => n + p.total, 0);
               const head = g.m
-                ? `■ ${g.m.title}（${g.m.id}${g.m.due ? ` · ${g.m.due}` : ""}${g.m.done ? " · リリース済み" : ""}）  タスク ${done}/${total}`
+                ? `■ ${g.m.title}（${g.m.version}${g.m.due ? ` · ${g.m.due}` : ""}${g.m.done ? " · リリース済み" : ""}）  タスク ${done}/${total}`
                 : "■ マイルストーンなし";
               const rows = g.ps.map((p) => [
                 `  ${p.request.id}`,

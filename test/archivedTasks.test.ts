@@ -17,7 +17,7 @@ import { makeProject, newRequest, newTask, tempDir } from "./helpers.ts";
  * 通常の一覧・進捗・対応済の判定・レビューとリリースノートの材料には入らない
  */
 
-const MS = [{ id: "v1", title: "最初" }];
+const MS = [{ id: "v1", version: "v1", title: "最初" }];
 
 /** 完了 T001 を残し、未着手 T002 と記録つき完了 T003 をアーカイブした要望 */
 async function setup() {

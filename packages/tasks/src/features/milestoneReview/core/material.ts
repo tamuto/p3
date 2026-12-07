@@ -1,3 +1,4 @@
+import { milestoneLabel } from "../../../shared/milestoneOrder.ts";
 import { createHash } from "node:crypto";
 import {
   PURPOSE_UNIT_ID,
@@ -68,9 +69,9 @@ export function reviewUnits(m: Pick<Milestone, "purpose" | "goals"> | undefined)
 export function reviewInputOf(ws: Workspace, mid: string, extractedAt = new Date().toISOString()): ReviewInput {
   const m = ws.project.milestones.find((x) => x.id === mid);
   const warnings: ReviewWarning[] = [];
-  if (!m) warnings.push({ code: "unknown_milestone", target: mid, message: `マイルストーン ${mid} は project.yaml にありません` });
+  if (!m) warnings.push({ code: "unknown_milestone", target: mid, message: `マイルストーン ${milestoneLabel(ws.project.milestones, mid)} は project.yaml にありません` });
   else if (!m.purpose && !m.goals?.length) {
-    warnings.push({ code: "no_goals", target: mid, message: `マイルストーン ${mid} に目的も予定機能もありません（マイルストーンのタブか p3 milestone purpose / goal add で書けます）` });
+    warnings.push({ code: "no_goals", target: mid, message: `マイルストーン ${milestoneLabel(ws.project.milestones, mid)} に目的も予定機能もありません（マイルストーンのタブか p3 milestone purpose / goal add で書けます）` });
   }
   for (const [id, e] of ws.requests.errors) {
     warnings.push({ code: "broken_request", target: `requests/${id}/request.md`, message: `要望のファイルを読めないため、このマイルストーンに属するか分かりません: ${e}` });
@@ -118,11 +119,11 @@ export function reviewInputOf(ws: Workspace, mid: string, extractedAt = new Date
       if (!memberIds.has(k.id)) addContext({ id: k.id, title: k.title, status: k.status, milestone: k.milestone, relation: "child", of: r.id });
     }
   }
-  if (!members.length) warnings.push({ code: "no_requests", target: mid, message: `マイルストーン ${mid} に属する要望がありません（判断材料が無いことを記録します）` });
+  if (!members.length) warnings.push({ code: "no_requests", target: mid, message: `マイルストーン ${milestoneLabel(ws.project.milestones, mid)} に属する要望がありません（判断材料が無いことを記録します）` });
 
   const milestone = {
     id: mid,
-    title: m?.title ?? mid,
+    title: m?.title ?? milestoneLabel(ws.project.milestones, mid),
     ...(m?.due ? { due: m.due } : {}),
     ...(m?.done ? { done: true } : {}),
     known: !!m,

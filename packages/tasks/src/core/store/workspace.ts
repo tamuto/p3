@@ -4,6 +4,7 @@ import { join } from "node:path";
 import YAML from "yaml";
 import { parseRef, REQUEST_ID, TASK_ID, taskId } from "../../shared/refs.ts";
 import { milestoneGoalProblems, tidyMilestoneGoals } from "../../shared/milestoneGoals.ts";
+import { milestoneVersionProblems } from "../../shared/milestoneOrder.ts";
 import { qualityPlain, type QualityConfig } from "../../features/quality/shared/quality.ts";
 import type { Milestone, ProjectConfig, ReleaseLocalResult, ReleaseLocalRun, Request, ServerEvent, SummaryMaterial, Task } from "../../shared/types.ts";
 import { fileLayout, folderLayout, MarkdownCollection, NotFoundError, type PreparedLoad } from "./collection.ts";
@@ -107,11 +108,11 @@ export class MilestonesConflictError extends Error {
 export class ProjectInputError extends Error {}
 
 /**
- * マイルストーンの版: 中身（ID・名前・期限・リリース済み・目的・予定機能と並び）のハッシュ。ファイルの書き方（コメント・空白）
+ * マイルストーンの照合の値: 中身（ID・版・名前・期限・リリース済み・目的・予定機能と並び）のハッシュ。ファイルの書き方（コメント・空白）
  * やほかの設定の項目は含めない
  */
 export function milestonesVersion(ms: readonly Milestone[]): string {
-  const plain = ms.map((m) => [m.id, m.title, m.due ?? null, !!m.done, m.purpose ?? null, (m.goals ?? []).map((g) => [g.id, g.text])]);
+  const plain = ms.map((m) => [m.id, m.version, m.title, m.due ?? null, !!m.done, m.purpose ?? null, (m.goals ?? []).map((g) => [g.id, g.text])]);
   return createHash("sha256").update(JSON.stringify(plain)).digest("hex").slice(0, 16);
 }
 
@@ -374,7 +375,7 @@ export class Workspace {
       if (opts.milestonesVersion !== undefined && opts.milestonesVersion !== now) throw new MilestonesConflictError(opts.milestonesVersion, now);
       const next = make(this.project);
       next.milestones = next.milestones.map((m) => tidyMilestoneGoals(m));
-      const problems = next.milestones.flatMap((m) => milestoneGoalProblems(m));
+      const problems = [...milestoneVersionProblems(next.milestones), ...next.milestones.flatMap((m) => milestoneGoalProblems(m))];
       if (problems.length) throw new ProjectInputError(problems.join(" / "));
       await writeProjectFile(path, next);
       await this.loadProject();

@@ -11,7 +11,7 @@ import { makeProject, newRequest, newTask, openTestProject } from "./helpers.ts"
 
 /** 要望の親子（docs/architecture.md の「大きい要望の分割」） */
 async function setup() {
-  const p = await makeProject({ milestones: [{ id: "v1", title: "最初" }, { id: "v2", title: "次" }] });
+  const p = await makeProject({ milestones: [{ id: "v1", version: "v1", title: "最初" }, { id: "v2", version: "v2", title: "次" }] });
   const events: ServerEvent[] = [];
   p.ctx.ws.on((e) => events.push(e));
   return { ...p, events };

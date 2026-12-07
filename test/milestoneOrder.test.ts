@@ -1,10 +1,49 @@
 import { describe, expect, it } from "vitest";
-import { compareMilestoneIds, sortMilestones } from "../packages/tasks/src/shared/milestoneOrder.ts";
+import { compareMilestoneIds, findMilestone, milestoneIdFor, milestoneLabel, milestoneVersionProblems, sortMilestones } from "../packages/tasks/src/shared/milestoneOrder.ts";
 
-const ids = (list: { id: string }[]) => list.map((m) => m.id);
-const of = (...xs: string[]) => xs.map((id) => ({ id, title: `t-${id}` }));
+const ids = (list: { version: string }[]) => list.map((m) => m.version);
+const of = (...xs: string[]) => xs.map((id) => ({ id, version: id, title: `t-${id}` }));
 
-describe("マイルストーンの順（ID のバージョンの降順）", () => {
+describe("マイルストーンの版と ID", () => {
+  // 1.0.2 を 1.1.0 に改版したもの・p3 が振った ID のもの・版を書いていない既存のもの
+  const list = [
+    { id: "1.0.2", version: "1.1.0" },
+    { id: "261207-abcde", version: "1.2.0" },
+    { id: "v0.9", version: "v0.9" },
+  ];
+
+  it("並べるのは版で、ID は見ない", () => {
+    expect(sortMilestones(list).map((m) => m.version)).toEqual(["1.2.0", "1.1.0", "v0.9"]);
+  });
+
+  it("人の指定は版だけで引く（ID や改版の前の版では当たらない）", () => {
+    expect(findMilestone(list, "1.1.0")?.id).toBe("1.0.2");
+    expect(findMilestone(list, "1.0.2")).toBeUndefined();
+    expect(findMilestone(list, "261207-abcde")).toBeUndefined();
+    expect(findMilestone(list, "v0.9")?.id).toBe("v0.9");
+  });
+
+  it("記録を読むときは、登録から消えた ID はそのまま。登録の ID だけに当たる指定（改版の前の版）は該当なし", () => {
+    expect(milestoneIdFor(list, "1.2.0")).toBe("261207-abcde");
+    expect(milestoneIdFor(list, "1.0.2")).toBeUndefined();
+    expect(milestoneIdFor(list, "261207-abcde")).toBeUndefined();
+    expect(milestoneIdFor(list, "v0.1")).toBe("v0.1");
+  });
+
+  it("参照の名前は版。登録に無い p3 の ID は中身を見せない", () => {
+    expect(milestoneLabel(list, "1.0.2")).toBe("1.1.0");
+    expect(milestoneLabel(list, "261201-zzzzz")).toBe("未登録のマイルストーン");
+    expect(milestoneLabel(list, "v0.1")).toBe("v0.1");
+  });
+
+  it("版の重複と使えない文字は保存できない", () => {
+    expect(milestoneVersionProblems(list)).toEqual([]);
+    expect(milestoneVersionProblems([...list, { version: "1.1.0" }])).toEqual(["同じ版のマイルストーンが既にあります: 1.1.0"]);
+    expect(milestoneVersionProblems([{ version: "1 1" }])).toHaveLength(1);
+  });
+});
+
+describe("マイルストーンの順（版の降順）", () => {
   it("数字の桁を数として比べ、新しいバージョンを先にする（登録の順によらない）", () => {
     const want = ["0.10.0", "0.9.0", "0.4.0", "0.3.1", "0.3.0"];
     for (const shuffled of [["0.3.0", "0.4.0", "0.10.0", "0.3.1", "0.9.0"], ["0.9.0", "0.3.1", "0.3.0", "0.10.0", "0.4.0"], [...want].reverse()]) {

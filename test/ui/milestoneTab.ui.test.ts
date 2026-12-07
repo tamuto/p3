@@ -17,11 +17,13 @@ interface Ms {
 
 describe.skipIf(!inject("chromium").available)("リリースノートのマイルストーンのタブ", () => {
   let s: Scenario;
-  const milestones = async () => JSON.parse(await s.env.p3(["milestone", "--json"])) as Ms[];
+  /** マイルストーンの一覧。人が見る版を id として比べる（中の ID は p3 が振るので見ない） */
+  const milestones = async () =>
+    (JSON.parse(await s.env.p3(["milestone", "--json"])) as (Ms & { version: string })[]).map(({ id: _id, version, ...m }) => ({ id: version, ...m })) as Ms[];
   const projectYaml = () => join(s.env.repo, ".p3", "project.yaml");
   const panel = (page: Page) => page.getByRole("tabpanel", { name: "マイルストーン" });
   const tab = (page: Page, name: string) => page.getByRole("tab", { name: new RegExp(`^${name}(?!レビュー)`) });
-  const idInputs = (page: Page) => panel(page).getByLabel("ID", { exact: true });
+  const idInputs = (page: Page) => panel(page).getByLabel("版", { exact: true });
   const shownIds = (page: Page) => idInputs(page).evaluateAll((is) => is.map((i) => (i as HTMLInputElement).value));
   /** 「リリース済み（N件）」の欄（取り込んだときにリリース済みだった行。既定で閉じている） */
   const releasedBox = (page: Page) => panel(page).locator("details");
@@ -29,7 +31,7 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
   const row = async (page: Page, id: string) => {
     const i = (await shownIds(page)).indexOf(id);
     if (i < 0) throw new Error(`行がありません: ${id}`);
-    const item = panel(page).locator("li").filter({ has: page.getByLabel("ID", { exact: true }) }).nth(i);
+    const item = panel(page).locator("li").filter({ has: page.getByLabel("版", { exact: true }) }).nth(i);
     if (!(await item.isVisible())) await releasedBox(page).locator("summary").click();
     return item;
   };
@@ -128,7 +130,8 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
       await until.visible(panel(page).getByRole("status").filter({ hasText: "保存しました" }));
       expect((await milestones())[0].done).toBe(true);
       expect(await s.env.p3(["release-notes", "export", "v1"])).toBe("## 最初のリリース\n");
-      expect((JSON.parse(await s.env.p3(["request", "show", rid, "--json"])) as { item: { status: string; milestone: string } }).item).toMatchObject({ status: "draft", milestone: "v1" });
+      const item = (JSON.parse(await s.env.p3(["request", "show", rid, "--json"])) as { item: { status: string; milestone: string } }).item;
+      expect(item).toMatchObject({ status: "draft", milestone: JSON.parse(await s.env.p3(["milestone", "show", "v1", "--json"])).id });
       await tab(page, "リリースノート").click();
       await until.value(body, "## 最初のリリース\n\n- 書きかけ\n");
       // ノートのタブの一覧でも、選んでいるリリース済みは開いた「リリース済み（1件）」の欄に出る
@@ -149,31 +152,31 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
     });
   });
 
-  it("要望・ノートのある ID は変えられず消せない（理由を出す）。保存の失敗では入力を残す。消した・変えた ID は保存で反映する", async () => {
+  it("要望・ノートのある行は消せない（理由を出す。版は変えられる）。保存の失敗では入力を残す。消した・変えた版は保存で反映する", async () => {
     const { page, step } = s;
     await s.env.p3(["milestone", "add", "v2", "--title", "次"]);
     await s.env.p3(["milestone", "add", "v3", "--title", "その次"]);
     await s.env.p3(["milestone", "add", "v0", "--title", "ノートだけ"]);
     await s.env.p3(["release-notes", "save", "v0", "--body", "ノートだけのマイルストーン"]);
     const rid = (JSON.parse(await s.env.p3(["request", "new", "通知", "--milestone", "v2", "--json"])) as { id: string }).id;
-    await step("要望・ノートのある行は ID が読み取り専用で、削除できず、理由が出る", async () => {
+    await step("要望・ノートのある行は削除できず、理由が出る。版は書き換えられる", async () => {
       await page.goto("/release-notes?tab=milestones");
       await until.count(idInputs(page), 4);
       expect(await shownIds(page)).toEqual(["v3", "v2", "v1", "v0"]);
       const v2 = await row(page, "v2");
       await until.visible(v2.getByText(/要望 1 件が使っているので/));
-      expect(await v2.getByLabel("ID", { exact: true }).getAttribute("readonly")).not.toBeNull();
+      expect(await v2.getByLabel("版", { exact: true }).getAttribute("readonly")).toBeNull();
       expect(await v2.getByRole("button", { name: "削除" }).isDisabled()).toBe(true);
       const v0 = await row(page, "v0");
       await until.visible(v0.getByText(/リリースノートがあるので/));
-      expect(await v0.getByLabel("ID", { exact: true }).getAttribute("readonly")).not.toBeNull();
+      expect(await v0.getByLabel("版", { exact: true }).getAttribute("readonly")).toBeNull();
       expect(await v0.getByRole("button", { name: "削除" }).isDisabled()).toBe(true);
       expect(await (await row(page, "v3")).getByRole("button", { name: "削除" }).isDisabled()).toBe(false);
     });
-    await step("重複する ID・不正な日付は保存を拒まれ、入力が残る", async () => {
-      await (await row(page, "v3")).getByLabel("ID", { exact: true }).fill("v2");
+    await step("重複する版・不正な日付は保存を拒まれ、入力が残る", async () => {
+      await (await row(page, "v3")).getByLabel("版", { exact: true }).fill("v2");
       await panel(page).getByRole("button", { name: "保存", exact: true }).click();
-      await until.visible(panel(page).getByRole("alert").filter({ hasText: /重複/ }));
+      await until.visible(panel(page).getByRole("alert").filter({ hasText: /同じ版のマイルストーンが既にあります: v2/ }));
       expect(await shownIds(page)).toEqual(["v2", "v2", "v1", "v0"]);
       await idInputs(page).first().fill("v4");
       await page.route("**/api/project", (route) =>
@@ -252,19 +255,24 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
   it("project.yaml に無いノートは、管理のタブでは定義として出さずに知らせ、ノートのタブで読める", async () => {
     const { page, step } = s;
     await s.env.p3(["release-notes", "save", "v5", "--body", "孤立したノート"]);
-    // project.yaml を直接編集して v5 を消す（ノートは残る）
+    const id = JSON.parse(await s.env.p3(["milestone", "show", "v5", "--json"])).id as string;
+    // project.yaml を直接編集して v5 を消す（ノートは残る）。p3 が振った ID は人に見せない
     const yaml = readFileSync(projectYaml(), "utf8");
-    writeFileSync(projectYaml(), yaml.replace(/ {2}- id: v5\n(?: {4}.*\n)*/, ""));
+    writeFileSync(projectYaml(), yaml.replace(new RegExp(` {2}- id: ${id}\n(?: {4}.*\n)*`), ""));
     await step("管理のタブ", async () => {
       await page.goto("/release-notes?tab=milestones");
       await reload(page);
-      await until.visible(panel(page).getByText(/project\.yaml に無いマイルストーンのノート: v5/));
+      await until.visible(panel(page).getByText(/project\.yaml に無いマイルストーンのノート: 未登録のマイルストーン/));
       expect(await shownIds(page)).not.toContain("v5");
+      expect(await page.getByText(id).count()).toBe(0);
     });
-    await step("ノートのタブ", async () => {
-      await page.goto("/release-notes?tab=notes&m=v5");
+    await step("ノートのタブ（一覧から開ける。改版の前の版 v5 では開かない）", async () => {
+      await page.goto("/release-notes?tab=notes");
+      const nav = page.getByRole("navigation", { name: "マイルストーン" });
+      await nav.getByRole("link", { name: /未登録のマイルストーン/ }).click();
       await until.visible(page.getByText("⚠ project.yaml にありません"));
       await until.value(page.locator("#rn-body"), "孤立したノート");
+      expect(await page.getByText(id).count()).toBe(0);
     });
   });
 
@@ -341,7 +349,7 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
           const first = panel(page).getByRole("listitem").first();
           await first.scrollIntoViewIfNeeded();
           for (const [l, what] of [
-            [first.getByLabel("ID", { exact: true }), "ID"],
+            [first.getByLabel("版", { exact: true }), "ID"],
             [first.getByLabel("リリース済み"), "リリース済み"],
             [first.getByRole("button", { name: "削除" }), "削除"],
           ] as const)

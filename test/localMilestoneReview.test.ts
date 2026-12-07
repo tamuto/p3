@@ -25,7 +25,7 @@ const forbidden: Summarizer = {
 const deadProbe: OwnerProbe = { self: () => ({ instance: "i", pidNs: "", boot: "b", pid: 1 }), startOf: () => null };
 
 async function setup() {
-  const repo = await makeRepo({ milestones: [{ id: "v1", title: "最初", purpose: "在庫の確認を速くする", goals: [{ id: "G1", text: "在庫の一覧" }] }, { id: "v3", title: "空" }] });
+  const repo = await makeRepo({ milestones: [{ id: "v1", version: "v1", title: "最初", purpose: "在庫の確認を速くする", goals: [{ id: "G1", text: "在庫の一覧" }] }, { id: "v3", version: "v3", title: "空" }] });
   mkdirSync(join(repo.root, "src"), { recursive: true });
   writeFileSync(join(repo.root, "src", "stock.ts"), "export const list = () => [];\n");
   git(repo.root, "add", "src");
@@ -171,13 +171,13 @@ describe("手元のエージェントのマイルストーンレビュー", () =
     const prep = p3(["milestone", "review", "v1", "--prepare", "--json"]);
     expect(prep.code, prep.err).toBe(0);
     const p = prep.json();
-    expect(p).toMatchObject({ milestone: "v1", status: "running", engine: "local", next: { complete: `p3 milestone review v1 --complete --run ${p.run}` } });
+    expect(p).toMatchObject({ version: "v1", status: "running", engine: "local", next: { complete: `p3 milestone review v1 --complete --run ${p.run}` } });
     expect(p3(["milestone", "review", "v1", "--prepare", "--json"]).code).toBe(3);
 
     writeFileSync(p.outputs[0], "x");
     const bad = p3(["milestone", "review", "v1", "--complete", "--run", p.run, "--json"]);
     expect(bad.code).toBe(1);
-    expect(bad.json()).toMatchObject({ code: "invalid_result", milestone: "v1", run: p.run });
+    expect(bad.json()).toMatchObject({ code: "invalid_result", version: "v1", run: p.run });
 
     writeFileSync(p.outputs[0], result([unit("purpose")]));
     const done = p3(["milestone", "review", "v1", "--complete", "--run", p.run, "--json"]);

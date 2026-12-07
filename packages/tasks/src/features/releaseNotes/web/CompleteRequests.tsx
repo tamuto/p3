@@ -18,7 +18,7 @@ type Outcome =
  * 固定し、その basedOn で頼む（後で変わっていればサーバが何も書かずに断る。自動では頼み直さない）。
  * ノートの保存・要約の生成・マイルストーンのリリース済みとは別の操作
  */
-export function CompleteRequests({ plan, title, onChanged }: { plan: RequestCompletionPlan; title: string; onChanged: () => void }) {
+export function CompleteRequests({ milestone, plan, title, onChanged }: { milestone: string; plan: RequestCompletionPlan; title: string; onChanged: () => void }) {
   /** 確かめている判定（開いたときのもの） */
   const [confirming, setConfirming] = useState<RequestCompletionPlan | null>(null);
   const [busy, setBusy] = useState(false);
@@ -35,7 +35,7 @@ export function CompleteRequests({ plan, title, onChanged }: { plan: RequestComp
     setBusy(true);
     setOutcome(null);
     try {
-      setOutcome({ kind: "done", result: await api.completeReleaseRequests(p.milestone, p.basedOn) });
+      setOutcome({ kind: "done", result: await api.completeReleaseRequests(milestone, p.basedOn) });
     } catch (e) {
       const body = e instanceof ApiError ? (e.body as { code?: string; result?: RequestCompletionResult }) : undefined;
       if (body?.code === "partial" && body.result) setOutcome({ kind: "partial", result: body.result });
