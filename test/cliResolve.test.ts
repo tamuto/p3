@@ -1,173 +1,72 @@
-// CLI を別のプロセスで動かして確かめる: プロジェクトの決まり方（登録が1つだけで決まったとき・データのフォルダが無いとき）。
+// CLI を別のプロセスで動かして確かめる: プロジェクトの決まり方（今いるリポジトリに .p3/ が無いとき・データのフォルダが無いとき）。
 // 共通の準備（CLI の呼び出し・テストごとの個人設定・初期化済みのプロジェクト）は cliHelpers.ts
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BIN, CONFIG_HOME, p3, repo, initialized, snapshot } from "./cliHelpers.ts";
 import { git, tempDir } from "./helpers.ts";
 
-describe("登録が1つだけで決まったとき（今いる場所では決まっていない）", () => {
-  /** 登録が1つのプロジェクトに、要望・マイルストーン・添付を用意する（リポジトリの中で） */
+describe("今いるリポジトリに .p3/ が無いとき", () => {
+  /** 登録が1つのプロジェクト（データはリポジトリの外）に、要望を用意する */
   async function single() {
     const app = await repo();
     const data = join(tempDir("p3-assets-"), "app");
-    expect(p3(app, ["init", "--yes", "--project", "app", "--dir", data]).code).toBe(0);
-    const rid = p3(app, ["request", "new", "通知", "--json"]).json().id as string;
-    expect(p3(app, ["new", "送信", "--req", rid]).code).toBe(0);
-    expect(p3(app, ["milestone", "add", "v1"]).code).toBe(0);
-    const { png } = await import("./imageFixture.ts");
-    writeFileSync(join(app, "画面.png"), png(64, 48));
-    const aid = p3(app, ["attach", "add", "画面.png", "--req", rid, "--json"]).json().id as string;
-    return { app, data, rid, aid, nowhere: tempDir() };
+    const made = p3(app, ["init", "--yes", "--project", "app", "--dir", data]);
+    expect(made.code).toBe(0);
+    // 外に置いたので、以後の呼び方に --project を案内する
+    expect(made.out).toContain("次に: p3 --project app request new");
+    const rid = p3(app, ["--project", "app", "request", "new", "通知", "--json"]).json().id as string;
+    return { app, data, rid, nowhere: tempDir() };
   }
 
-  it("変える操作は、何も読み書きせずに止まり、明示の方法と移る先を案内する", async () => {
-    const { data, rid, aid, nowhere } = await single();
-    writeFileSync(join(nowhere, "メモ.md"), "回答");
+  it("参照先のリポジトリ・外のデータのフォルダ・関係の無いフォルダでは、読む・書く・serve のどれも何もせずに止まり、--project を案内する", async () => {
+    const { app, data, rid, nowhere } = await single();
     const before = snapshot(data);
-    const writes: string[][] = [
-      ["request", "new", "関係ない作業"],
-      ["req", "add", "関係ない作業"],
-      ["new", "req", "関係ない作業"],
-      ["add", "request", "関係ない作業"],
-      ["new", "task", "x", "--req", rid],
-      ["new", "x", "--req", rid],
-      ["set", "T001", "title=x", "--req", rid],
-      ["move", "T001", "doing", "--req", rid],
-      ["archive", "T001", "--req", rid],
-      ["request", "set", rid, "status=active"],
-      ["req", "archive", rid],
-      ["request"],
-      ["milestone", "add", "v2"],
-      ["milestones", "set", "v1", "--title", "x"],
-      ["milestone", "rm", "v1"],
-      ["milestone", "remove", "v1"],
-      ["config", "set", "name=x"],
-      ["config", "x"],
-      ["repo", "add", "infra"],
-      ["repo", "set", "app", "role=x"],
-      ["repo", "path", "app", nowhere],
-      ["repo", "rm", "app"],
-      ["preflight", rid],
-      ["preflight", rid, "--note", "-", "--note-only"],
-      ["accept", rid],
-      ["attach", "add", "メモ.md", "--req", rid],
-      ["attach", "get", aid, "--req", rid],
-      ["attach", "get", aid, "--out", "out.png", "--req", rid],
-      ["attach", "rm", aid, "--req", rid],
-      ["release-notes", "generate", "v1"],
-      ["release-note", "save", "v1"],
-      ["answer", rid, "Q1", "--body", "回答"],
-      ["observer", "key", "add", "cost", "--name", "費用", "--type", "number"],
-      ["observer", "value", "add", "cost", "1200"],
-      ["observer", "value", "rm", "cost", "V1"],
-      ["quality", "add", "--text", "x"],
-      ["quality", "rm", "Q1"],
-      ["serve", "--port", "0"],
-      ["知らないコマンド"],
-    ];
-    for (const args of writes) {
-      const r = spawnSync(process.execPath, [BIN, ...args], {
-        cwd: nowhere,
-        encoding: "utf8",
-        input: "回答",
-        timeout: 10_000, // serve が待ち受けを始めたら止める（その場合は失敗になる）
-        env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("P3_"))), XDG_CONFIG_HOME: CONFIG_HOME, P3_PREFLIGHT_ENGINE: "mock" },
-      });
-      expect(r.status, args.join(" ")).toBe(1);
-      expect(r.stderr, args.join(" ")).toContain("今いる場所ではプロジェクトが決まりません（登録が1つだけなので「app」になりますが、変える操作はしません）");
-      expect(r.stderr).toContain(data);
-      expect(r.stderr).toContain("p3 --project app <コマンド>");
-      expect(r.stderr).toContain("データのフォルダの中で実行する");
-      expect(r.stdout).toBe("");
+    const commands: string[][] = [["whoami"], ["request", "ls"], ["request", "new", "関係ない作業"], ["move", "T001", "doing", "--req", rid], ["observer", "list"], ["serve", "--port", "0"]];
+    for (const cwd of [app, data, nowhere]) {
+      for (const args of commands) {
+        const r = spawnSync(process.execPath, [BIN, ...args], {
+          cwd,
+          encoding: "utf8",
+          timeout: 10_000, // serve が待ち受けを始めたら止める（その場合は失敗になる）
+          env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("P3_"))), XDG_CONFIG_HOME: CONFIG_HOME, P3_PREFLIGHT_ENGINE: "mock" },
+        });
+        const label = `${cwd}: ${args.join(" ")}`;
+        expect(r.status, label).toBe(1);
+        expect(r.stderr, label).toContain(".p3/project.yaml がありません。--project で操作するプロジェクトを指定してください");
+        expect(r.stderr, label).toContain(`app  ${data}`);
+        expect(r.stdout, label).toBe("");
+      }
     }
     expect(snapshot(data)).toEqual(before);
-    expect(readdirSync(nowhere)).toEqual(["メモ.md"]);
+    expect(readdirSync(nowhere)).toEqual([]);
   });
 
-  it("読むだけの操作は続け、標準エラーに警告する（--json の出力はそのまま読める）", async () => {
-    const { rid, nowhere } = await single();
-    const reads: string[][] = [
-      ["whoami"],
-      ["progress"],
-      ["ls", "--req", rid],
-      ["list", "--req", rid],
-      ["show", `${rid}/T001`],
-      ["find", rid],
-      ["resolve", rid],
-      ["request", "ls"],
-      ["req", "list"],
-      ["request", "show", rid],
-      ["milestone"],
-      ["milestones", "ls"],
-      ["config"],
-      ["repo"],
-      ["repo", "ls"],
-      ["notes", rid],
-      ["attach", "--req", rid],
-      ["attach", "ls", "--req", rid],
-      ["release-notes"],
-      ["release-note", "ls"],
-      ["release-notes", "show", "v1"],
-      ["quality"],
-      ["observer", "list"],
-      ["observer", "list", "--milestone", "v1"],
-      ["observer", "show", "p3.task.rework"],
-    ];
-    for (const args of reads) {
-      const r = p3(nowhere, [...args, "--json"]);
-      expect(r.code, `${args.join(" ")}: ${r.err}`).toBe(0);
-      expect(r.err).toContain("※ 今いる場所ではプロジェクトが決まらず、登録が1つだけなので「app」を表示しています。変える操作の前には対象を明示してください。");
-      expect(r.err).toContain("p3 --project app <コマンド>");
-      expect(() => r.json()).not.toThrow();
-    }
-    // まだ無いもの（Preflight のタスク案・リリースノート）を読むときも、止めずに「無い」と返す
-    for (const args of [["drafts", rid], ["clarify", rid], ["release-notes", "export", "v1"]]) {
-      const r = p3(nowhere, args);
-      expect(r.code, args.join(" ")).toBe(2);
-      expect(r.err).toContain("を表示しています");
-      expect(r.err).not.toContain("変える操作はしません");
-    }
-    expect(p3(nowhere, ["whoami", "--json"]).json()).toMatchObject({ project: "app", via: "only", here: [] });
-  });
-
-
-  it("プロジェクトを明示するか、今いる場所で決まれば、変える操作もできる", async () => {
-    const { app, data, nowhere } = await single();
-    const made = (cwd: string, args: string[] = []) => {
+  it("明示するか、.p3/ のあるリポジトリ（サブフォルダ・作業ツリー）の中なら決まる", async () => {
+    const { data, nowhere } = await single();
+    const made = (cwd: string, args: string[], dataDir: string) => {
       const r = p3(cwd, ["request", "new", "書ける", ...args, "--json"]);
       expect(r.code, r.err).toBe(0);
       expect(r.err).toBe("");
-      expect(existsSync(join(data, "requests", r.json().id, "request.md"))).toBe(true);
+      expect(existsSync(join(dataDir, "requests", r.json().id, "request.md"))).toBe(true);
     };
-    made(nowhere, ["--project", "app"]);
-    made(nowhere, ["--dir", data]);
-    made(app);
-    made(join(app, "docs"));
-    made(data);
-    git(app, "add", "-A");
-    git(app, "commit", "-qm", "x");
-    const wt = join(tempDir("p3-wt-"), "wt");
-    git(app, "worktree", "add", "-q", wt, "-b", "topic");
-    made(wt);
-    // 登録していないリポジトリの中の .p3/ は、登録が無くても今いる場所で決まる
+    made(nowhere, ["--project", "app"], data);
+    made(nowhere, ["--dir", data], data);
     const { root } = await initialized();
-    const r = p3(root, ["request", "new", "書ける", "--json"], {}, tempDir("p3-config-"));
-    expect(r.code, r.err).toBe(0);
-    expect(r.err).toBe("");
+    const dataDir = join(root, ".p3");
+    made(root, [], dataDir);
+    made(join(root, "docs"), [], dataDir);
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", "x");
+    const wt = join(tempDir("p3-wt-"), "wt");
+    git(root, "worktree", "add", "-q", wt, "-b", "topic");
+    made(wt, [], dataDir);
+    expect(p3(wt, ["whoami", "--json"]).json()).toMatchObject({ via: "cwd" });
   });
 
-  it("登録が無い・複数あるときの案内は今までどおり", async () => {
-    const nowhere = tempDir();
-    expect(p3(nowhere, ["request", "new", "x"]).err).toContain("プロジェクトがまだありません");
-    await single();
-    const other = await repo();
-    expect(p3(other, ["init", "--yes", "--project", "other", "--dir", join(tempDir("p3-assets-"), "other")]).code).toBe(0);
-    const r = p3(nowhere, ["request", "new", "x"]);
-    expect(r.code).toBe(1);
-    expect(r.err).toContain("操作するプロジェクトが決まりません");
-    expect(r.err).not.toContain("登録が1つだけ");
+  it("登録が無いときは作り方を案内する", () => {
+    expect(p3(tempDir(), ["request", "new", "x"], {}, tempDir("p3-config-")).err).toContain("プロジェクトがまだありません");
   });
 });
 
@@ -195,7 +94,7 @@ describe("データのフォルダが無い・project.yaml が無い", () => {
     const moved = `${data}-moved`;
     renameSync(data, moved);
     const cfg = cfgOf();
-    for (const [cwd, extra] of [[app, []], [nowhere, ["--project", "app"]]] as const) {
+    for (const [cwd, extra] of [[app, ["--project", "app"]], [nowhere, ["--project", "app"]]] as const) {
       for (const args of commands()) {
         const r = p3(cwd, [...extra, ...args]);
         expectStopped(r, `データのフォルダがありません: ${data}`, args.join(" "));
@@ -204,7 +103,7 @@ describe("データのフォルダが無い・project.yaml が無い", () => {
       }
     }
     // serve は自分で異常終了する（待ち受けを始めてタイムアウトで止められたのではない）
-    const serve = spawnSync(process.execPath, [BIN, "serve", "--port", "39871"], {
+    const serve = spawnSync(process.execPath, [BIN, "--project", "app", "serve", "--port", "39871"], {
       cwd: app,
       encoding: "utf8",
       timeout: 10_000,
@@ -222,19 +121,19 @@ describe("データのフォルダが無い・project.yaml が無い", () => {
     expect(existsSync(join(moved, "project.yaml"))).toBe(true);
     expect(p3(nowhere, ["project", "add", "app", moved]).code).toBe(0);
     expect(p3(nowhere, ["--project", "app", "repo", "path", app.split("/").at(-1)!.toLowerCase(), app]).code).toBe(0);
-    const r = p3(app, ["request", "new", "戻った", "--json"]);
+    const r = p3(app, ["--project", "app", "request", "new", "戻った", "--json"]);
     expect(r.code, r.err).toBe(0);
     expect(existsSync(join(moved, "requests", r.json().id, "request.md"))).toBe(true);
   });
 
   it("フォルダはあるが project.yaml が無いときも止まり、要望を書き足さない（--project・--dir のどちらでも）", async () => {
     const { app, data, nowhere } = await registered();
-    const rid = p3(app, ["request", "new", "前からある", "--json"]).json().id as string;
+    const rid = p3(app, ["--project", "app", "request", "new", "前からある", "--json"]).json().id as string;
     rmSync(join(data, "project.yaml"));
     const before = snapshot(data);
     const cfg = cfgOf();
     const yaml = join(data, "project.yaml");
-    for (const [cwd, extra] of [[app, []], [nowhere, ["--project", "app"]], [nowhere, ["--dir", data]]] as const) {
+    for (const [cwd, extra] of [[app, ["--project", "app"]], [nowhere, ["--dir", data]]] as const) {
       for (const args of commands(rid)) expectStopped(p3(cwd, [...extra, ...args]), `データのフォルダに project.yaml がありません: ${yaml}`, `${extra.join(" ")} ${args.join(" ")}`);
     }
     // 登録していないフォルダを --dir で指したときは、指し方を案内する
@@ -250,32 +149,30 @@ describe("データのフォルダが無い・project.yaml が無い", () => {
   it("project.yaml があれば requests/ が無くても空のプロジェクトとして開ける", async () => {
     const { app, data } = await registered();
     rmSync(join(data, "requests"), { recursive: true });
-    const ls = p3(app, ["request", "ls", "--json"]);
+    const ls = p3(app, ["--project", "app", "request", "ls", "--json"]);
     expect(ls.code, ls.err).toBe(0);
     expect(ls.json()).toEqual([]);
-    expect(p3(app, ["request", "new", "最初", "--json"]).code).toBe(0);
+    expect(p3(app, ["--project", "app", "request", "new", "最初", "--json"]).code).toBe(0);
   });
 });
 
 describe("参照先として複数のプロジェクトに登録したリポジトリ", () => {
-  it("本体にしているプロジェクトに決まり（via: cwd）、要望はそのデータだけに作る。whoami はほかの登録と --project を案内する", async () => {
+  it("警告も選択も起きず、今いるリポジトリの .p3/ のプロジェクトに決まる。要望はそのデータだけに作る", async () => {
     const a = await repo();
     const b = await repo();
-    const aData = join(tempDir("p3-assets-"), "pa");
-    const bData = join(tempDir("p3-assets-"), "pb");
-    expect(p3(a, ["init", "--yes", "--project", "pa", "--dir", aData]).code).toBe(0);
-    expect(p3(b, ["init", "--yes", "--project", "pb", "--dir", bData]).code).toBe(0);
+    expect(p3(a, ["init", "--yes", "--project", "pa"]).code).toBe(0);
+    expect(p3(b, ["init", "--yes", "--project", "pb"]).code).toBe(0);
     expect(p3(b, ["repo", "add", "a", a, "role=使う側"]).code).toBe(0);
-
     const who = p3(a, ["whoami", "--json"]);
     expect(who.code, who.err).toBe(0);
-    expect(who.json()).toMatchObject({ project: "pa", via: "cwd", alsoReferencedBy: ["pb"] });
-    expect(p3(a, ["whoami"]).out).toContain("ほかの登録    pb もここを参照先にしています（そちらを操作するなら p3 --project pb <コマンド>）");
-    expect(p3(b, ["whoami", "--json"]).json()).toMatchObject({ project: "pb", via: "cwd", alsoReferencedBy: [] });
-
+    expect(who.err).toBe("");
+    expect(who.json()).toMatchObject({ project: "pa", via: "cwd" });
+    expect(who.json()).not.toHaveProperty("alsoReferencedBy");
+    expect(p3(a, ["whoami"]).out).not.toContain("ほかの登録");
+    const bData = join(b, ".p3");
     const before = snapshot(bData);
     const rid = p3(a, ["request", "new", "通知", "--json"]).json().id as string;
-    expect(existsSync(join(aData, "requests", rid))).toBe(true);
+    expect(existsSync(join(a, ".p3", "requests", rid))).toBe(true);
     expect(snapshot(bData)).toEqual(before);
   });
 });

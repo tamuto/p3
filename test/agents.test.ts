@@ -105,17 +105,21 @@ describe("作業の手順の決まり（guide の原本 src/cli/guide.md）", ()
     for (const t of procedures) expect(t).not.toContain("\"verdict\"");
   });
 
-  it("via が cwd でなければ操作を止めて確かめることを、どちらも書く", () => {
+  it("--project が無ければ今いるリポジトリの .p3/ だけで決まり、via が cwd でなければ指定・確認した対象かを確かめることを、どちらも書く", () => {
     for (const text of procedures) {
-      expect(text).toMatch(/`via`[^\n]*`cwd`[^\n]*でなければ（`dir` \/ `project` \/ `legacy` \/ `only`）、それ以上 p3 を操作せず/);
+      expect(text).toMatch(/今いるリポジトリ[^\n]*`\.p3\/project\.yaml` だけで決まる/);
+      expect(text).toMatch(/`via`[^\n]*`cwd`[^\n]*でなければ（`dir` \/ `project`）/);
       expect(text).toMatch(/推測した `--project`/);
+      expect(text).not.toMatch(/`only`|`legacy`/);
     }
   });
 
   it("どのプロジェクトでも動く書き方で、作った人の環境の値を含まない", () => {
     for (const text of [...procedures, skill, AGENTS_SNIPPET, devSkill]) {
       expect(text).not.toMatch(/\/workspaces\/|\/mnt\/|\/root\/|\/home\/[a-z]/);
-      expect(text).not.toMatch(/--project [a-z]/);
+      // 開発向けのスキルだけは、このリポジトリのプロジェクト（p3）を明示して呼ぶ（データが外にあり .p3/ が無い）
+      if (text !== devSkill) expect(text).not.toMatch(/--project [a-z]/);
+      else expect(text.match(/--project [a-z]\w*/g)?.every((m) => m === "--project p3")).toBe(true);
       expect(text).not.toMatch(/github\.com\/[\w-]+\//);
       expect(text).not.toMatch(/link:\.\./);
     }

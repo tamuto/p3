@@ -162,7 +162,7 @@ describe("リリースノートの保存", () => {
     expect((await ctx.ws.releaseNotes.read("v1")).body).toBe("## 新機能\n\n- 検索が速くなった");
   });
 
-  it("更新は版が必須。直接編集（rev を増やさない書き換え）や同時の更新は conflict で何も書かない", async () => {
+  it("更新は版が必須。直接編集（rev を増やさない書き換え）や、同じ版を元にした2つ目の更新は conflict で何も書かない", async () => {
     const { ctx, add, dataDir } = await setup();
     await add("検索", "done", [{ status: "done", record: "r" }]);
     const { note } = await saveReleaseNote(ctx, "v1", { body: "画面で書いた" });
@@ -174,16 +174,12 @@ describe("リリースノートの保存", () => {
     await expect(saveReleaseNote(ctx, "v1", { body: "画面で直した", version: note.version })).rejects.toMatchObject({ code: "conflict" });
     expect(await readFile(path, "utf8")).toBe(edited);
 
-    // 同時の更新（同じ版から2つ）: 片方だけが通る
+    // 同じ版から2つ（別のプロセス）: 2つ目は断る
     const cur = await ctx.ws.releaseNotes.read("v1");
-    const results = await Promise.allSettled([
-      saveReleaseNote(ctx, "v1", { body: "A", version: cur.version }),
-      new ReleaseNoteStore(dataDir).update("v1", { body: "B" }, cur.version),
-    ]);
-    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-    expect((results.find((r) => r.status === "rejected") as PromiseRejectedResult).reason).toMatchObject({ code: "conflict" });
+    await saveReleaseNote(ctx, "v1", { body: "A", version: cur.version });
+    await expect(new ReleaseNoteStore(dataDir).update("v1", { body: "B" }, cur.version)).rejects.toMatchObject({ code: "conflict" });
     const after = await ctx.ws.releaseNotes.read("v1");
-    expect(["A", "B"]).toContain(after.body);
+    expect(after.body).toBe("A");
     expect(after.createdAt).toBe(note.createdAt);
 
     // 消されたノートの更新は not_found

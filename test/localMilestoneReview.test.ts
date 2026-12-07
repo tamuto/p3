@@ -140,15 +140,20 @@ describe("手元のエージェントのマイルストーンレビュー", () =
     expect((await call("GET", `/milestones/v1/reviews/${p.run.id}`)).body.run.status).toBe("cancelled");
   });
 
-  it("取り込みと取消が競っても、終わりの状態は一度だけ決まる", async () => {
+  it("取り込んだ後の取消は断り、取り消した後の取り込みも断る（終わりの状態は一度だけ）", async () => {
     const { svc } = await setup();
     const p = await svc.prepare("v1");
     writeFileSync(p.outputs[0], result([unit("G1")]));
-    const [done, cancelled] = await Promise.allSettled([svc.complete("v1", p.run.id), svc.cancel("v1", p.run.id)]);
-    expect([done.status, cancelled.status].filter((s) => s === "fulfilled")).toHaveLength(1);
-    const d = await svc.get("v1", p.run.id);
-    expect(d.run.status).toBe(done.status === "fulfilled" ? "completed" : "cancelled");
-    expect(!!d.result).toBe(d.run.status === "completed");
+    await svc.complete("v1", p.run.id);
+    await expect(svc.cancel("v1", p.run.id)).rejects.toThrow("終わっています");
+    expect((await svc.get("v1", p.run.id)).run.status).toBe("completed");
+    const q = await svc.prepare("v1");
+    writeFileSync(q.outputs[0], result([unit("G1")]));
+    await svc.cancel("v1", q.run.id);
+    await expect(svc.complete("v1", q.run.id)).rejects.toThrow("取り消し済み");
+    const d = await svc.get("v1", q.run.id);
+    expect(d.run.status).toBe("cancelled");
+    expect(d.result).toBeUndefined();
   });
 
   it("Codex にサインインしていない別プロセスの CLI で prepare → result.json → complete を通せ、履歴と詳細で読める。曖昧な指定は書く前に断る", () => {

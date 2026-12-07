@@ -210,11 +210,15 @@ export class RunControl<R extends RunLike, Res> {
     return out;
   }
 
-  /** ほかのプロセスからの取消の要求を見つけ、ログを run.json に書き足す（止めるときは返した関数を呼ぶ） */
-  watch(key: string, run: string, log: readonly PreflightLogEntry[], abort: AbortController, pollMs = 1000): () => void {
+  /**
+   * ほかのプロセスからの取消の要求を見つけ、ログを run.json に書き足す。止めるときは返した関数を待つ
+   * （途中の書き足しが終わってから返す。終わりを書いた後に、実行中の run.json で上書きしない）
+   */
+  watch(key: string, run: string, log: readonly PreflightLogEntry[], abort: AbortController, pollMs = 1000): () => Promise<void> {
     let flushed = 0;
+    let tick: Promise<unknown> = Promise.resolve();
     const timer = setInterval(() => {
-      void (async () => {
+      tick = (async () => {
         const cur = await this.store.readRun(key, run);
         if (cur.status !== "running") return abort.abort(new Error("ended"));
         if (cur.cancelRequested) abort.abort(new Error("cancelled"));
@@ -225,7 +229,10 @@ export class RunControl<R extends RunLike, Res> {
       })().catch(() => undefined);
     }, pollMs);
     timer.unref?.();
-    return () => clearInterval(timer);
+    return async () => {
+      clearInterval(timer);
+      await tick;
+    };
   }
 
   /** 終わりを書く（まだ実行中かを確かめてから）。既に終わっていれば遅れて届いた結果を取り込まず、今の記録を返す */
@@ -313,7 +320,7 @@ export class ReviewRunner<R extends RunLike, Res, Rec extends { run: R }> {
         end = (abort.signal.aborted ? { status: "cancelled", error } : { status: "failed", failure, error }) as RunEnd<R>;
         push({ kind: "error", text: error });
       } finally {
-        stopWatch();
+        await stopWatch();
       }
       if (after) end = await after(end, push);
       // 既に終わっていた（人が中断した・回復した）なら、遅れて届いた結果は取り込まない

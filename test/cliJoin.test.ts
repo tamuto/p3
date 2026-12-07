@@ -72,7 +72,7 @@ describe("p3 join（既にあるプロジェクトへの参加）", () => {
     home = tempDir("p3-config-");
     const none = p3(clone, ["join", "--yes", "--project", "s", "--dir", data], {}, home);
     expect(none.code, none.err).toBe(0);
-    expect(none.out).toContain(`p3 repo path <名前> ${clone}`);
+    expect(none.out).toContain(`p3 --project s repo path <名前> ${clone}`);
     expect(ref(home)).not.toContain(clone);
     // 明示した名前
     home = tempDir("p3-config-");

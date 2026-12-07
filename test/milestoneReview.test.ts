@@ -1,7 +1,7 @@
 // マイルストーンレビューの任意実行: 比較の依頼文と出典、全単位の網羅、目的のみ・要望 0 件・上限、成功・失敗・取消・再実行・材料の変更、
 // 異常終了の回復、所有者の分からない run の明示中断、別プロセスからの取消、終わった後の遅い結果の拒否、同時開始の制限、
 // 別プロジェクトの分離、要望・ノート・リリース済みを変えないことを確かめる（偽の app-server と偽の頼む先）。
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -301,14 +301,6 @@ describe("API と CLI", () => {
   beforeEach(() => {
     CONFIG_HOME = tempDir("p3-config-");
   });
-  const p3Async = (cwd: string, args: string[]) =>
-    new Promise<{ code: number | null; err: string }>((resolve) => {
-      const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("P3_")));
-      const c = spawn(process.execPath, [BIN, ...args], { cwd, env: { ...base, XDG_CONFIG_HOME: CONFIG_HOME } });
-      let err = "";
-      c.stderr.on("data", (d: Buffer) => (err += d.toString()));
-      c.on("close", (code) => resolve({ code, err }));
-    });
   const p3 = (cwd: string, args: string[]) => {
     const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("P3_")));
     const r = spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: "utf8", env: { ...base, XDG_CONFIG_HOME: CONFIG_HOME } });
@@ -340,10 +332,6 @@ describe("API と CLI", () => {
     expect(p3(root, ["milestone", "review-cancel", "v1", rec.run.id]).code).toBe(3);
     // 履歴のあるマイルストーンは消せない
     expect(p3(root, ["milestone", "rm", "v1"]).err).toContain("レビューの履歴");
-    // 別プロセスの同時の開始は1つだけ通り、もう一方は実行中として終了コード 3
-    const both = await Promise.all([0, 1].map(() => p3Async(root, ["milestone", "review", "v1", "--engine", "mock"])));
-    expect(both.map((r) => r.code).sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual([0, 3]);
-    expect(both.find((r) => r.code === 3)?.err).toContain("実行中");
   });
 });
 

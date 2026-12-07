@@ -19,8 +19,6 @@ export const OBSERVER_USAGE = [
 /** 項目キーと値を読み書きするサブコマンド（入口がプロジェクトを決めてから呼ぶ。status だけはプロジェクトを決めない） */
 const PROJECT_SUBCOMMANDS = ["list", "ls", "show", "key", "value"];
 export const observerNeedsProject = (args: string[]) => PROJECT_SUBCOMMANDS.includes(args[0] ?? "");
-/** 変えるサブコマンド（登録が1つだけで決まったときなどに、入口が書き込みを止めるため） */
-export const observerWrites = (args: string[]) => args[0] === "key" || args[0] === "value";
 
 export interface ObserverCliOptions {
   /** 入口が解決したプロジェクト（status 以外で要る） */

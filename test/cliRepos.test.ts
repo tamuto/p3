@@ -41,21 +41,25 @@ describe("作業先とリポジトリごとのブランチ（CLI）", () => {
     git(root, "worktree", "add", "-q", join(root, ".worktrees", rid), "-b", shown.workstreams.app.branch);
     git(infra, "worktree", "add", "-q", join(infra, ".worktrees", rid), "-b", branch);
     const infraTree = join(infra, ".worktrees", rid);
-    for (const where of [join(root, ".worktrees", rid), infraTree, join(infraTree, "terraform")]) {
-      const who = p3(where, ["whoami", "--json"]).json();
+    // infra は参照先なだけ（.p3 が無い）なので、プロジェクトは明示する
+    const dir = ["--dir", join(root, ".p3")];
+    for (const [where, extra] of [[join(root, ".worktrees", rid), []], [infraTree, dir], [join(infraTree, "terraform"), dir]] as const) {
+      const who = p3(where, [...extra, "whoami", "--json"]).json();
       expect(who.request).toBe(rid);
       expect(who.dataDir).toBe(join(root, ".p3")); // 同じデータのフォルダ
     }
-    expect(p3(infraTree, ["whoami", "--json"]).json().here).toEqual(["infra"]);
-    const made = p3(join(infraTree, "terraform"), ["new", "基盤の追加", "--repo", "infra", "--json"]).json();
+    expect(p3(infraTree, [...dir, "whoami", "--json"]).json().here).toEqual(["infra"]);
+    const made = p3(join(infraTree, "terraform"), [...dir, "new", "基盤の追加", "--repo", "infra", "--json"]).json();
     expect(made.ref.startsWith(`${rid}/`)).toBe(true);
     // detached HEAD ではブランチが無いので決めない（--req で指定する）
     git(infraTree, "checkout", "-q", "--detach");
-    expect(p3(infraTree, ["whoami", "--json"]).json().request).toBeNull();
-    expect(p3(infraTree, ["whoami", "--req", rid, "--json"]).json().request).toBe(rid);
+    expect(p3(infraTree, [...dir, "whoami", "--json"]).json().request).toBeNull();
+    expect(p3(infraTree, [...dir, "whoami", "--req", rid, "--json"]).json().request).toBe(rid);
     // 明示が先
     const other = p3(root, ["request", "new", "別の要望", "--json"]).json().id;
-    expect(p3(infraTree, ["whoami", "--req", other, "--json"]).json().request).toBe(other);
+    expect(p3(infraTree, [...dir, "whoami", "--req", other, "--json"]).json().request).toBe(other);
+    // 明示しなければ、参照先のリポジトリでは決めない
+    expect(p3(infraTree, ["whoami"]).code).toBe(1);
   });
 
   it("別のリポジトリの同じ名前のブランチと取り違えない。パスに要望 ID が入っているだけでは決めない", async () => {
@@ -66,7 +70,7 @@ describe("作業先とリポジトリごとのブランチ（CLI）", () => {
     const otherFile = join(root, ".p3", "requests", other, "request.md");
     writeFileSync(otherFile, readFileSync(otherFile, "utf8").replace(/^---\n/, `---\nworkstreams:\n  app: { branch: "${infraBranch}", worktree: .worktrees/x }\n`));
     git(infra, "checkout", "-q", "-b", infraBranch);
-    expect(p3(infra, ["whoami", "--json"]).json().request).toBe(rid);
+    expect(p3(infra, ["--dir", join(root, ".p3"), "whoami", "--json"]).json().request).toBe(rid);
     // 要望 ID の名前のフォルダ（作業ツリーではない）
     const fake = join(root, "notes", rid);
     await mkdir(fake, { recursive: true });

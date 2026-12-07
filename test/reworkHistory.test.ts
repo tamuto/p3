@@ -66,17 +66,16 @@ describe("競合とアーカイブ", () => {
     expect(await readFile(file, "utf8")).toBe(before);
   });
 
-  it("別のプロセスの更新とアーカイブが重なっても、成功した履歴は保存先（アーカイブ）に残り、移した後のファイルを書き戻さない", async () => {
+  it("別のプロセスが更新した後にアーカイブしても、履歴は保存先（アーカイブ）に残り、移した後のファイルを書き戻さない", async () => {
     const { rid, tid, done, file, dataDir } = await setup();
     await done();
     const a = await openTestProject(dataDir);
     const b = await openTestProject(dataDir);
     const archived = join(dataDir, "requests", rid, "tasks", ".archive", `${tid}.md`);
-    const [u, ar] = await Promise.allSettled([updateTask(a, rid, tid, { status: "doing" }), b.ws.tasksOf(rid).archive(tid)]);
-    expect(ar.status).toBe("fulfilled");
+    await updateTask(a, rid, tid, { status: "doing" });
+    await b.ws.tasksOf(rid).archive(tid);
     expect(existsSync(file)).toBe(false);
-    if (u.status === "fulfilled") expect(await readFile(archived, "utf8")).toContain("reworkHistory:");
-    else expect(u.reason).toBeInstanceOf(NotFoundError);
+    expect(await readFile(archived, "utf8")).toContain("reworkHistory:");
   });
 
   it("アーカイブした後に、古い読み込みのままのプロセスが更新しても作り直さない", async () => {

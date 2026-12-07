@@ -67,6 +67,8 @@ const prefix = join(work, "install");
 const repo = join(work, "repo");
 const p3 = (argv, opts) => sh(join(prefix, "node_modules", ".bin", "p3"), argv, { cwd: repo, ...opts });
 const p3json = (argv) => JSON.parse(p3([...argv, "--json"]));
+// データはリポジトリの外（init --dir）なので、プロジェクトを使う操作は明示する
+const P = ["--project", "sample"];
 
 try {
   await step("Node の版", () => {
@@ -207,7 +209,7 @@ try {
   });
 
   await step("p3 whoami", () => {
-    const w = p3json(["whoami"]);
+    const w = p3json([...P, "whoami"]);
     check(w.project === "sample", `プロジェクトが違います: ${JSON.stringify(w)}`);
     // init --agents で置いた入口は、配布物の入口と同じ（最新）と診断される
     check(w.agents?.ok === true, `置いた入口の診断が最新になっていません: ${JSON.stringify(w.agents)}`);
@@ -229,33 +231,33 @@ try {
       join(dir, "tasks", "T001.md"),
       "---\nid: T001\ntitle: 既存形式のタスク\nstatus: done\noutputs:\n  - docs/how-to-use.md\nrev: 2\ncreatedAt: 2026-10-01T00:00:00.000Z\nupdatedAt: 2026-10-02T00:00:00.000Z\n---\n前の版で書いたタスクの本文\n",
     );
-    const shown = p3json(["request", "show", legacyId, "--brief"]);
+    const shown = p3json([...P, "request", "show", legacyId, "--brief"]);
     check(shown.item?.title === "既存形式の要望" && shown.item.status === "active" && shown.item.rev === 3, `既存形式の要望を読めません: ${JSON.stringify(shown.item)}`);
     check(shown.tasks?.length === 1 && shown.tasks[0].status === "done", `既存形式のタスクが一覧にありません: ${JSON.stringify(shown.tasks)}`);
-    const tasks = p3json(["ls", "--req", legacyId]);
+    const tasks = p3json([...P, "ls", "--req", legacyId]);
     check(tasks[0]?.outputs?.[0] === "docs/how-to-use.md" && tasks[0].body.includes("前の版で書いたタスクの本文"), `既存形式のタスクの中身を読めません: ${JSON.stringify(tasks)}`);
     return `${legacyId}・T001`;
   });
 
   let rid = "";
   await step("要望を作り、Mock で Preflight", () => {
-    rid = p3json(["request", "new", "通知機能", "--body", "- 送信基盤\n- 設定画面"]).id;
-    const run = p3json(["preflight", rid, "--engine", "mock"]);
+    rid = p3json([...P, "request", "new", "通知機能", "--body", "- 送信基盤\n- 設定画面"]).id;
+    const run = p3json([...P, "preflight", rid, "--engine", "mock"]);
     check(run.status === "completed", `Preflight が完了しません: ${run.status}`);
     return `${rid} ${run.id}`;
   });
 
   await step("メモを足して再評価", () => {
-    const run = p3json(["preflight", rid, "--engine", "mock", "--note", "- 再送も入れる"]);
+    const run = p3json([...P, "preflight", rid, "--engine", "mock", "--note", "- 再送も入れる"]);
     check(run.status === "completed" && run.previous && run.notes?.length === 1, `前回とメモが引き継がれていません: ${JSON.stringify({ previous: run.previous, notes: run.notes })}`);
-    const drafts = p3(["drafts", rid]);
+    const drafts = p3([...P, "drafts", rid]);
     check(drafts.includes("再送"), "メモの案がタスク案にありません");
     return run.id;
   });
 
   await step("p3 serve（画面・資産・API）", async () => {
     const port = await freePort();
-    const child = spawn(join(prefix, "node_modules", ".bin", "p3"), ["serve", "--port", String(port), "--host", "127.0.0.1"], { cwd: repo, env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(join(prefix, "node_modules", ".bin", "p3"), [...P, "serve", "--port", String(port), "--host", "127.0.0.1"], { cwd: repo, env, stdio: ["ignore", "pipe", "pipe"] });
     let log = "";
     child.stdout.on("data", (d) => (log += d));
     child.stderr.on("data", (d) => (log += d));

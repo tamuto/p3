@@ -16,13 +16,14 @@ description: infodb p3（P³）自身の開発で、このリポジトリの要�
 公開版（`pnpx @infodb/p3`）ではなく、このリポジトリのソースで動かす:
 
 ```bash
-P3_ACTOR=ai:<エージェント名> pnpm -s p3 <コマンド> [引数] --json   # リポジトリのルートで
+P3_ACTOR=ai:<エージェント名> pnpm -s p3 --project p3 <コマンド> [引数] --json   # リポジトリのルートで
 ```
 
-- 別の場所（作業ツリーなど）から呼ぶときは `pnpm -s --dir <依存を入れたチェックアウト> p3 ...`。p3 は呼び出し元の場所
-  （`INIT_CWD`）に戻ってから、対象のプロジェクトと今の要望を判定する。作業ツリーで直接動かすなら、そこで `pnpm install` する
-- 対象のプロジェクトは `p3 whoami` で確かめる（名前やデータのフォルダを決め打ちしない）
-- 手順の中の `p3 <コマンド>` は、この呼び方（`pnpm -s p3 <コマンド>`）に読み替える。頼まれた Preflight（手順の「Preflight を頼まれたとき」）も同じ呼び方: `pnpm -s p3 preflight <要望ID> --prepare --json` → `--complete --run <run> --json`
+- データはこのリポジトリの外にあり `.p3/` が無いので、いつも `--project p3` を付ける（付けないと止まる）。
+  対象は `pnpm -s p3 --project p3 whoami` で確かめる
+- 別の場所（作業ツリーなど）から呼ぶときは `pnpm -s --dir <依存を入れたチェックアウト> p3 --project p3 ...`。p3 は呼び出し元の場所
+  （`INIT_CWD`）に戻ってから、今の要望を判定する。作業ツリーで直接動かすなら、そこで `pnpm install` する
+- 手順の中の `p3 <コマンド>` は、この呼び方（`pnpm -s p3 --project p3 <コマンド>`）に読み替える。頼まれた Preflight（手順の「Preflight を頼まれたとき」）も同じ呼び方: `pnpm -s p3 --project p3 preflight <要望ID> --prepare --json` → `--complete --run <run> --json`
 - ブランチを切り替えると、この CLI もそのブランチのコードで動く。CLI を壊す変更の途中で CLI が動かなくなったら、
   `git stash` などで戻してから操作し、ユーザーに伝える
 
@@ -30,7 +31,7 @@ P3_ACTOR=ai:<エージェント名> pnpm -s p3 <コマンド> [引数] --json   
 
 - タスクを完了にする前に `pnpm -s check`（型検査・lint・テスト・画面のビルド・UI テスト）を通す。CI は足さない。lint の指摘を
   無効化のコメントで一律に黙らせない
-- 完了の順番は `guide` の手順どおり。データのフォルダがこの作業ツリーの中で git 管理されているかは `p3 whoami` と `git check-ignore` で確かめ、そうなら要望のフォルダも
+- 完了の順番は `guide` の手順どおり。データのフォルダがこの作業ツリーの中で git 管理されているかは `p3 --project p3 whoami` と `git check-ignore` で確かめ、そうなら要望のフォルダも
   同じコミットに入れる。push したら、コミットの URL（`git remote get-url origin` のリポジトリの `/commit/<sha>`）か PR の URL を
   `move ... done --output` で足す
 - 依存の `@infodb/codex-workspace`・`@infodb/chatgpt-plan`（llmcs）は公開版を使う。公開から1日を待たずに入れる例外は
