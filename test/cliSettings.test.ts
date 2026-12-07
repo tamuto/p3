@@ -73,7 +73,7 @@ describe("p3 config", () => {
 });
 
 describe("個人設定のプロジェクト（データはリポジトリの外）", () => {
-  it("init で外のフォルダに作って登録し、以後はリポジトリの中・作業ツリー・プロジェクト名で決まる", async () => {
+  it("init で外のフォルダに作って登録し、以後はプロジェクト名で決まる（リポジトリ・データのフォルダの中でも、明示しなければ決めない）", async () => {
     const app = await repo();
     const p3Data = join(tempDir("p3-assets-"), "p3");
     const r = p3(join(app, "docs"), ["init", "--yes", "--project", "p3", "--dir", p3Data]);
@@ -90,12 +90,11 @@ describe("個人設定のプロジェクト（データはリポジトリの外�
     const otherData = join(tempDir("p3-some-"), "other");
     expect(p3(other, ["init", "--yes", "--project", "other", "--dir", otherData]).code).toBe(0);
 
-    // リポジトリの中なら、そのプロジェクト
-    expect(p3(join(app, "docs"), ["whoami", "--json"]).json()).toMatchObject({ project: "p3", dataDir: p3Data, here: [app.split("/").at(-1)!.toLowerCase()] });
-    expect(p3(other, ["whoami", "--json"]).json()).toMatchObject({ project: "other", dataDir: otherData });
-    // データのフォルダの中でも
-    expect(p3(p3Data, ["whoami", "--json"]).json().project).toBe("p3");
-    // 関係ない場所では決まらず、選び方を案内する。--project で選べる
+    // .p3/ の無いリポジトリ・データのフォルダの中では決まらない。--project で決まり、今いる参照先も分かる
+    for (const cwd of [join(app, "docs"), other, p3Data]) expect(p3(cwd, ["whoami"]).code, cwd).toBe(1);
+    expect(p3(join(app, "docs"), ["--project", "p3", "whoami", "--json"]).json()).toMatchObject({ project: "p3", dataDir: p3Data, here: [app.split("/").at(-1)!.toLowerCase()] });
+    expect(p3(other, ["--project", "other", "whoami", "--json"]).json()).toMatchObject({ project: "other", dataDir: otherData });
+    // 関係ない場所でも選び方を案内する。--project で選べる
     const nowhere = tempDir();
     const ng = p3(nowhere, ["ls"]);
     expect(ng.code).toBe(1);
@@ -105,39 +104,34 @@ describe("個人設定のプロジェクト（データはリポジトリの外�
     expect(p3(nowhere, ["whoami", "--project", "nope"]).err).toContain("登録されていません");
 
     // 要望を作り、要望の作業ツリーの中からでも決まる（作業ツリーはリポジトリの外に置いてもよい）
-    const rid = p3(app, ["request", "new", "通知", "--json"]).json().id as string;
+    const rid = p3(app, ["--project", "p3", "request", "new", "通知", "--json"]).json().id as string;
     expect(existsSync(join(p3Data, "requests", rid, "request.md"))).toBe(true);
     git(app, "add", "-A");
     git(app, "commit", "-qm", "x");
     const wt = join(tempDir("p3-wt-"), rid);
     git(app, "worktree", "add", "-q", wt, "-b", `req/${rid}`);
-    expect(p3(wt, ["whoami", "--json"]).json()).toMatchObject({ project: "p3", request: rid });
+    expect(p3(wt, ["--project", "p3", "whoami", "--json"]).json()).toMatchObject({ project: "p3", request: rid });
 
-    // 一覧（今いる場所のプロジェクトに *）・登録を外す
-    expect(p3(app, ["project"]).out).toMatch(/^\* p3/m);
+    // 一覧（決まったプロジェクトに *）・登録を外す
+    expect(p3(app, ["--project", "p3", "project"]).out).toMatch(/^\* p3/m);
     expect(p3(nowhere, ["project", "rm", "other"]).code).toBe(0);
-    // 登録が1つだけなら、どこからでもそれ
-    expect(p3(nowhere, ["whoami", "--json"]).json().project).toBe("p3");
+    // 登録が1つだけでも、明示しなければ決めない
+    expect(p3(nowhere, ["whoami"]).code).toBe(1);
   });
 
-  it("whoami はプロジェクトの決まり方（via）を出す。今いる場所で決まったのか、登録が1つだけで決まったのかを区別できる", async () => {
+  it("whoami はプロジェクトの決まり方（via）を出す: --dir・--project・今いるリポジトリの .p3/", async () => {
     const app = await repo();
     const data = join(tempDir("p3-assets-"), "app");
     expect(p3(app, ["init", "--yes", "--project", "app", "--dir", data]).code).toBe(0);
     const nowhere = tempDir();
     const via = (cwd: string, args: string[] = [], configHome = CONFIG_HOME) => p3(cwd, ["whoami", "--json", ...args], {}, configHome).json();
-
-    expect(via(app)).toMatchObject({ project: "app", dataDir: data, via: "cwd" });
-    expect(via(data).via).toBe("cwd");
-    expect(via(nowhere)).toMatchObject({ project: "app", via: "only", here: [] });
     expect(via(nowhere, ["--project", "app"]).via).toBe("project");
     expect(via(nowhere, ["--dir", data]).via).toBe("dir");
-    // 表でも分かる
-    expect(p3(app, ["whoami"]).out).toContain("決まり方      cwd（今いる場所）");
-    expect(p3(nowhere, ["whoami"]).out).toContain("決まり方      only（登録が1つだけ。今いる場所では決まっていない）");
-    // 登録していないリポジトリの中の .p3/（via: legacy。initialized は自分の個人設定にも登録するので、空の個人設定で見る）
+    // 登録していてもしていなくても、今いるリポジトリの .p3/ は cwd（initialized は自分の個人設定にも登録するので、空の個人設定でも見る）
     const { root } = await initialized();
-    expect(via(root, [], tempDir("p3-config-")).via).toBe("legacy");
+    expect(via(root).via).toBe("cwd");
+    expect(via(root, [], tempDir("p3-config-")).via).toBe("cwd");
+    expect(p3(root, ["whoami"]).out).toContain("決まり方      cwd（今いるリポジトリの .p3/）");
   });
 
   it("既にあるデータのフォルダには join で参加する（別の人・別のマシンの想定）", async () => {
@@ -155,7 +149,7 @@ describe("個人設定のプロジェクト（データはリポジトリの外�
     expect(r.out).toContain("参加しました");
     expect(readFileSync(join(data, "project.yaml"), "utf8")).toBe(before);
     // 共有の参照先が1つなので、このマシンのパスとして clone を登録する
-    expect(p3(clone, ["whoami", "--json"]).json()).toMatchObject({ project: "shared", here: [expect.any(String)] });
+    expect(p3(clone, ["--project", "shared", "whoami", "--json"]).json()).toMatchObject({ project: "shared", here: [expect.any(String)] });
 
     // init せずに登録だけ（リポジトリを指定）
     newConfigHome();
@@ -163,7 +157,7 @@ describe("個人設定のプロジェクト（データはリポジトリの外�
     expect(p3(tempDir(), ["project", "add", "shared", data]).code).toBe(0);
     const name = p3(tempDir(), ["--project", "shared", "repo", "ls", "--json"]).json()[0].name;
     expect(p3(tempDir(), ["--project", "shared", "repo", "path", name, clone]).code).toBe(0);
-    expect(p3(clone, ["whoami", "--json"]).json().project).toBe("shared");
+    expect(p3(clone, ["--project", "shared", "whoami", "--json"]).json().here).toEqual([name]);
     expect(p3(tempDir(), ["project", "add", "x", tempDir()]).err).toContain("まだ p3 のプロジェクトではありません");
   });
 });

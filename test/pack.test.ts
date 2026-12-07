@@ -82,15 +82,17 @@ describe("npm pack の中身だけで動く", () => {
     expect(p3(["agents", "claude", "--force"])).toContain("更新");
     expect(readFileSync(claude, "utf8")).toBe(original);
     expect(readFileSync(codex, "utf8")).toBe("# 古い版\n");
-    expect(JSON.parse(p3(["whoami", "--json"]))).toMatchObject({ project: "sample" });
-    const rid = JSON.parse(p3(["request", "new", "通知", "--body", "- 送信\n- 設定", "--json"])).id;
-    expect(JSON.parse(p3(["preflight", rid, "--engine", "mock", "--json"]))).toMatchObject({ status: "completed" });
+    // データはリポジトリの外（init --dir）なので、プロジェクトを使う操作は明示する
+    const P = ["--project", "sample"];
+    expect(JSON.parse(p3([...P, "whoami", "--json"]))).toMatchObject({ project: "sample" });
+    const rid = JSON.parse(p3([...P, "request", "new", "通知", "--body", "- 送信\n- 設定", "--json"])).id;
+    expect(JSON.parse(p3([...P, "preflight", rid, "--engine", "mock", "--json"]))).toMatchObject({ status: "completed" });
     // 同梱した観測（observer）の項目キーと値のコマンドも動く（システムの項目は値が無くても一覧に出る）
-    expect(JSON.parse(p3(["observer", "list", "--json"])).keys.map((k: { key: string }) => k.key)).toContain("p3.task.rework");
+    expect(JSON.parse(p3([...P, "observer", "list", "--json"])).keys.map((k: { key: string }) => k.key)).toContain("p3.task.rework");
 
     // serve: API はいつも、画面はビルドしてあれば（pnpm -s check はテストの後にビルドする）
     const port = 20000 + Math.floor(Math.random() * 20000);
-    const child = spawn(process.execPath, [join(pkg, "bin", "p3.mjs"), "serve", "--port", String(port), "--host", "127.0.0.1"], { cwd: repo, env });
+    const child = spawn(process.execPath, [join(pkg, "bin", "p3.mjs"), ...P, "serve", "--port", String(port), "--host", "127.0.0.1"], { cwd: repo, env });
     try {
       const get = async (path: string) => {
         for (let i = 0; ; i++) {

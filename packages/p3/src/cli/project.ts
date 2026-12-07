@@ -8,7 +8,7 @@ import type { ProjectConfig } from "@infodb/p3-tasks/shared/types.ts";
 import { writeProjectFile, writeRepoEntry } from "@infodb/p3-tasks/core/store/projectFile.ts";
 import { normalizeProject } from "@infodb/p3-tasks/core/store/normalize.ts";
 import { repoNameProblem } from "@infodb/p3-tasks/shared/repos.ts";
-import { DATA_DIR_NAME } from "@infodb/p3-tasks/core/store/locate.ts";
+import { DATA_DIR_NAME, findDataDir } from "@infodb/p3-tasks/core/store/locate.ts";
 import { ENTRY_VERSION } from "./guide.ts";
 import { loadUserConfig, PROJECT_NAME, setProjectNode, updateUserConfig, userConfigPath } from "@infodb/p3-tasks/core/userConfig.ts";
 import { repoRoot, resolvePath, UsageError } from "@infodb/p3-shared/node/usage.ts";
@@ -269,6 +269,7 @@ export async function init(o: InitOptions): Promise<string> {
     await register(key, dir, refName, root);
 
     const agentLines = await placeAgents(root, o.cwd, agents);
+    const p3 = callFor(key, dir, root);
     return [
       `作りました: ${key} → ${dir}`,
       `  参照先        ${refName}（本体） → ${root}`,
@@ -276,8 +277,9 @@ export async function init(o: InitOptions): Promise<string> {
       `  個人設定      ${userConfigPath()} に登録しました`,
       ...agentLines,
       "",
-      "次に: p3 request new \"<やりたいこと>\" --body \"...\"  →  p3 preflight <要望ID>（Codex にサインインしたマシン。p3 whoami で分かる）か、手元の AI エージェントに「要望 <要望ID> の Preflight をして」と頼む  →  p3 serve",
-      cfg.description ? "" : "※ description が空です。p3 config set description=\"...\" で設定してください（Preflight の精度に効きます）",
+      ...(p3 === "p3" ? [] : [`※ データがこのリポジトリの .p3/ ではないので、p3 は ${p3} <コマンド> のようにプロジェクトを付けて呼びます`]),
+      `次に: ${p3} request new "<やりたいこと>" --body "..."  →  ${p3} preflight <要望ID>（Codex にサインインしたマシン。${p3} whoami で分かる）か、手元の AI エージェントに「要望 <要望ID> の Preflight をして」と頼む  →  ${p3} serve`,
+      cfg.description ? "" : `※ description が空です。${p3} config set description="..." で設定してください（Preflight の精度に効きます）`,
     ]
       .filter((l, i, a) => l !== "" || (i > 0 && a[i - 1] !== ""))
       .join("\n")
@@ -369,14 +371,16 @@ export async function joinProject(o: JoinOptions): Promise<string> {
     if (prev && prev.dir !== dir) throw new UsageError(`プロジェクト名「${key}」は別のフォルダで登録済みです: ${prev.dir}`);
     if (prev && (!refName || prev.repos[refName] === root)) return `登録済みです: ${key} → ${dir}（変えていません）`;
     await register(key, dir, refName, root);
+    const p3 = callFor(key, dir, root);
     return [
       `参加しました: ${key} → ${dir}`,
       refName
         ? `  参照先 ${refName}  ${root}`
-        : `  このリポジトリを参照先として登録していません。p3 repo ls で名前を確かめ、p3 repo path <名前> ${root} で登録してください`,
+        : `  このリポジトリを参照先として登録していません。${p3} repo ls で名前を確かめ、${p3} repo path <名前> ${root} で登録してください`,
       `  個人設定 ${userConfigPath()} に登録しました（データ・リポジトリのファイルは変えていません）`,
       "",
-      "次に: p3 request ls  /  p3 serve",
+      ...(p3 === "p3" ? [] : [`※ データがこのリポジトリの .p3/ ではないので、p3 は ${p3} <コマンド> のようにプロジェクトを付けて呼びます`]),
+      `次に: ${p3} request ls  /  ${p3} serve`,
     ].join("\n");
   } finally {
     close();
@@ -432,3 +436,7 @@ export async function projectCommand(
 }
 const slugifyName = (s: string) => s.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[-._]+|-+$/g, "") || undefined;
 
+/** 作った・参加した後の p3 の呼び方（このリポジトリの .p3/ で決まらないなら --project を付ける） */
+function callFor(key: string, dir: string, root: string): string {
+  return findDataDir(root) === dir ? "p3" : `p3 --project ${key}`;
+}

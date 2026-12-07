@@ -7,7 +7,7 @@ p3 そのものを開発する人の手順です。Node 26 と pnpm を使いま
 ```bash
 pnpm install
 pnpm dev              # 画面を開発用に起動する  http://localhost:5173
-pnpm -s p3 whoami     # このチェックアウトの p3 を動かす
+pnpm -s p3 --project p3 whoami     # このチェックアウトの p3 を動かす（データは外にあるので --project を付ける）
 ```
 
 ## 確かめる

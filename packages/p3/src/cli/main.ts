@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { renderCommand } from "@infodb/p3-tasks/cli/render.ts";
 import { machineSettingsSource, resolveMachineSettings } from "@infodb/p3-tasks/core/machineSettings.ts";
 import { startServer, type RunningServer } from "@infodb/p3-app/server/server.ts";
-import { onlyRegistrationNotice, ProjectNotResolvedError, resolveProject } from "@infodb/p3-tasks/core/store/locate.ts";
+import { resolveProject } from "@infodb/p3-tasks/core/store/locate.ts";
 import { loadUserConfig } from "@infodb/p3-tasks/core/userConfig.ts";
 import { codexCommand } from "@infodb/p3-tasks/cli/codex.ts";
 import { userConfigCommand } from "@infodb/p3-tasks/features/settings/cli/userConfig.ts";
@@ -14,11 +14,10 @@ import { cliVersion, guide } from "./guide.ts";
 import { setAppVersion } from "@infodb/p3-shared/node/appInfo.ts";
 import { reportError, runTasksCommand } from "@infodb/p3-tasks/cli/tasksCli.ts";
 import { agentsText, diagnoseAgents } from "./agentsStatus.ts";
-import { readsOnly } from "@infodb/p3-tasks/cli/readOnly.ts";
 import { checkRepeatedRepo, parse } from "@infodb/p3-tasks/cli/args.ts";
 import { Output } from "@infodb/p3-tasks/cli/output.ts";
 import { milestoneNamesAt } from "@infodb/p3-tasks/core/milestones.ts";
-import { observerCommand, observerNeedsProject, observerWrites, type ObserverResult } from "@infodb/p3-observer/cli/observerCli.ts";
+import { observerCommand, observerNeedsProject, type ObserverResult } from "@infodb/p3-observer/cli/observerCli.ts";
 import { resolveActor } from "@infodb/p3-tasks/features/settings/cli/projectSettings.ts";
 import { PRODUCTS_OPTION_REMOVED } from "@infodb/p3-app/core/products.ts";
 
@@ -205,12 +204,6 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const target = resolveProject({ cwd, dir: o.dir, project: o.project, user });
-  // 登録が1つだけで決まった（今いる場所では決まっていない）なら、変える操作は何も読み書きする前に止め、読むだけなら警告する
-  if (target.via === "only") {
-    const write = cmd === "observer" ? observerWrites(args) : !readsOnly(cmd, args);
-    if (write) throw new ProjectNotResolvedError(onlyRegistrationNotice(target, true));
-    process.stderr.write(`${onlyRegistrationNotice(target, false)}\n`);
-  }
   // マシンごとの設定は環境変数と個人設定から（.env は読まない）
   const settings = resolveMachineSettings(user, process.env, { port: o.port, host: o.host });
 
