@@ -92,5 +92,5 @@ const manifest = JSON.parse(readFileSync(join(entry, "package.json"), "utf8"));
 const { devDependencies: _dev, scripts: _scripts, ...published } = manifest;
 writeFileSync(join(pack, "package.json"), `${JSON.stringify(published, null, 2)}\n`);
 for (const p of ["bin", "lib", ...(web ? ["dist/web"] : [])]) cpSync(join(entry, p), join(pack, p), { recursive: true });
-for (const p of ["skills", "docs", "README.md", "LICENSE"]) cpSync(join(root, p), join(pack, p), { recursive: true });
+for (const p of ["skills", "docs", "README.md", "LICENSE"]) cpSync(join(root, p), join(pack, p), { recursive: true, filter: (src) => src !== join(root, "docs", "old") });
 console.log(`dist/package/: 公開する中身を組み立てました（${published.name}@${published.version}${web ? "" : "。画面のビルドなし"}。npm pack ./dist/package）`);

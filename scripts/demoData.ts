@@ -127,7 +127,7 @@ export async function seedDemo(dir: string) {
     { materialize: true },
   );
   // 成果物を複数（URL・文章・パスを混ぜて）。T001 は済み（対応済みの一覧）、T002 は完了のまま（ボード）
-  await work(views, "T001", "done", [pr(4), pr(7), "画面の確認結果は docs/architecture.md の「ブラウザでの確認」にまとめた", "docs/architecture.md"]);
+  await work(views, "T001", "done", [pr(4), pr(7), "画面の確認結果は docs/usage.md にまとめた", "docs/usage.md"]);
   await work(views, "T002", "done", [pr(5), "ボードは V 字の配置にした。完了の列を上段に置き、作業中を下段で広く見せるため", "src/web/routes/requests/$requestId/board.tsx"]);
   await work(views, "T003", "doing");
   await req(views, -9);

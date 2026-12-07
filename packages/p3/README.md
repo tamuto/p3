@@ -5,4 +5,3 @@ serve と画面は [app](../app/README.md)、機能は [tasks](../tasks/README.m
 ビルドして同梱する（`pnpm build` が `dist/package/` に組み立てる）。
 
 - 利用者向けの README と文書はリポジトリのルート（[README](../../README.md)・[docs/](../../docs/)）。配布物にはそれを写す
-- 設計: [docs/architecture.md の「パッケージの構成」](../../docs/architecture.md#パッケージの構成)、配布物: [開発ガイドの「npm で配る中身」](../../docs/development.md#npm-で配る中身)

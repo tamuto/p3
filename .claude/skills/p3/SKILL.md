@@ -28,19 +28,20 @@ P3_ACTOR=ai:<エージェント名> pnpm -s p3 <コマンド> [引数] --json   
 
 ## 開発の決まり
 
-- タスクを完了にする前に `pnpm -s check`（型検査・lint・テスト・画面のビルド・UI テスト）を通す。CI は足さない。lint の規則と
-  例外の書き方は `docs/development.md` の「lint」（指摘を無効化のコメントで一律に黙らせない）
+- タスクを完了にする前に `pnpm -s check`（型検査・lint・テスト・画面のビルド・UI テスト）を通す。CI は足さない。lint の指摘を
+  無効化のコメントで一律に黙らせない
 - 完了の順番は `guide` の手順どおり。データのフォルダがこの作業ツリーの中で git 管理されているかは `p3 whoami` と `git check-ignore` で確かめ、そうなら要望のフォルダも
   同じコミットに入れる。push したら、コミットの URL（`git remote get-url origin` のリポジトリの `/commit/<sha>`）か PR の URL を
   `move ... done --output` で足す
-- 依存の `@infodb/codex-workspace`・`@infodb/chatgpt-plan`（llmcs）は公開版を使う。手元の llmcs で試すときの一時的な手順と、
-  公開から1日を待たずに入れる例外の決まりは `docs/architecture.md`（llmcs の部品の依存）
+- 依存の `@infodb/codex-workspace`・`@infodb/chatgpt-plan`（llmcs）は公開版を使う。公開から1日を待たずに入れる例外は
+  `test/package.test.ts` が確かめる
 - 手順の本文（役割・終わり方）は `packages/p3/src/cli/guide.md` の1か所に書く。置く入口の `skills/p3/SKILL.md` と `packages/p3/src/cli/project.ts` の
   `agentsSnippet`（`AGENTS_SNIPPET`）は入口だけで、入口に書くこと（呼び方・読み込みの約束）を変えたら両方を直し、`ENTRY_VERSION`
   （`packages/p3/src/cli/guide.ts`）を上げる。本文だけの改訂では上げない（`test/agents.test.ts` が確かめる）
 - このリポジトリの `.claude/skills/p3/SKILL.md`（このファイル）は開発向けで、置く入口とわざと違う。`whoami` / `guide` の `agents` に
   このファイルの `outdated`・`modified` と、AGENTS.md の節の `missing` が出ても、このリポジトリでは人に伝えなくてよい（ほかの状態は伝える）
-- 機能を足す・変えるときに直す場所: 規則は `docs/architecture.md` の「規則の置き場所」の1か所（CLI と API の両方に書かない）。
-  ドキュメントは、導入を docs/installation.md、使い方を docs/how-to-use.md、開発を docs/development.md、設計と規則を docs/architecture.md に書き、README は入口だけにする（分担は docs/development.md の「文書を直すとき」）。同じ説明を複数に書かない。CLI のヘルプ
+- 機能を足す・変えるときに直す場所: 規則は1か所に書く（CLI と API の両方に書かない）。p3 の動きの根拠はソースコードで、仕様や設計を写した文書は作らない。
+  人向けの文書（README・docs/ の getting-started・usage・development）は、人の操作が変わったときだけ直し、人がすること・コマンド・できたと分かる目安だけを書く
+  （条件・例外・内部の動きは書かない。困ったときの説明はエラーの案内が持つ）。`docs/old/` は以前の文書で、直さない・根拠にしない。CLI のヘルプ
   （`cli/help.ts`）・API の説明（`server/api/manifest.ts`）は入口が変わったときだけ。AI の手順が変わったら
   手順の原本 `packages/p3/src/cli/guide.md`（入口が変わったときだけ `skills/p3/SKILL.md`・`AGENTS_SNIPPET`・`ENTRY_VERSION` も）。確認作業の記録（どの幅で確かめたか）はドキュメントに書かず、PR とタスクの成果物に残す
