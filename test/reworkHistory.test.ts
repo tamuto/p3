@@ -7,7 +7,6 @@ import { describe, expect, it } from "vitest";
 import { reworkOf } from "../packages/tasks/src/features/records/shared/reworkHistory.ts";
 import { createTask, updateTask } from "../packages/tasks/src/core/requestOps.ts";
 import { ConflictError, NotFoundError } from "../packages/tasks/src/core/store/collection.ts";
-import { withFileLock } from "../packages/shared/src/node/fsutil.ts";
 import { apiRoutes } from "../packages/tasks/src/server/api/routes.ts";
 import { makeProject, newRequest, openTestProject, tempDir } from "./helpers.ts";
 
@@ -80,19 +79,11 @@ describe("競合とアーカイブ", () => {
     else expect(u.reason).toBeInstanceOf(NotFoundError);
   });
 
-  it("アーカイブした後に、古い読み込みのままのプロセスが更新しても作り直さない。ロックを持っている間は待つ", async () => {
+  it("アーカイブした後に、古い読み込みのままのプロセスが更新しても作り直さない", async () => {
     const { rid, tid, done, file, dataDir, ctx } = await setup();
     await done();
     const stale = await openTestProject(dataDir);
-    // ロックを持っている間は、アーカイブは待つ
-    let archivedEarly = false;
-    await withFileLock(ctx.ws.requestLock(rid), async () => {
-      const p = ctx.ws.tasksOf(rid).archive(tid).then(() => (archivedEarly = true));
-      await new Promise((r) => setTimeout(r, 150));
-      expect(archivedEarly).toBe(false);
-      void p;
-    });
-    await expect.poll(() => archivedEarly).toBe(true);
+    await ctx.ws.tasksOf(rid).archive(tid);
     await expect(updateTask(stale, rid, tid, { status: "doing" })).rejects.toThrow(NotFoundError);
     expect(existsSync(file)).toBe(false);
   });

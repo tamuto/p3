@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -100,39 +100,19 @@ describe("画面のテーマ（個人設定の ui.theme）", () => {
     expect(connectionPath()).not.toBe(file());
   });
 
-  it("同時に別の項目を変えても、両方とも残る（同じプロセス）", async () => {
-    await Promise.all([
-      writeTheme("dark"),
-      ...Array.from({ length: 8 }, (_, i) => updateUserConfig((doc) => setProjectNode(doc, `p${i}`, { dir: `/data/p${i}`, repos: {} }))),
-    ]);
-    const cfg = await loadUserConfig();
-    expect(Object.keys(cfg.projects).sort()).toEqual(["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7"]);
-    expect(cfg.ui.theme).toBe("dark");
-  });
-
-  it("別のプロセスが同時に project add と user-config set をしても、両方とも残る", async () => {
+  it("別の項目を順に変えても、どれも残る（同じプロセスと別のプロセス）", async () => {
+    await writeTheme("dark");
+    for (let i = 0; i < 2; i++) await updateUserConfig((doc) => setProjectNode(doc, `p${i}`, { dir: `/data/p${i}`, repos: {} }));
+    expect((await loadUserConfig()).ui.theme).toBe("dark");
     const cwd = tempDir("p3-theme-cwd-");
-    const dirs = Array.from({ length: 5 }, (_, i) => {
-      const d = tempDir(`p3-theme-data${i}-`);
-      writeFileSync(join(d, "project.yaml"), "name: x\n");
-      return d;
-    });
-    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("P3_"))), XDG_CONFIG_HOME: home };
-    const run = (args: string[]) =>
-      new Promise<number | null>((res) => spawn(process.execPath, [BIN, ...args], { cwd, env, stdio: "ignore" }).on("exit", res));
-    const codes = await Promise.all([
-      ...dirs.map((d, i) => run(["project", "add", `p${i}`, d])),
-      run(["user-config", "set", "ui.theme=light"]),
-      run(["user-config", "set", "ui.theme=light"]),
-    ]);
-    expect(codes).toEqual(codes.map(() => 0));
-    const cfg = await loadUserConfig();
-    expect(Object.keys(cfg.projects).sort()).toEqual(["p0", "p1", "p2", "p3", "p4"]);
-    expect(cfg.ui.theme).toBe("light");
-    // 片方ずつでも（rm の後に theme）
+    const d = tempDir("p3-theme-data-");
+    writeFileSync(join(d, "project.yaml"), "name: x\n");
+    expect(p3(cwd, ["project", "add", "p2", d]).code).toBe(0);
+    expect(p3(cwd, ["user-config", "set", "ui.theme=light"]).code).toBe(0);
     expect(p3(cwd, ["project", "rm", "p0"]).code).toBe(0);
-    expect(p3(cwd, ["user-config", "set", "ui.theme=dark"]).code).toBe(0);
-    expect(Object.keys((await loadUserConfig()).projects).sort()).toEqual(["p1", "p2", "p3", "p4"]);
+    const cfg = await loadUserConfig();
+    expect(Object.keys(cfg.projects).sort()).toEqual(["p1", "p2"]);
+    expect(cfg.ui.theme).toBe("light");
   }, 60_000);
 });
 

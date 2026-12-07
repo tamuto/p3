@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { join, resolve, sep } from "node:path";
-import { dataFs, withFileLock } from "@infodb/p3-shared/node/fsutil.ts";
+import { dataFs } from "@infodb/p3-shared/node/fsutil.ts";
 import { dirs, finishRunFile, readJson, ReviewStoreError, runStamp, updateRunFile, writeJson, type RunEnd, type RunLike, type RunStore } from "./reviewRuns.ts";
 
 /**
@@ -9,7 +9,6 @@ import { dirs, finishRunFile, readJson, ReviewStoreError, runStamp, updateRunFil
  *   <data>/<dir>/<マイルストーンID>/<run>/input.json    固定した材料（作ったら変えない）
  *   <data>/<dir>/<マイルストーンID>/<run>/run.json      実行の記録
  *   <data>/<dir>/<マイルストーンID>/<run>/<結果>         確定した結果（completed のときだけ。書き終えてから completed にする）
- *   <data>/<dir>/.locks/<マイルストーンID>.lock        状態を変えるときのロック（プロセス間）
  *
  *   - 状態の規則は reviewRuns.ts（running → completed / failed / cancelled の一方向。終わった run は変えない）
  *   - パスの ID（マイルストーン・run）は形を確かめ、保存先の外を指すもの・「.」「..」は断る。同じ run は作り直さない
@@ -78,14 +77,6 @@ export class MilestoneRunFiles<I, R extends RunLike & { milestone: string }, Res
     return this.within(mid, run);
   }
 
-  /** マイルストーンの状態を変えるときのロック（ほかのプロセスの開始・終わり・取消と1つずつにする） */
-  withLock<T>(mid: string, fn: () => Promise<T>): Promise<T> {
-    checkMilestoneKey(mid);
-    return withFileLock(join(this.dir, ".locks", `${mid}.lock`), fn, {
-      busyMessage: `マイルストーン ${mid} の${this.spec.what}の記録を変えられませんでした（別のプロセスが使っています。少し待ってやり直してください）`,
-    });
-  }
-
   /** 履歴のあるマイルストーン（run のフォルダが1つでもあるもの。project.yaml に無い孤立も含む） */
   async milestones(): Promise<string[]> {
     const out: string[] = [];
@@ -105,7 +96,7 @@ export class MilestoneRunFiles<I, R extends RunLike & { milestone: string }, Res
     return (await dirs(this.milestoneDir(mid))).filter((r) => this.isRunId(r)).sort().reverse();
   }
 
-  /** 新しい run を作る（input.json と running の run.json）。同じ ID が既にあれば exists で断る。呼ぶ側がロックの中で呼ぶ */
+  /** 新しい run を作る（input.json と running の run.json）。同じ ID が既にあれば exists で断る */
   async create(input: I, run: R): Promise<void> {
     const dir = this.runDir(run.milestone, run.id);
     await dataFs.mkdir(this.milestoneDir(run.milestone), { recursive: true });
@@ -144,12 +135,12 @@ export class MilestoneRunFiles<I, R extends RunLike & { milestone: string }, Res
     return { run: r, input, ...(result ? { result } : {}) };
   }
 
-  /** run.json を書き換える（呼ぶ側がロックの中で呼ぶ）。終わった run は finished で断る */
+  /** run.json を書き換える。終わった run は finished で断る */
   async updateRunning(mid: string, run: string, fn: (r: R) => R): Promise<R> {
     return updateRunFile(`${mid}/${run}`, await this.readRun(mid, run), fn, (r) => writeJson(join(this.runDir(mid, run), "run.json"), r));
   }
 
-  /** 終わりにする（呼ぶ側がロックの中で呼ぶ）。completed は結果を書き終えてから。既に終わっていれば finished で断り、何も書かない */
+  /** 終わりにする。completed は結果を書き終えてから。既に終わっていれば finished で断り、何も書かない */
   async finish(mid: string, run: string, patch: RunEnd<R>, result?: Res): Promise<R> {
     const dir = this.runDir(mid, run);
     return finishRunFile(`${mid}/${run}`, await this.readRun(mid, run), patch, result, {

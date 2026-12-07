@@ -9,7 +9,7 @@ function draftCriteriaOf(raw: unknown): Pick<ProposedTask, "acceptanceCriteria" 
   const { criteria, problems = [] } = readDraftCriteria(raw);
   return { ...(criteria ? { acceptanceCriteria: criteria } : {}), ...(problems.length ? { acceptanceProblems: problems } : {}) };
 }
-import { dataFs, withFileLock, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
+import { dataFs, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
 import { writeJsonRecord } from "./jsonRecord.ts";
 
 /** 案のファイル1つを読む（f: ファイル名。key が無い古い案はファイル名から） */
@@ -64,11 +64,6 @@ export class PreflightStore {
       join(this.runDir(requestId, runId), "drafts", `${d.key}.md`),
       stringifyFrontmatter({ ...meta, include: d.include }, description),
     );
-  }
-
-  /** 案を読んで直して書くまでを、同じ案の他の更新と重ねない（同じマシンのプロセスの間。根拠の採番を同じ番号で払い出さない） */
-  withDraftLock<T>(requestId: string, runId: string, key: string, fn: () => Promise<T>): Promise<T> {
-    return withFileLock(join(this.runDir(requestId, runId), "drafts", `.${key}.lock`), fn);
   }
 
   /** 案のファイルの frontmatter の元の値（読めなかった項目を、関係のない更新で消さないため） */

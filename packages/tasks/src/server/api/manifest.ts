@@ -87,7 +87,7 @@ export const AI_MANIFEST = {
       desc:
         "要望の更新（rev で楽観ロック。競合は 409 code: rev_conflict）。タイトル・本文はどの状態でも変えられる（評価のあとで変えるとその評価からはタスク化できない）。" +
         "status=resolved（対応済）は全タスクが完了のときだけ。done / rejected は人が決める。" +
-        "parent で親を付け替える（null で外す）。無い・自分・子孫・アーカイブ済みの親は 409 code: hierarchy_invalid（reason）、ほかの操作と重なれば 409 code: hierarchy_busy（やり直してよい）",
+        "parent で親を付け替える（null で外す）。無い・自分・子孫・アーカイブ済みの親は 409 code: hierarchy_invalid（reason）",
     },
     {
       method: "PUT",

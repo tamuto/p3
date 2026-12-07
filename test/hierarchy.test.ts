@@ -104,15 +104,13 @@ describe("親子の保存と読み込み", () => {
     expect(ctx.ws.requests.require(b.id).parent).toBeUndefined();
   });
 
-  it("2つのプロセスが同時に逆向きに付け替えても循環にならない（片方だけが通る）", async () => {
+  it("別のプロセスが逆向きに付け替えた後でも、読み直して循環を断る", async () => {
     const { ctx, dataDir } = await setup();
     const a = await createRequest(ctx, { title: "A" });
     const b = await createRequest(ctx, { title: "B" });
     const other = await openTestProject(dataDir);
-    const results = await Promise.allSettled([updateRequest(ctx, a.id, { parent: b.id }), updateRequest(other, b.id, { parent: a.id })]);
-    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-    const failed = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
-    expect(failed.reason).toBeInstanceOf(HierarchyError);
+    await updateRequest(ctx, a.id, { parent: b.id });
+    await expect(updateRequest(other, b.id, { parent: a.id })).rejects.toBeInstanceOf(HierarchyError);
     await ctx.ws.reloadAll();
     expect((await hierarchyOf(ctx.ws)).issues()).toEqual([]);
   });

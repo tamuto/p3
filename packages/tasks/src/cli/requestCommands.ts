@@ -177,7 +177,7 @@ const MILESTONE_USAGE =
 
 /**
  * マイルストーンの操作。人が指すのは版で、ID は p3 が振る（add で要望 ID と同じ形を振る。人には見せない）。
- * 保存はロックの中で読んだ最新の並びから作り直す（Workspace.updateMilestones。指定した項目のほかを巻き戻さない）。
+ * 保存は読み直した最新の並びから作り直す（Workspace.updateMilestones。指定した項目のほかを巻き戻さない）。
  * --if-match（show --json の milestonesVersion）を付けると、その時から変わっていれば競合（終了コード 3）で何も書かない
  */
 export async function milestoneCommand(ctx: P3Context, out: Output, args: string[], o: ReturnType<typeof parse>["values"], actor?: string): Promise<number> {

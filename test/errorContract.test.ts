@@ -56,7 +56,6 @@ describe("CLI: エラー → 終了コードと標準エラー", () => {
     ["リリースノートが既にある", new ReleaseNoteError("exists", "v1", "ある"), 3, /^ある\n$/],
     ["リリースノートが読めない", new ReleaseNoteError("invalid", "v1", "読めない"), 1, /^読めない\n$/],
     ["要約を始められない", new GenerationRejected("running", "実行中"), 1, /^実行中\n$/],
-    ["親子のロックを取れない", new HierarchyError("hierarchy_busy", "使用中"), 3, /^使用中\n$/],
     ["子の集合が変わった", new HierarchyError("child_order_invalid", "子でない", { reason: "not_child" }), 3, /^子でない\n$/],
     ["子の並びの規則", new HierarchyError("child_order_invalid", "重複", { reason: "duplicate" }), 1, /^重複\n$/],
     ["子のある要望", new HierarchyError("has_children", "子がある"), 1, /^子がある\n$/],

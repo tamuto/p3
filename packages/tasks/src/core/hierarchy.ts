@@ -3,18 +3,16 @@ import { join } from "node:path";
 import { Hierarchy, type HierarchyIssue } from "../shared/hierarchy.ts";
 import { REQUEST_ID } from "../shared/refs.ts";
 import type { Request } from "../shared/types.ts";
-import { withFileLock } from "@infodb/p3-shared/node/fsutil.ts";
 import type { Workspace } from "./store/workspace.ts";
 
 /**
  * 要望の親子の規則（docs/architecture.md の「大きい要望の分割」）。CLI と API は requestOps.ts を通してここを使う。
  *   - 親にできるのは、形の正しい、今ある（アーカイブしていない・読める）、自分でも自分の子孫でもない要望だけ
- *   - 付け替え・外す・子の作成・アーカイブは、プロジェクトの中の関係の操作のロック（requests/.hierarchy.lock）の中で、
- *     要望をディスクから読み直してから確かめる（2つのプロセスが同時に逆向きに付け替えても循環にならない）
- *   - ロックを使わない直接編集は防げない。読み込みで親子の問題（Hierarchy.issues）として知らせる
+ *   - 付け替え・外す・子の作成・アーカイブは、要望をディスクから読み直してから確かめる
+ *   - 同時の操作や直接編集で生じた問題は防がない。読み込みで親子の問題（Hierarchy.issues）として知らせる
  */
 
-export type HierarchyErrorCode = "hierarchy_invalid" | "hierarchy_busy" | "has_children" | "has_parent" | "child_order_invalid";
+export type HierarchyErrorCode = "hierarchy_invalid" | "has_children" | "has_parent" | "child_order_invalid";
 export type HierarchyInvalidReason = "not_found" | "self" | "cycle" | "archived" | "invalid_id" | "unreadable";
 /**
  * 子の表示順の保存を断る理由（child_order_invalid）。duplicate: 同じ ID が2回 / not_child: 今は直下の子でない（ほかの親の子・親の無い
@@ -23,7 +21,7 @@ export type HierarchyInvalidReason = "not_found" | "self" | "cycle" | "archived"
  */
 export type ChildOrderInvalidReason = "duplicate" | "not_child" | "not_found" | "missing" | "no_children";
 
-/** 親子の規則に合わない・ロックを取れない（何も書いていない） */
+/** 親子の規則に合わない（何も書いていない） */
 export class HierarchyError extends Error {
   constructor(
     readonly code: HierarchyErrorCode,
@@ -33,10 +31,6 @@ export class HierarchyError extends Error {
     super(message);
   }
 }
-
-/** ロックを待つ時間（越えたら hierarchy_busy。何も書いていないので、そのままやり直せる） */
-const LOCK_TIMEOUT_MS = 10_000;
-const BUSY = "p3:hierarchy-busy";
 
 /** アーカイブした要望の ID（requests/.archive/ のフォルダ名） */
 export async function archivedRequestIds(ws: Workspace): Promise<string[]> {
@@ -50,26 +44,14 @@ export async function hierarchyOf(ws: Workspace): Promise<Hierarchy> {
   return new Hierarchy({ requests: ws.requests.list(), unreadable: ws.requests.errors.keys(), archived: await archivedRequestIds(ws) });
 }
 
-/** 関係の操作を1つずつにする。取れなければ hierarchy_busy */
-export async function withHierarchyLock<T>(ws: Workspace, fn: () => Promise<T>): Promise<T> {
-  try {
-    return await withFileLock(join(ws.requestsDir, ".hierarchy.lock"), fn, { timeoutMs: LOCK_TIMEOUT_MS, busyMessage: BUSY });
-  } catch (e) {
-    if ((e as Error).message === BUSY) {
-      throw new HierarchyError("hierarchy_busy", "ほかの操作が要望の親子を変えています（何も変えていません。もう一度やり直してください）");
-    }
-    throw e;
-  }
-}
-
-/** ロックの中で: 要望の一覧をディスクから読み直す（ほかのプロセスが変えた親を取り込む） */
+/** 要望の一覧をディスクから読み直す（ほかのプロセスが変えた親を取り込む） */
 async function fresh(ws: Workspace): Promise<Hierarchy> {
   await ws.requests.load();
   return hierarchyOf(ws);
 }
 
 /**
- * child（作るときは undefined）の親を parent にしてよいかを確かめる。ロックの中で呼ぶ。
+ * child（作るときは undefined）の親を parent にしてよいかを確かめる。
  * 合わなければ HierarchyError（hierarchy_invalid）
  */
 async function checkParent(ws: Workspace, h: Hierarchy, child: string | undefined, parent: string): Promise<Request> {
@@ -92,7 +74,7 @@ async function checkParent(ws: Workspace, h: Hierarchy, child: string | undefine
 }
 
 /**
- * 子を作る前に: ロックの中で親を確かめ、作成の入力に親の管理情報（期限・マイルストーン・タグ）を写して fn に渡す。
+ * 子を作る前に: 親を確かめ、作成の入力に親の管理情報（期限・マイルストーン・タグ）を写して fn に渡す。
  * 写すのは入力で指定していない項目だけ（タグは空なら写す）。作った後は親と子で別々に変えてよい
  */
 export async function withNewChild<T>(
@@ -101,10 +83,8 @@ export async function withNewChild<T>(
   input: Partial<Request>,
   fn: (input: Partial<Request>) => Promise<T>,
 ): Promise<T> {
-  return withHierarchyLock(ws, async () => {
-    const p = await checkParent(ws, await fresh(ws), undefined, parent);
-    return fn(inheritFrom(p, input));
-  });
+  const p = await checkParent(ws, await fresh(ws), undefined, parent);
+  return fn(inheritFrom(p, input));
 }
 
 /** 子の作成の入力に、指定していない期限・マイルストーン・タグを親から写す（作るときだけ） */
@@ -118,59 +98,53 @@ export function inheritFrom(p: Request, input: Partial<Request>): Partial<Reques
   };
 }
 
-/** 親を付け替える・外す（parent が undefined）前に: ロックの中で確かめてから fn（保存）を呼ぶ。前の親を返す */
+/** 親を付け替える・外す（parent が undefined）前に: 確かめてから fn（保存）を呼ぶ。前の親を返す */
 export async function withParentChange<T>(ws: Workspace, rid: string, parent: string | undefined, fn: () => Promise<T>): Promise<{ result: T; previous?: string }> {
-  return withHierarchyLock(ws, async () => {
-    const h = await fresh(ws);
-    const cur = ws.requests.require(rid);
-    if (parent !== undefined) await checkParent(ws, h, rid, parent);
-    return { result: await fn(), previous: cur.parent };
-  });
+  const h = await fresh(ws);
+  const cur = ws.requests.require(rid);
+  if (parent !== undefined) await checkParent(ws, h, rid, parent);
+  return { result: await fn(), previous: cur.parent };
 }
 
 /**
- * 子の表示順を保存する前に: ロックの中で要望を読み直し、ids が今の直下の子の完全な並び（重複・過不足なし）かを確かめてから
+ * 子の表示順を保存する前に: 要望を読み直し、ids が今の直下の子の完全な並び（重複・過不足なし）かを確かめてから
  * fn（親の保存。rev の楽観ロックは fn の側）を呼ぶ。合わなければ HierarchyError（child_order_invalid。detail.children に今の子の並び）
  */
 export async function withChildOrder<T>(ws: Workspace, parent: string, ids: readonly string[], fn: () => Promise<T>): Promise<T> {
-  return withHierarchyLock(ws, async () => {
-    const h = await fresh(ws);
-    ws.requests.require(parent);
-    const now = h.children(parent).map((c) => c.id);
-    const invalid = (reason: ChildOrderInvalidReason, message: string, bad: string[] = []) =>
-      new HierarchyError("child_order_invalid", `${message}（何も変えていません）`, { reason, ids: bad, children: now });
-    if (!now.length) throw invalid("no_children", `${parent} には子の要望がありません`);
-    const dup = ids.filter((id, i) => ids.indexOf(id) !== i);
-    if (dup.length) throw invalid("duplicate", `同じ子が2回あります: ${[...new Set(dup)].join(", ")}`, [...new Set(dup)]);
-    const unknown = ids.filter((id) => !h.get(id));
-    if (unknown.length) throw invalid("not_found", `要望がありません: ${unknown.join(", ")}`, unknown);
-    const others = ids.filter((id) => !now.includes(id));
-    if (others.length) {
-      const where = others.map((id) => `${id}（${h.get(id)!.parent ? `${h.get(id)!.parent} の子` : "親なし"}）`).join(", ");
-      throw invalid("not_child", `${parent} の直下の子ではありません: ${where}。子が変わっていれば読み直してやり直してください`, others);
-    }
-    const missing = now.filter((id) => !ids.includes(id));
-    if (missing.length) {
-      throw invalid("missing", `直下の子を全部並べてください。足りない子: ${missing.join(", ")}（子が増えていれば読み直してやり直してください）`, missing);
-    }
-    return fn();
-  });
+  const h = await fresh(ws);
+  ws.requests.require(parent);
+  const now = h.children(parent).map((c) => c.id);
+  const invalid = (reason: ChildOrderInvalidReason, message: string, bad: string[] = []) =>
+    new HierarchyError("child_order_invalid", `${message}（何も変えていません）`, { reason, ids: bad, children: now });
+  if (!now.length) throw invalid("no_children", `${parent} には子の要望がありません`);
+  const dup = ids.filter((id, i) => ids.indexOf(id) !== i);
+  if (dup.length) throw invalid("duplicate", `同じ子が2回あります: ${[...new Set(dup)].join(", ")}`, [...new Set(dup)]);
+  const unknown = ids.filter((id) => !h.get(id));
+  if (unknown.length) throw invalid("not_found", `要望がありません: ${unknown.join(", ")}`, unknown);
+  const others = ids.filter((id) => !now.includes(id));
+  if (others.length) {
+    const where = others.map((id) => `${id}（${h.get(id)!.parent ? `${h.get(id)!.parent} の子` : "親なし"}）`).join(", ");
+    throw invalid("not_child", `${parent} の直下の子ではありません: ${where}。子が変わっていれば読み直してやり直してください`, others);
+  }
+  const missing = now.filter((id) => !ids.includes(id));
+  if (missing.length) {
+    throw invalid("missing", `直下の子を全部並べてください。足りない子: ${missing.join(", ")}（子が増えていれば読み直してやり直してください）`, missing);
+  }
+  return fn();
 }
 
-/** アーカイブの前に: 子のある要望・親のある要望は断る（未完了の子を暗黙に外さない）。ロックの中で fn を呼ぶ */
+/** アーカイブの前に: 子のある要望・親のある要望は断る（未完了の子を暗黙に外さない）。確かめてから fn を呼ぶ */
 export async function withArchiveCheck<T>(ws: Workspace, rid: string, fn: () => Promise<T>): Promise<T> {
-  return withHierarchyLock(ws, async () => {
-    const h = await fresh(ws);
-    const r = ws.requests.require(rid);
-    const kids = h.children(rid).map((c) => c.id);
-    if (kids.length) {
-      throw new HierarchyError("has_children", `${rid} には子の要望があります: ${kids.join(", ")}（子の親を外す（p3 request set <子> parent=）か、子を先に片付けてからアーカイブしてください）`, { ids: kids });
-    }
-    if (r.parent) {
-      throw new HierarchyError("has_parent", `${rid} は ${r.parent} の子です（p3 request set ${rid} parent= で親を外してからアーカイブしてください）`, { ids: [r.parent] });
-    }
-    return fn();
-  });
+  const h = await fresh(ws);
+  const r = ws.requests.require(rid);
+  const kids = h.children(rid).map((c) => c.id);
+  if (kids.length) {
+    throw new HierarchyError("has_children", `${rid} には子の要望があります: ${kids.join(", ")}（子の親を外す（p3 request set <子> parent=）か、子を先に片付けてからアーカイブしてください）`, { ids: kids });
+  }
+  if (r.parent) {
+    throw new HierarchyError("has_parent", `${rid} は ${r.parent} の子です（p3 request set ${rid} parent= で親を外してからアーカイブしてください）`, { ids: [r.parent] });
+  }
+  return fn();
 }
 
 /**

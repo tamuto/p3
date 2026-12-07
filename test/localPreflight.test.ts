@@ -168,12 +168,12 @@ describe("手元のエージェントの Preflight（prepare → complete）", (
     await expect(service.cancelLocal(req.id, "../x")).rejects.toThrow(NotFoundError);
   });
 
-  it("同時に complete しても取り込みは1回だけ", async () => {
+  it("取り込んだ後にもう一度 complete しても、取り込み直さない", async () => {
     const { service, req } = await setup();
     const p = await service.prepare(req.id);
     writeResult(p.runDir);
-    const both = await Promise.all([service.complete(req.id, p.run.id), service.complete(req.id, p.run.id)]);
-    expect(both.filter((r) => r.already)).toHaveLength(1);
+    expect((await service.complete(req.id, p.run.id)).already).toBe(false);
+    expect((await service.complete(req.id, p.run.id)).already).toBe(true);
   });
 
   it("評価のあとで要望が変わればタスク化を断る（stale_input）", async () => {

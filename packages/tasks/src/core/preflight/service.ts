@@ -25,11 +25,11 @@ import { REQUEST_ID } from "../../shared/refs.ts";
 import { AcceptanceInputError, applyAcceptanceOps, criteriaForTask, readDraftCriteria, sameCriteria, tidyDraftCriteria, type AcceptanceCriterion } from "../../features/requirements/shared/acceptance.ts";
 import { readClarifications, RequirementInputError, requirementInputOf } from "../../features/requirements/shared/clarify.ts";
 import { qualityCriteria, QualityInputError, qualitySnapshot, type QualityConfig } from "../../features/quality/shared/quality.ts";
-import { dataFs, newRequestId, nowIso, withFileLock, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
+import { dataFs, newRequestId, nowIso, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
 import { NotFoundError } from "../store/collection.ts";
 import type { Workspace } from "../store/workspace.ts";
 import { hierarchyNow, reopenAncestors } from "../requestStatus.ts";
-import { archivedRequestIds, inheritFrom, withHierarchyLock } from "../hierarchy.ts";
+import { archivedRequestIds, inheritFrom } from "../hierarchy.ts";
 import { childBody, childrenVersion, draftProblems, parseSplit, splitMarker } from "./split.ts";
 import { redact } from "../redact.ts";
 import { renderCarryover, selectCarryover } from "./carryover.ts";
@@ -178,42 +178,41 @@ export class PreflightService {
   }
 
   async start(requestId: string, opts: { engine?: PreflightEngine["name"]; actor?: string } = {}): Promise<PreflightRun> {
-    return this.locked(requestId, async () => {
-      const fixed = await this.fix(requestId);
-      // 既定のエンジンは始めるたびに個人設定から決める。読めなければ、この run を設定のエラーとして失敗にする
-      // （古い設定や Mock に落とさない。serve とほかの操作は続ける）
-      let engine: PreflightEngine | undefined;
-      if (opts.engine) engine = this.engines[opts.engine];
-      else {
-        try {
-          engine = this.engines[await this.currentDefault()];
-        } catch (e) {
-          const message = `個人設定を読めないので Preflight を始めません（Docker は起動していません）: ${hideConfigPath(e)}`;
-          engine = failing(this.lastDefault, message);
+    this.requireId(requestId);
+    const fixed = await this.fix(requestId);
+    // 既定のエンジンは始めるたびに個人設定から決める。読めなければ、この run を設定のエラーとして失敗にする
+    // （古い設定や Mock に落とさない。serve とほかの操作は続ける）
+    let engine: PreflightEngine | undefined;
+    if (opts.engine) engine = this.engines[opts.engine];
+    else {
+      try {
+        engine = this.engines[await this.currentDefault()];
+      } catch (e) {
+        const message = `個人設定を読めないので Preflight を始めません（Docker は起動していません）: ${hideConfigPath(e)}`;
+        engine = failing(this.lastDefault, message);
+      }
+    }
+    if (!engine) throw new Error(`engine ${opts.engine} は利用できません`);
+    // 始めるときの設定に決める（この run の間は個人設定が変わっても使い続ける）
+    if (engine.snapshot) {
+      const from = engine;
+      engine = await from.snapshot!().catch((e: Error) => failing(from.name, e.message));
+    }
+    const opened = await this.open(fixed, engine.name, opts.actor);
+    const abort = new AbortController();
+    // 別のプロセス（CLI・別の serve）からの中断の依頼（cancel-request.json）を見て止める
+    const watch = setInterval(() => {
+      void this.ws.preflight.cancelRequest(requestId, opened.run.id).then((r) => {
+        if (r && !abort.signal.aborted) {
+          this.log(opened.run, { kind: "info", text: `中断を頼まれたので止めます${r.by ? `（${r.by}）` : ""}` });
+          abort.abort();
         }
-      }
-      if (!engine) throw new Error(`engine ${opts.engine} は利用できません`);
-      // 始めるときの設定に決める（この run の間は個人設定が変わっても使い続ける）
-      if (engine.snapshot) {
-        const from = engine;
-        engine = await from.snapshot!().catch((e: Error) => failing(from.name, e.message));
-      }
-      const opened = await this.open(fixed, engine.name, opts.actor);
-      const abort = new AbortController();
-      // 別のプロセス（CLI・別の serve）からの中断の依頼（cancel-request.json）を見て止める
-      const watch = setInterval(() => {
-        void this.ws.preflight.cancelRequest(requestId, opened.run.id).then((r) => {
-          if (r && !abort.signal.aborted) {
-            this.log(opened.run, { kind: "info", text: `中断を頼まれたので止めます${r.by ? `（${r.by}）` : ""}` });
-            abort.abort();
-          }
-        });
-      }, CANCEL_POLL_MS);
-      watch.unref();
-      const done = this.execute(engine, opened, abort.signal).finally(() => clearInterval(watch));
-      this.active.set(opened.run.id, { run: opened.run, abort, done });
-      return opened.run;
-    });
+      });
+    }, CANCEL_POLL_MS);
+    watch.unref();
+    const done = this.execute(engine, opened, abort.signal).finally(() => clearInterval(watch));
+    this.active.set(opened.run.id, { run: opened.run, abort, done });
+    return opened.run;
   }
 
   /**
@@ -222,19 +221,18 @@ export class PreflightService {
    * モデル・Codex・Docker は使わない。取り込みは complete、やめるのは cancelLocal（別のプロセスからでもよい）
    */
   async prepare(requestId: string, opts: { actor?: string } = {}): Promise<LocalPrepared<PreflightRun>> {
-    return this.locked(requestId, async () => {
-      const opened = await this.open(await this.fix(requestId), "local", opts.actor);
-      const { run, runDir } = opened;
-      run.local = { before: opened.before };
-      await this.extractAttachments(run, runDir);
-      const instructions = join(runDir, LOCAL_INSTRUCTIONS_FILE);
-      await writeFileAtomic(instructions, localInstructions(this.job(opened)));
-      const next = localNext(`p3 preflight ${requestId}`, run.id);
-      this.log(run, { kind: "info", text: `手元のエージェントの評価を待っています（指示: ${LOCAL_INSTRUCTIONS_FILE}。取り込みは ${next.complete}）` });
-      await this.ws.preflight.save(run);
-      this.ws.emit({ type: "changed", kind: "preflight", request: requestId });
-      return { run, runDir, instructions, outputs: LOCAL_OUTPUTS.map((o) => join(runDir, o)), next };
-    });
+    this.requireId(requestId);
+    const opened = await this.open(await this.fix(requestId), "local", opts.actor);
+    const { run, runDir } = opened;
+    run.local = { before: opened.before };
+    await this.extractAttachments(run, runDir);
+    const instructions = join(runDir, LOCAL_INSTRUCTIONS_FILE);
+    await writeFileAtomic(instructions, localInstructions(this.job(opened)));
+    const next = localNext(`p3 preflight ${requestId}`, run.id);
+    this.log(run, { kind: "info", text: `手元のエージェントの評価を待っています（指示: ${LOCAL_INSTRUCTIONS_FILE}。取り込みは ${next.complete}）` });
+    await this.ws.preflight.save(run);
+    this.ws.emit({ type: "changed", kind: "preflight", request: requestId });
+    return { run, runDir, instructions, outputs: LOCAL_OUTPUTS.map((o) => join(runDir, o)), next };
   }
 
   /**
@@ -243,35 +241,34 @@ export class PreflightService {
    * やり直せる）。取り込み済みなら何もせずに返す（already）
    */
   async complete(requestId: string, runId: string): Promise<{ run: PreflightRun; already: boolean }> {
-    return this.locked(requestId, async () => {
-      const run = await this.localRun(requestId, runId);
-      if (run.status === "completed") return { run, already: true };
-      if (run.status !== "running") {
-        throw new LocalRunError(`${runId} は${run.error === PREFLIGHT_CANCELLED ? "取り消し済み" : "失敗した run"}です。評価し直すなら p3 preflight ${requestId} --prepare から`);
-      }
-      const runDir = this.ws.preflight.runDir(requestId, runId);
-      const refs = this.ws.refs();
-      const problems = await localProblems(this.ws, run, runDir);
-      if (problems.length) {
-        run.local = { ...run.local!, rejected: (run.local?.rejected ?? 0) + 1 };
-        for (const p of problems) this.log(run, { kind: "error", text: `取り込めません: ${p}` });
-        await this.ws.preflight.save(run);
-        throw new LocalResultError(problems);
-      }
-      // 画面イメージ: 原稿があるときだけ描画のコンテナを使う。描けなくても評価は残す（取り込みで不足として扱う）
-      let pathMap: [string, string][] | undefined;
-      let settingsError: string | undefined;
-      try {
-        pathMap = await this.renderOpts.pathMap();
-      } catch (e) {
-        settingsError = hideConfigPath(e);
-      }
-      await renderManuscripts(runDir, { pathMap, settingsError, log: (e) => this.log(run, e), render: this.renderOpts.render });
-      await this.ingest(run, runDir, refs);
-      run.status = "completed";
-      await this.finishLocked(run, run.local!.before);
-      return { run, already: false };
-    });
+    this.requireId(requestId);
+    const run = await this.localRun(requestId, runId);
+    if (run.status === "completed") return { run, already: true };
+    if (run.status !== "running") {
+      throw new LocalRunError(`${runId} は${run.error === PREFLIGHT_CANCELLED ? "取り消し済み" : "失敗した run"}です。評価し直すなら p3 preflight ${requestId} --prepare から`);
+    }
+    const runDir = this.ws.preflight.runDir(requestId, runId);
+    const refs = this.ws.refs();
+    const problems = await localProblems(this.ws, run, runDir);
+    if (problems.length) {
+      run.local = { ...run.local!, rejected: (run.local?.rejected ?? 0) + 1 };
+      for (const p of problems) this.log(run, { kind: "error", text: `取り込めません: ${p}` });
+      await this.ws.preflight.save(run);
+      throw new LocalResultError(problems);
+    }
+    // 画面イメージ: 原稿があるときだけ描画のコンテナを使う。描けなくても評価は残す（取り込みで不足として扱う）
+    let pathMap: [string, string][] | undefined;
+    let settingsError: string | undefined;
+    try {
+      pathMap = await this.renderOpts.pathMap();
+    } catch (e) {
+      settingsError = hideConfigPath(e);
+    }
+    await renderManuscripts(runDir, { pathMap, settingsError, log: (e) => this.log(run, e), render: this.renderOpts.render });
+    await this.ingest(run, runDir, refs);
+    run.status = "completed";
+    await this.finalize(run, run.local!.before);
+    return { run, already: false };
   }
 
   /**
@@ -322,10 +319,8 @@ export class PreflightService {
     }
     const owner = ownerState(found.owner, this.probe);
     if (owner.state === "dead") {
-      await this.locked(requestId, async () => {
-        await this.ws.requests.reload(requestId);
-        await this.recoverRequest(requestId);
-      });
+      await this.ws.requests.reload(requestId);
+      await this.recoverRequest(requestId);
       const now = (await this.ws.preflight.get(requestId, runId)) ?? found;
       return { state: now.status === "running" ? "requested" : "cancelled", run: now, message: `${runId} を中断にしました（${owner.reason}）` };
     }
@@ -333,23 +328,17 @@ export class PreflightService {
       throw new CancelRefusedError("alive", `${runId} は別のプロセスで動いています（--acknowledge-stopped は使えません。--cancel だけで中断を頼めます）`);
     }
     if (owner.state === "unknown" && opts.acknowledgeStopped) {
-      let done = false;
-      await this.locked(requestId, async () => {
-        const run = await this.ws.preflight.get(requestId, runId);
-        if (!run || run.status !== "running") return;
-        await this.ws.requests.reload(requestId);
-        run.status = "failed";
-        run.error = `中断しました: 止まっていることを人が確かめました（${owner.reason}）`;
-        run.interrupted = { reason: owner.reason, at: nowIso(), acknowledgedBy: opts.actor ?? "unknown" };
-        run.ui = withCurrent({ status: "missing", reason: "評価が終わらなかったので、画面資料を取り込んでいません", targets: [], items: [], problems: [] }, run);
-        this.log(run, { kind: "error", text: `${run.error}${opts.actor ? `（${opts.actor}）` : ""}` });
-        await this.finishLocked(run, run.before);
-        done = true;
-      });
+      const run = await this.ws.preflight.get(requestId, runId);
+      if (!run || run.status !== "running") return { state: "already", run: run ?? found, message: `${runId} は既に終わっています` };
+      await this.ws.requests.reload(requestId);
+      run.status = "failed";
+      run.error = `中断しました: 止まっていることを人が確かめました（${owner.reason}）`;
+      run.interrupted = { reason: owner.reason, at: nowIso(), acknowledgedBy: opts.actor ?? "unknown" };
+      run.ui = withCurrent({ status: "missing", reason: "評価が終わらなかったので、画面資料を取り込んでいません", targets: [], items: [], problems: [] }, run);
+      this.log(run, { kind: "error", text: `${run.error}${opts.actor ? `（${opts.actor}）` : ""}` });
+      await this.finalize(run, run.before);
       const now = (await this.ws.preflight.get(requestId, runId)) ?? found;
-      return done
-        ? { state: "cancelled", run: now, message: `${runId} を中断にしました（止まっていることを確かめた記録を残しました。プロセスやコンテナは止めていません）` }
-        : { state: "already", run: now, message: `${runId} は既に終わっています` };
+      return { state: "cancelled", run: now, message: `${runId} を中断にしました（止まっていることを確かめた記録を残しました。プロセスやコンテナは止めていません）` };
     }
     // 動いている・確かめられない: 中断を頼む（そのプロセスが見て止める）
     await this.ws.preflight.requestCancel(requestId, runId, opts.actor);
@@ -370,17 +359,16 @@ export class PreflightService {
 
   /** 手元のエージェントの評価を待つ run をやめる（取り込まない。成果物のファイルは残す）。取り消し済みなら何もしない */
   async cancelLocal(requestId: string, runId: string): Promise<{ run: PreflightRun; already: boolean }> {
-    return this.locked(requestId, async () => {
-      const run = await this.localRun(requestId, runId);
-      if (run.status === "completed") throw new LocalRunError(`${runId} は取り込み済みです（取り消せません）`);
-      if (run.status === "failed") return { run, already: true };
-      run.status = "failed";
-      run.error = PREFLIGHT_CANCELLED;
-      run.ui = withCurrent({ status: "missing", reason: "評価が終わらなかったので、画面資料を取り込んでいません", targets: [], items: [], problems: [] }, run);
-      this.log(run, { kind: "error", text: run.error });
-      await this.finishLocked(run, run.local!.before);
-      return { run, already: false };
-    });
+    this.requireId(requestId);
+    const run = await this.localRun(requestId, runId);
+    if (run.status === "completed") throw new LocalRunError(`${runId} は取り込み済みです（取り消せません）`);
+    if (run.status === "failed") return { run, already: true };
+    run.status = "failed";
+    run.error = PREFLIGHT_CANCELLED;
+    run.ui = withCurrent({ status: "missing", reason: "評価が終わらなかったので、画面資料を取り込んでいません", targets: [], items: [], problems: [] }, run);
+    this.log(run, { kind: "error", text: run.error });
+    await this.finalize(run, run.local!.before);
+    return { run, already: false };
   }
 
   private async localRun(requestId: string, runId: string): Promise<PreflightRun> {
@@ -392,13 +380,11 @@ export class PreflightService {
     return run;
   }
 
-  /** 同じ要望の Preflight の開始・準備・取り込み・取消を、プロセスを跨いで1つずつにする */
-  private locked<T>(requestId: string, fn: () => Promise<T>): Promise<T> {
+  /** Preflight の記録を変える前に: 要望 ID の形（run のフォルダのパスに使う）と、データの形の版（新しければ何もせずに断る）を確かめる */
+  private requireId(requestId: string) {
     if (!REQUEST_ID.test(requestId)) throw new NotFoundError(requestId);
-    return withFileLock(join(this.ws.requestsDir, `.preflight-${requestId}.lock`), fn, {
-      timeoutMs: 10_000,
-      busyMessage: `${requestId} の Preflight を別の操作が変えています。少し待ってからやり直してください`,
-    });
+    const st = readDataFormat(this.ws.dataDir);
+    if (!st.writable) throw new DataFormatNewerError(st.effective);
   }
 
   private get probe(): OwnerProbe {
@@ -406,7 +392,7 @@ export class PreflightService {
   }
 
   /**
-   * 同じ要望の Preflight が動いているか（ロックの中で呼ぶ）。先に、実行していたプロセスが終わっていると確かめられる run を中断にする
+   * 同じ要望の Preflight が動いているか。先に、実行していたプロセスが終わっていると確かめられる run を中断にする
    * （recoverRequest）。このプロセスで実行中、手元のエージェントの評価を待っている、ほかのプロセス（serve・CLI）で実行中、
    * 動いているか確かめられない（以前の run・別の環境）なら、その理由。時間がたっただけでは始めない（生きている別のプロセスと重ねない）
    */
@@ -430,7 +416,7 @@ export class PreflightService {
 
   /**
    * 実行していたプロセスが終わっていると確かめられる、running のまま残った run（codex / mock。最新でなくても）を中断（failed）にする。
-   * ロックの中で呼ぶ。手元のエージェントの run（local）・このプロセスで実行中の run・確かめられない run は変えない。中断にした run の ID
+   * 手元のエージェントの run（local）・このプロセスで実行中の run・確かめられない run は変えない。中断にした run の ID
    */
   private async recoverRequest(requestId: string): Promise<string[]> {
     const done: string[] = [];
@@ -443,7 +429,7 @@ export class PreflightService {
       run.interrupted = { reason: owner.reason, at: nowIso() };
       run.ui = withCurrent({ status: "missing", reason: "評価が終わらなかったので、画面資料を取り込んでいません", targets: [], items: [], problems: [] }, run);
       this.log(run, { kind: "error", text: run.error });
-      await this.finishLocked(run, run.before);
+      await this.finalize(run, run.before);
       done.push(run.id);
     }
     return done;
@@ -461,14 +447,12 @@ export class PreflightService {
     if (!readDataFormat(this.ws.dataDir).writable) return { recovered, errors };
     for (const req of this.ws.requests.list()) {
       try {
-        // ロックを取る前に、候補（running の codex / mock で、終わっていると確かめられる）があるかだけを見る
+        // 先に、候補（running の codex / mock で、終わっていると確かめられる）があるかだけを見る
         const runs = await this.ws.preflight.list(req.id);
         const candidates = runs.filter((r) => r.status === "running" && r.engine !== "local" && !this.active.has(r.id) && ownerState(r.owner, this.probe).state === "dead");
         if (!candidates.length) continue;
-        recovered.push(...(await this.locked(req.id, async () => {
-          await this.ws.requests.reload(req.id);
-          return this.recoverRequest(req.id);
-        })).map((id) => `${req.id}/${id}`));
+        await this.ws.requests.reload(req.id);
+        recovered.push(...(await this.recoverRequest(req.id)).map((id) => `${req.id}/${id}`));
       } catch (e) {
         const m = `[preflight] ${this.ws.dataDir}: ${req.id} の残った run を確かめられません: ${(e as Error).message}`;
         errors.push(m);
@@ -490,7 +474,7 @@ export class PreflightService {
     // 評価対象はディスクから読み直して固定する（監視していない外部の編集も取り込む）。この後に変わっても、この run は固定した内容で評価する
     await this.ws.requests.reload(requestId);
     const current = this.ws.requests.require(requestId);
-    // タスク化した後の要望は再評価しない（タスク化・分割の採用と同じロックの中で、ディスクの最新の状態と記録から決める）
+    // タスク化した後の要望は再評価しない（ディスクの最新の状態と記録から決める）
     await this.assertOpen(requestId);
     const text = normalizeInput(current);
     const request: Request = { ...current, ...text };
@@ -668,10 +652,10 @@ export class PreflightService {
     }
   }
 
-  /** 実行の終わり（execute）: 要望ごとのロックの中で終える。ロックを取れなくても記録は残す（終わった状態を上書きしない規則は同じ） */
+  /** 実行の終わり（execute）。終わった状態を上書きしない */
   private async finish(run: PreflightRun, before: Request["status"] | undefined) {
     try {
-      await this.locked(run.requestId, () => this.finishLocked(run, before));
+      await this.finalize(run, before);
     } catch (e) {
       if (!this.active.has(run.id)) return; // 終えた後に失敗した
       // 実行中に別の p3 がデータの形を上げた: 結果を書かずに残す（新しい p3 が回復する。serve は止めない）
@@ -680,8 +664,7 @@ export class PreflightService {
         console.error(`[preflight] ${run.requestId}/${run.id}: 結果を記録できません: ${e.message}`);
         return;
       }
-      console.error(`[preflight] ${run.requestId}/${run.id}: ロックを取れないまま終えます: ${(e as Error).message}`);
-      await this.finishLocked(run, before);
+      throw e;
     }
   }
 
@@ -710,12 +693,12 @@ export class PreflightService {
   }
 
   /**
-   * run を終える（ロックの中で呼ぶ）: 記録を保存し、評価中にした要望を評価済み（失敗なら元）へ戻す。
+   * run を終える: 記録を保存し、評価中にした要望を評価済み（失敗なら元）へ戻す。
    * ファイルの run が既に終わっていれば（別のプロセスが中断にした・取り消した）、その状態を上書きしない。
    * 要望のステータスは、その run が最新（lastPreflight）のときだけ戻す（古い run の終わりで、新しい run と要望の状態を巻き戻さない）。
    * 始める前の状態（before）が分からない run は、要望のステータスを変えない
    */
-  private async finishLocked(run: PreflightRun, before: Request["status"] | undefined) {
+  private async finalize(run: PreflightRun, before: Request["status"] | undefined) {
     const onDisk = await this.ws.preflight.get(run.requestId, run.id);
     if (onDisk && onDisk.status !== "running") {
       this.active.delete(run.id);
@@ -855,17 +838,6 @@ export class PreflightService {
     patch: Partial<Omit<ProposedTask, "acceptanceCriteria">> & { acceptanceCriteria?: { id?: string | null; text: string }[] },
     opts: { expectedTitle?: string; expectedCriteria?: AcceptanceCriterion[]; actor?: string } = {},
   ) {
-    // 読み直し・競合の確認・保存を同じ排他の中で行う
-    return this.ws.preflight.withDraftLock(requestId, runId, key, () => this.updateDraftLocked(requestId, runId, key, patch, opts));
-  }
-
-  private async updateDraftLocked(
-    requestId: string,
-    runId: string,
-    key: string,
-    patch: Parameters<PreflightService["updateDraft"]>[3],
-    opts: Parameters<PreflightService["updateDraft"]>[4] = {},
-  ) {
     const run = await this.ws.preflight.get(requestId, runId);
     const draft = run?.drafts.find((d) => d.key === key);
     if (!run || !draft) throw new Error(`${runId}/${key} not found`);
@@ -967,7 +939,7 @@ export class PreflightService {
 
   /**
    * 子の案の採用: 選んだ子の案ごとに、親の下に下書きの子の要望を作る（子のタスク化・Preflight は始めない。親のタスク・履歴は変えない）。
-   *   - 親ごとに関係のロック（hierarchy.ts）の中で行い、直前に要望をディスクから読み直す。評価対象（題・本文）・始めたときの子の集合が
+   *   - 直前に要望をディスクから読み直す。評価対象（題・本文）・始めたときの子の集合が
    *     違えば StaleInputError（別の run から採用した・子を足した・外した）、version（確認のときの案の版）が違えば ChildDraftsChangedError。
    *     どちらも何も書かない
    *   - 書く前に子の ID を予約して run.json の adoption に残し、子は splitFrom（<run>/<案>）を付けて決めた ID で作る。途中で落ちても、
@@ -976,91 +948,89 @@ export class PreflightService {
    *   - 結果は作った・失敗・未実行。全部を取り消すために作った子を消さない
    */
   async adopt(requestId: string, runId: string, actor = "preflight", opts: { version?: string } = {}): Promise<AdoptionResult> {
-    // Preflight を始める処理と同じロックを先に取る（採用と同時に再評価を始めない。順は Preflight → 関係のロック）
-    return this.locked(requestId, () => withHierarchyLock(this.ws, async () => {
-      const run = await this.ws.preflight.get(requestId, runId);
-      if (!run || run.status !== "completed") throw new Error("完了した preflight のみ採用できます");
-      if (!run.children) throw new Error(`${runId} は子の案の run ではありません（タスク案は p3 accept でタスク化します）`);
-      if (run.adoption?.done) throw new Error(`既に採用済みです: ${Object.values(run.adoption.reserved).join(", ")}`);
-      const problems = draftProblems(run, this.ws.tasksOf(requestId).list().map((t) => t.id));
-      if (problems.length) throw new Error(`子の案に問題があるので採用しません（直すか再評価してください）: ${problems.join(" / ")}`);
-      const match = await this.inputMatch(requestId, run, { fresh: true });
-      if (match.status !== "same") throw new StaleInputError(requestId, runId, match);
-      const resuming = !!run.adoption;
-      if (!resuming && opts.version !== undefined && opts.version !== childrenVersion(run.children)) throw new ChildDraftsChangedError(runId);
-      // 新しい採用は案のキーの数の順（C1, C2, C10）に作り、その順で親の表示順に足す。キーの順は実行の順を表さない
-      const keys = run.adoption?.keys ?? run.children.filter((c) => c.include).map((c) => c.key).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-      if (!keys.length) throw new Error("採用した子の案がありません");
+    this.requireId(requestId);
+    const run = await this.ws.preflight.get(requestId, runId);
+    if (!run || run.status !== "completed") throw new Error("完了した preflight のみ採用できます");
+    if (!run.children) throw new Error(`${runId} は子の案の run ではありません（タスク案は p3 accept でタスク化します）`);
+    if (run.adoption?.done) throw new Error(`既に採用済みです: ${Object.values(run.adoption.reserved).join(", ")}`);
+    const problems = draftProblems(run, this.ws.tasksOf(requestId).list().map((t) => t.id));
+    if (problems.length) throw new Error(`子の案に問題があるので採用しません（直すか再評価してください）: ${problems.join(" / ")}`);
+    const match = await this.inputMatch(requestId, run, { fresh: true });
+    if (match.status !== "same") throw new StaleInputError(requestId, runId, match);
+    const resuming = !!run.adoption;
+    if (!resuming && opts.version !== undefined && opts.version !== childrenVersion(run.children)) throw new ChildDraftsChangedError(runId);
+    // 新しい採用は案のキーの数の順（C1, C2, C10）に作り、その順で親の表示順に足す。キーの順は実行の順を表さない
+    const keys = run.adoption?.keys ?? run.children.filter((c) => c.include).map((c) => c.key).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    if (!keys.length) throw new Error("採用した子の案がありません");
 
-      // ID の予約（書く前に run.json に残す）
-      const state = run.adoption ?? { reserved: {}, created: [], keys, done: false };
-      const taken = new Set([...this.ws.requests.list().map((r) => r.id), ...this.ws.requests.errors.keys(), ...(await archivedRequestIds(this.ws)), ...Object.values(state.reserved)]);
-      for (const k of keys) {
-        if (state.reserved[k]) continue;
-        let id = newRequestId();
-        while (taken.has(id)) id = newRequestId();
-        taken.add(id);
-        state.reserved[k] = id;
-      }
-      run.adoption = state;
-      await this.ws.preflight.save(run);
+    // ID の予約（書く前に run.json に残す）
+    const state = run.adoption ?? { reserved: {}, created: [], keys, done: false };
+    const taken = new Set([...this.ws.requests.list().map((r) => r.id), ...this.ws.requests.errors.keys(), ...(await archivedRequestIds(this.ws)), ...Object.values(state.reserved)]);
+    for (const k of keys) {
+      if (state.reserved[k]) continue;
+      let id = newRequestId();
+      while (taken.has(id)) id = newRequestId();
+      taken.add(id);
+      state.reserved[k] = id;
+    }
+    run.adoption = state;
+    await this.ws.preflight.save(run);
 
-      const parent = this.ws.requests.require(requestId);
-      const result: AdoptionResult = { created: [], failed: [], pending: [] };
-      for (const [i, key] of keys.entries()) {
-        const id = state.reserved[key];
-        const marker = splitMarker(runId, key);
-        try {
-          if (!state.created.includes(key)) {
-            const c = run.children.find((x) => x.key === key);
-            if (!c) throw new Error(`子の案 ${key} がありません`);
-            const there = await this.ws.requests.peek(id);
-            if ("item" in there) {
-              // 作った直後に落ちた: 同じ採用で作ったものなら使う（上書きしない）
-              if (there.item.splitFrom !== marker || there.item.parent !== requestId) {
-                result.failed.push({ key, error: `予約した ${id} に別の要望があります（上書きしません）`, code: "conflict" });
-                result.pending = keys.slice(i + 1);
-                break;
-              }
-              await this.ws.requests.reload(id);
-            } else if ("error" in there) {
-              result.failed.push({ key, error: `予約した ${id} のファイルが読めません（上書きしません）: ${there.error}`, code: "conflict" });
+    const parent = this.ws.requests.require(requestId);
+    const result: AdoptionResult = { created: [], failed: [], pending: [] };
+    for (const [i, key] of keys.entries()) {
+      const id = state.reserved[key];
+      const marker = splitMarker(runId, key);
+      try {
+        if (!state.created.includes(key)) {
+          const c = run.children.find((x) => x.key === key);
+          if (!c) throw new Error(`子の案 ${key} がありません`);
+          const there = await this.ws.requests.peek(id);
+          if ("item" in there) {
+            // 作った直後に落ちた: 同じ採用で作ったものなら使う（上書きしない）
+            if (there.item.splitFrom !== marker || there.item.parent !== requestId) {
+              result.failed.push({ key, error: `予約した ${id} に別の要望があります（上書きしません）`, code: "conflict" });
               result.pending = keys.slice(i + 1);
               break;
-            } else {
-              const input = inheritFrom(parent, { title: c.title, body: childBody(parent, c, runId, state.reserved), status: "draft", areas: [], splitFrom: marker });
-              const made = await this.ws.requests.createAt(id, input, actor);
-              if (!made) throw new Error(`${id} を作れませんでした（既にあります）`);
             }
-            // 作ったことを残す前に親の表示順に足す（落ちてやり直しても、足してあれば重ねない）
-            await this.appendChildOrder(requestId, id, actor);
-            state.created.push(key);
-            await this.ws.preflight.save(run);
-            this.ws.emit({ type: "changed", kind: "request", request: id });
+            await this.ws.requests.reload(id);
+          } else if ("error" in there) {
+            result.failed.push({ key, error: `予約した ${id} のファイルが読めません（上書きしません）: ${there.error}`, code: "conflict" });
+            result.pending = keys.slice(i + 1);
+            break;
+          } else {
+            const input = inheritFrom(parent, { title: c.title, body: childBody(parent, c, runId, state.reserved), status: "draft", areas: [], splitFrom: marker });
+            const made = await this.ws.requests.createAt(id, input, actor);
+            if (!made) throw new Error(`${id} を作れませんでした（既にあります）`);
           }
-          result.created.push({ key, id });
-        } catch (e) {
-          result.failed.push({ key, error: (e as Error).message, code: "error" });
-          result.pending = keys.slice(i + 1);
-          break;
+          // 作ったことを残す前に親の表示順に足す（落ちてやり直しても、足してあれば重ねない）
+          await this.appendChildOrder(requestId, id, actor);
+          state.created.push(key);
+          await this.ws.preflight.save(run);
+          this.ws.emit({ type: "changed", kind: "request", request: id });
         }
+        result.created.push({ key, id });
+      } catch (e) {
+        result.failed.push({ key, error: (e as Error).message, code: "error" });
+        result.pending = keys.slice(i + 1);
+        break;
       }
-      if (!result.failed.length) {
-        // 親は開始前なら進行中にする（親のタスク・本文は変えない）
-        if (["draft", "preflight", "reviewed"].includes(parent.status)) await this.ws.requests.update(requestId, { status: "active" }, { actor });
-        state.done = true;
-        await this.ws.preflight.save(run);
-        const up = await reopenAncestors(this.ws, requestId, actor);
-        for (const a of up.reopened) this.ws.emit({ type: "changed", kind: "request", request: a });
-        if (up.reopened.length) result.reopenedAncestors = up.reopened;
-      }
-      this.ws.emit({ type: "changed", kind: "request", request: requestId });
-      return result;
-    }));
+    }
+    if (!result.failed.length) {
+      // 親は開始前なら進行中にする（親のタスク・本文は変えない）
+      if (["draft", "preflight", "reviewed"].includes(parent.status)) await this.ws.requests.update(requestId, { status: "active" }, { actor });
+      state.done = true;
+      await this.ws.preflight.save(run);
+      const up = await reopenAncestors(this.ws, requestId, actor);
+      for (const a of up.reopened) this.ws.emit({ type: "changed", kind: "request", request: a });
+      if (up.reopened.length) result.reopenedAncestors = up.reopened;
+    }
+    this.ws.emit({ type: "changed", kind: "request", request: requestId });
+    return result;
   }
 
   /**
-   * 採用で作った子を親の表示順（childOrder）の末尾に足す。関係のロックの中で呼ぶ。今の並び（保存した順と、そこに無い子の作成順）を
+   * 採用で作った子を親の表示順（childOrder）の末尾に足す。今の並び（保存した順と、そこに無い子の作成順）を
    * そのまま前に残すので、既存の兄弟・人が保存した順は変わらない。既に並んでいれば何もしない
    */
   private async appendChildOrder(parentId: string, childId: string, actor: string) {
@@ -1080,12 +1050,8 @@ export class PreflightService {
    * 評価対象（タイトル・本文）が今の要望と違う・確かめられない run からはタスク化しない（StaleInputError。やり直しも同じ）。
    * 直前に要望をディスクから読み直して比べ、断るときは何も書かない
    */
-  materialize(requestId: string, runId: string, actor = "preflight"): Promise<MaterializeResult> {
-    // Preflight を始める処理と同じロックの中で行う（タスク化と同時に再評価を始めない）
-    return this.locked(requestId, () => this.materializeLocked(requestId, runId, actor));
-  }
-
-  private async materializeLocked(requestId: string, runId: string, actor: string): Promise<MaterializeResult> {
+  async materialize(requestId: string, runId: string, actor = "preflight"): Promise<MaterializeResult> {
+    this.requireId(requestId);
     const run = await this.ws.preflight.get(requestId, runId);
     if (!run || run.status !== "completed") throw new Error("完了した preflight のみタスク化できます");
     if (run.children) throw new Error(`${runId} は子の要望の案の run です（タスクではなく子を作ります。p3 accept で採用します）`);

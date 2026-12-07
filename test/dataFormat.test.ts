@@ -7,7 +7,7 @@ import { DATA_FORMAT, DataFormatNewerError, readDataFormat } from "../packages/s
 import { writeFileAtomic } from "../packages/shared/src/node/fsutil.ts";
 import { MetricStore } from "../packages/observer/src/core/metricStore.ts";
 import { observerRoutes } from "../packages/observer/src/server/api/routes.ts";
-import { archiveRequest, archiveTask, createTask } from "../packages/tasks/src/core/requestOps.ts";
+import { archiveRequest, archiveTask, createTask, updateRequest } from "../packages/tasks/src/core/requestOps.ts";
 import { Workspace } from "../packages/tasks/src/core/store/workspace.ts";
 import { MilestoneReviewService } from "../packages/tasks/src/features/milestoneReview/core/service.ts";
 import { MockReviewer } from "../packages/tasks/src/features/milestoneReview/core/mockReviewer.ts";
@@ -84,6 +84,26 @@ describe("データの形の版の記録", () => {
     const ctx = await openTestProject(dataDir);
     await newRequest(ctx, { title: "要望" });
     expect(await readFile(file, "utf8")).toBe(before);
+  });
+});
+
+describe("以前のロックのファイル", () => {
+  it("残っていても保存は通り、中身は変えず、新しいロックのファイルも作らない", async () => {
+    const { ctx, dataDir, rid, tid } = await futureProject(DATA_FORMAT);
+    const old = [`requests/.locks/${rid}.lock`, "requests/.hierarchy.lock", `requests/.preflight-${rid}.lock`, ".project.yaml.lock", "observer/metrics/.lock", "release-notes/.v1.lock", "milestone-reviews/.locks/v1.lock"];
+    for (const f of old) await writeFileAtomic(join(dataDir, f), "12345");
+    const parent = await newRequest(ctx, { title: "親" });
+    await ctx.ws.requests.update(rid, { title: "変える" }, { expectedRev: ctx.ws.requests.require(rid).rev });
+    await ctx.ws.tasksOf(rid).update(tid, { status: "doing" });
+    await updateRequest(ctx, parent.id, { title: "親を直す" });
+    await ctx.ws.saveProject({ description: "変える" });
+    await ctx.ws.releaseNotes.update("v1", { body: "直す" }, (await ctx.ws.releaseNotes.read("v1")).version);
+    await new MetricStore(dataDir).addValue("x", { value: 1 }, "human:a");
+    ctx.milestoneReview = new MilestoneReviewService(ctx.ws, { codex: new MockReviewer() });
+    await ctx.milestoneReview.start("v1");
+    const locks = Object.keys(snapshot(dataDir)).filter((f) => f.endsWith(".lock"));
+    expect(locks.sort()).toEqual([...old].sort());
+    for (const f of old) expect(await readFile(join(dataDir, f), "utf8"), f).toBe("12345");
   });
 });
 
@@ -235,10 +255,10 @@ describe("whoami", () => {
 });
 
 describe("書き込み口", () => {
-  it("データのフォルダに書くコードは node:fs の書き込みを直接使わない（fsutil の dataFs・writeFileAtomic・withFileLock・createExclusive を通す）", () => {
+  it("データのフォルダに書くコードは node:fs の書き込みを直接使わない（fsutil の dataFs・writeFileAtomic・createExclusive を通す）", () => {
     const root = new URL("../packages/", import.meta.url).pathname;
-    // データのフォルダの外にだけ書くもの: 一時フォルダ（launch.ts）・診断のフォルダ（launcher.mjs）・このマシンの状態（owner.ts）・判定の本体（fsutil.ts）
-    const allowed = ["tasks/src/core/preflight/launch.ts", "tasks/src/core/preflight/launcher.mjs", "tasks/src/core/preflight/owner.ts", "shared/src/node/fsutil.ts"];
+    // データのフォルダの外にだけ書くもの: 一時フォルダ（launch.ts）・診断のフォルダ（launcher.mjs）・このマシンの状態（owner.ts）・個人設定のフォルダ（userConfig.ts）・判定の本体（fsutil.ts）
+    const allowed = ["tasks/src/core/preflight/launch.ts", "tasks/src/core/preflight/launcher.mjs", "tasks/src/core/preflight/owner.ts", "tasks/src/core/userConfig.ts", "shared/src/node/fsutil.ts"];
     const writes = /\b(writeFile|mkdir|rename|rm|unlink|copyFile|appendFile|cp|open|createWriteStream|writeFileSync|mkdirSync|renameSync|rmSync|unlinkSync|appendFileSync|copyFileSync)\b/;
     const offenders: string[] = [];
     const walk = (d: string) => {

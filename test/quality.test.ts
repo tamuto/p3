@@ -72,14 +72,15 @@ describe("規則（shared）", () => {
 });
 
 describe("保存（core）", () => {
-  it("保存し直して読める。設定の保存では消えず、コメントと知らない項目も残る。並行の保存は順に当たる", async () => {
+  it("保存し直して読める。設定の保存では消えず、コメントと知らない項目も残る。別のプロセスの保存は読み直してから当てる", async () => {
     const { ctx, dataDir } = await makeProject();
     const file = join(dataDir, "project.yaml");
     writeFileSync(file, `# チームのメモ\n${readFileSync(file, "utf8")}future: keep\n`);
     await ctx.ws.reloadAll();
     expect(qualityState(ctx.ws).state).toBe("unset");
     const other = await openTestProject(dataDir);
-    await Promise.all([updateQuality(ctx.ws, [{ op: "add", standard: { text: "一", how: "pnpm test" } }]), updateQuality(other.ws, [{ op: "add", standard: { text: "二" } }])]);
+    await updateQuality(ctx.ws, [{ op: "add", standard: { text: "一", how: "pnpm test" } }]);
+    await updateQuality(other.ws, [{ op: "add", standard: { text: "二" } }]);
     await ctx.ws.saveProject({ description: "説明を直した" });
     const text = readFileSync(file, "utf8");
     expect(text).toContain("# チームのメモ");
