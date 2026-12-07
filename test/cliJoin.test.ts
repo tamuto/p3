@@ -5,7 +5,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CONFIG_HOME, p3, repo, withConfigHome, relativeFrom, snapshot } from "./cliHelpers.ts";
-import { git, tempDir } from "./helpers.ts";
+import { git, gitInit, tempDir } from "./helpers.ts";
 import { joinProject } from "../packages/p3/src/cli/project.ts";
 
 describe("p3 join（既にあるプロジェクトへの参加）", () => {
@@ -31,7 +31,7 @@ describe("p3 join（既にあるプロジェクトへの参加）", () => {
       const r = p3(at, ["join", "--yes", "--project", "app"], {}, home);
       expect(r.code, r.err).toBe(0);
       expect(r.out).toContain(`参加しました: app → ${join(root, ".p3")}`);
-      expect(r.out).toContain("参照先 app");
+      expect(r.out).toMatch(new RegExp(`登録した参照先:\\n {4}app {2}${root}`));
       expect(snapshot(root)).toEqual(before);
       expect(existsSync(join(at, ".p3"))).toBe(false);
       expect(p3(at, ["whoami", "--json"], {}, home).json()).toMatchObject({ project: "app", dataDir: join(root, ".p3"), via: "cwd" });
@@ -65,7 +65,7 @@ describe("p3 join（既にあるプロジェクトへの参加）", () => {
     const ref = (home: string) => readFileSync(cfgFile(home), "utf8");
     // 1つだけ → それ（フォルダ名が違っても）
     let home = tempDir("p3-config-");
-    expect(p3(clone, ["join", "--yes", "--project", "s", "--dir", data], {}, home).out).toContain(`参照先 app  ${clone}`);
+    expect(p3(clone, ["join", "--yes", "--project", "s", "--dir", data], {}, home).out).toContain(`登録した参照先:\n    app  ${clone}`);
     expect(ref(home)).toContain(`app: ${clone}`);
     // 複数（app・infra）で、名前が決まらない → 登録せず案内
     expect(p3(first, ["--dir", data, "repo", "add", "infra", "role=基盤"], {}, tempDir("p3-config-")).code).toBe(0);
@@ -91,6 +91,87 @@ describe("p3 join（既にあるプロジェクトへの参加）", () => {
     const zero = p3(clone, ["join", "--yes", "--project", "bare", "--dir", bare], {}, home);
     expect(zero.code, zero.err).toBe(0);
     expect(zero.out).toContain("参照先として登録していません");
+  });
+
+  it("隣に同じ名前で並べた git のリポジトリのルートを、作業ツリーから実行してもまとめて登録する。無い・ただのフォルダ・別のリポジトリの中は登録せず案内し、登録済みのパスは変えない。後から並べたものはやり直しで足す", async () => {
+    // side/ の中に app（実行するリポジトリ）・docs（git）・infra（ただのフォルダ）を並べる。lib は side 自身を git にしたときの中のフォルダ
+    const side = tempDir("p3-side-");
+    const mk = (name: string, isGit = true) => {
+      const d = join(side, name);
+      mkdirSync(d, { recursive: true });
+      if (isGit) {
+        gitInit(d);
+        writeFileSync(join(d, "README.md"), `# ${name}\n`);
+        git(d, "add", "-A");
+        git(d, "commit", "-qm", "init");
+      }
+      return d;
+    };
+    const app = mk("app");
+    const docs = mk("docs");
+    mk("infra", false);
+    const data = join(tempDir("p3-assets-"), "s");
+    expect(p3(app, ["init", "--yes", "--project", "s", "--dir", data, "--repo-name", "app"], {}, tempDir("p3-config-")).code).toBe(0);
+    for (const n of ["docs", "infra", "tools"]) expect(p3(app, ["--dir", data, "repo", "add", n, "role=x"], {}, tempDir("p3-config-")).code).toBe(0);
+    const wt = join(tempDir("p3-wt-"), "topic");
+    git(app, "worktree", "add", "-q", wt, "-b", "topic");
+
+    const home = tempDir("p3-config-");
+    const r = p3(wt, ["join", "--yes", "--project", "s", "--dir", data, "--json"], {}, home);
+    expect(r.code, r.err).toBe(0);
+    expect(r.json()).toEqual({
+      project: "s",
+      dataDir: data,
+      added: [{ name: "app", path: app }, { name: "docs", path: docs }],
+      missing: [{ name: "infra", command: "p3 --project s repo path infra <パス>" }, { name: "tools", command: "p3 --project s repo path tools <パス>" }],
+      unchanged: false,
+    });
+    const cfg = () => readFileSync(cfgFile(home), "utf8");
+    expect(cfg()).toContain(`docs: ${docs}`);
+    expect(cfg()).not.toContain(join(side, "infra"));
+    // 表でも同じ内容
+    const home2 = tempDir("p3-config-");
+    const text = p3(wt, ["join", "--yes", "--project", "s", "--dir", data], {}, home2).out;
+    expect(text).toContain(`登録した参照先:\n    app    ${app}\n    docs   ${docs}`);
+    expect(text).toContain("見つからなかった参照先（登録していません）:\n    infra  → p3 --project s repo path infra <パス>\n    tools  → p3 --project s repo path tools <パス>");
+
+    // やり直しても足すものが無ければ書かない。登録済みのパス（別の場所）は変えない
+    expect(p3(app, ["--project", "s", "repo", "path", "docs", tempDir("p3-elsewhere-")], {}, home).code).toBe(0);
+    const before = cfg();
+    const again = p3(app, ["join", "--yes", "--project", "s", "--dir", data, "--json"], {}, home);
+    expect(again.json()).toMatchObject({ added: [], unchanged: true });
+    expect(cfg()).toBe(before);
+    // 後から並べた tools は、やり直しで足す
+    const tools = mk("tools");
+    expect(p3(app, ["join", "--yes", "--project", "s", "--dir", data, "--json"], {}, home).json()).toMatchObject({ added: [{ name: "tools", path: tools }], missing: [{ name: "infra" }] });
+
+    // 並べた場所そのものが別のリポジトリの中なら、ただのフォルダは登録しない
+    const outer = tempDir("p3-outer-");
+    gitInit(outer);
+    const inApp = join(outer, "app");
+    mkdirSync(join(outer, "docs"), { recursive: true });
+    mkdirSync(inApp);
+    gitInit(inApp);
+    writeFileSync(join(inApp, "README.md"), "# app\n");
+    git(inApp, "add", "-A");
+    git(inApp, "commit", "-qm", "init");
+    const home3 = tempDir("p3-config-");
+    expect(p3(inApp, ["join", "--yes", "--project", "s", "--dir", data, "--json"], {}, home3).json().added).toEqual([{ name: "app", path: inApp }]);
+  });
+
+  it("git 管理外では隣を探さずに参加する", async () => {
+    const side = tempDir("p3-side-");
+    const plain = join(side, "app");
+    mkdirSync(join(side, "docs"), { recursive: true });
+    gitInit(join(side, "docs"));
+    mkdirSync(plain);
+    const data = join(tempDir("p3-assets-"), "s");
+    const first = await repo();
+    expect(p3(first, ["init", "--yes", "--project", "s", "--dir", data, "--repo-name", "app"], {}, tempDir("p3-config-")).code).toBe(0);
+    expect(p3(first, ["--dir", data, "repo", "add", "docs", "role=x"], {}, tempDir("p3-config-")).code).toBe(0);
+    const r = p3(plain, ["join", "--yes", "--project", "s", "--dir", data, "--json"], {}, tempDir("p3-config-"));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json()).toMatchObject({ added: [{ name: "app", path: plain }], missing: [{ name: "docs" }] });
   });
 
   it("同じ名前で別のフォルダは断り、同じ参加はもう一度でも何も変えない。個人設定のほかの登録・項目は残す", async () => {
