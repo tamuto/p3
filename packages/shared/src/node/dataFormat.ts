@@ -7,7 +7,7 @@ import { appVersion } from "./appInfo.ts";
  * データの形の版（project.yaml の dataFormat）。古い p3 で書くとデータが壊れる変更をしたときだけ上げる（semver とは別）。
  * 上げる前に、準備済みの手元の評価を含めて共有している人の作業を止めてもらう（docs/architecture.md「データの形の版」）
  */
-export const DATA_FORMAT = 1;
+export const DATA_FORMAT = 2;
 export const PROJECT_FILE = "project.yaml";
 
 /** データのフォルダの形の状態。recorded: 書いてある値（無い・読めなければ undefined）。effective: 判定に使う値（無い・読めなければ 1） */

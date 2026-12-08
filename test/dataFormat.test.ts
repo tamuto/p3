@@ -54,13 +54,13 @@ async function futureProject(format = DATA_FORMAT + 1) {
 }
 
 describe("データの形の版の記録", () => {
-  it("init（project.yaml の作成）で dataFormat: 1 を書く", async () => {
+  it("init（project.yaml の作成）で今の dataFormat を書く", async () => {
     const { dataDir } = await makeRepo();
-    expect(await readFile(join(dataDir, "project.yaml"), "utf8")).toMatch(/^dataFormat: 1$/m);
-    expect(readDataFormat(dataDir)).toEqual({ recorded: 1, effective: 1, writable: true });
+    expect(await readFile(join(dataDir, "project.yaml"), "utf8")).toMatch(new RegExp(`^dataFormat: ${DATA_FORMAT}$`, "m"));
+    expect(readDataFormat(dataDir)).toEqual({ recorded: DATA_FORMAT, effective: DATA_FORMAT, writable: true });
   });
 
-  it("版の無い既存のデータは閲覧では変えず、最初の書き込みで他の設定・コメントを残したまま 1 を書く", async () => {
+  it("版の無い既存のデータは閲覧では変えず、最初の書き込みで他の設定・コメントを残したまま今の版を書く", async () => {
     const { dataDir } = await makeRepo();
     const file = join(dataDir, "project.yaml");
     await writeFile(file, `# 人が書いたコメント\n${(await readFile(file, "utf8")).replace(/^dataFormat: \d+\n/m, "")}`);
@@ -71,14 +71,14 @@ describe("データの形の版の記録", () => {
     expect(await readFile(file, "utf8")).toBe(before);
     await newRequest(ctx, { title: "要望" });
     const after = await readFile(file, "utf8");
-    expect(after).toBe(`${before}dataFormat: 1\n`);
+    expect(after).toBe(`${before}dataFormat: ${DATA_FORMAT}\n`);
     expect(after).toContain("# 人が書いたコメント");
   });
 
   it("読めない値（正の整数でない）・壊れた YAML は 1 と扱い、書き換えない", async () => {
     const { dataDir } = await makeRepo();
     const file = join(dataDir, "project.yaml");
-    await writeFile(file, (await readFile(file, "utf8")).replace(/^dataFormat: 1$/m, 'dataFormat: "x"'));
+    await writeFile(file, (await readFile(file, "utf8")).replace(/^dataFormat: \d+$/m, 'dataFormat: "x"'));
     const before = await readFile(file, "utf8");
     expect(readDataFormat(dataDir)).toEqual({ effective: 1, writable: true, unreadable: true });
     const ctx = await openTestProject(dataDir);
@@ -168,7 +168,7 @@ describe("自分より新しい形のデータ", () => {
     const run = await ctx.preflight.start(req.id, { engine: "mock" });
     // 別のプロセス（新しい p3）が形を上げた
     const file = join(dataDir, "project.yaml");
-    await writeFile(file, (await readFile(file, "utf8")).replace(/^dataFormat: 1$/m, `dataFormat: ${DATA_FORMAT + 1}`));
+    await writeFile(file, (await readFile(file, "utf8")).replace(/^dataFormat: \d+$/m, `dataFormat: ${DATA_FORMAT + 1}`));
     const before = snapshot(dataDir);
     await expect(newRequest(ctx, { title: "次" })).rejects.toBeInstanceOf(DataFormatNewerError);
     // 終わっても結果・run.json・要望の状態を書かず、serve を落とさない
@@ -201,7 +201,7 @@ describe("閲覧と起動", () => {
     const owner = { instance: "i", boot: "b", pidNs: "1", pid: 200, start: "5" };
     await writeFile(runFile, JSON.stringify({ ...JSON.parse(await readFile(runFile, "utf8")), status: "running", finishedAt: undefined, owner }, null, 2));
     const file = join(dataDir, "project.yaml");
-    await writeFile(file, (await readFile(file, "utf8")).replace(/^dataFormat: 1$/m, `dataFormat: ${DATA_FORMAT + 1}`));
+    await writeFile(file, (await readFile(file, "utf8")).replace(/^dataFormat: \d+$/m, `dataFormat: ${DATA_FORMAT + 1}`));
     const before = snapshot(dataDir);
     expect(await service.recover({ log: () => undefined })).toEqual({ recovered: [], errors: [] });
     expect(snapshot(dataDir)).toEqual(before);
@@ -210,13 +210,13 @@ describe("閲覧と起動", () => {
   it("CLI: 閲覧と個人設定の変更はでき、データの変更は終了コード 1 と更新の案内で断る", async () => {
     const { root, rid } = await initialized();
     const file = join(root, ".p3", "project.yaml");
-    await writeFile(file, (await readFile(file, "utf8")).replace(/^dataFormat: 1$/m, `dataFormat: ${DATA_FORMAT + 1}`));
+    await writeFile(file, (await readFile(file, "utf8")).replace(/^dataFormat: \d+$/m, `dataFormat: ${DATA_FORMAT + 1}`));
     const before = snapshot(join(root, ".p3"));
     expect(p3(root, ["request", "ls", "--json"]).code).toBe(0);
     expect(p3(root, ["request", "show", rid, "--json"]).code).toBe(0);
     const made = p3(root, ["request", "new", "新しい", "--json"]);
     expect(made.code).toBe(1);
-    expect(made.err).toMatch(/データの形 2.*npx @infodb\/p3@latest/s);
+    expect(made.err).toMatch(new RegExp(`データの形 ${DATA_FORMAT + 1}.*npx @infodb/p3@latest`, "s"));
     expect(p3(root, ["request", "set", rid, "title=変える"]).code).toBe(1);
     expect(snapshot(join(root, ".p3"))).toEqual(before);
     // このマシンのパス（個人設定だけ）は変えられる
@@ -233,9 +233,9 @@ describe("whoami", () => {
     const version = JSON.parse(readFileSync(new URL("../packages/p3/package.json", import.meta.url), "utf8")).version as string;
     const yaml = await readFile(file, "utf8");
     const cases = [
-      { yaml, json: { recorded: 1, effective: 1, writable: true }, text: /データの形 {4}1（この p3 で書けます）/ },
-      { yaml: yaml.replace(/^dataFormat: 1\n/m, ""), json: { recorded: null, effective: 1, writable: true }, text: /1（記録なし。最初の書き込みで記録します）/ },
-      { yaml: yaml.replace(/^dataFormat: 1$/m, `dataFormat: ${DATA_FORMAT + 1}`), json: { recorded: DATA_FORMAT + 1, effective: DATA_FORMAT + 1, writable: false }, text: /読むだけで、書き込みは断ります[\s\S]*npx @infodb\/p3@latest/ },
+      { yaml, json: { recorded: DATA_FORMAT, effective: DATA_FORMAT, writable: true }, text: new RegExp(`データの形 {4}${DATA_FORMAT}（この p3 で書けます）`) },
+      { yaml: yaml.replace(/^dataFormat: \d+\n/m, ""), json: { recorded: null, effective: 1, writable: true }, text: /1（記録なし。最初の書き込みで記録します）/ },
+      { yaml: yaml.replace(/^dataFormat: \d+$/m, `dataFormat: ${DATA_FORMAT + 1}`), json: { recorded: DATA_FORMAT + 1, effective: DATA_FORMAT + 1, writable: false }, text: /読むだけで、書き込みは断ります[\s\S]*npx @infodb\/p3@latest/ },
     ];
     for (const c of cases) {
       await writeFile(file, c.yaml);
