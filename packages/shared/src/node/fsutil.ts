@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, rename, rm, writeFile, open, unlink } from "node:fs/promises";
+import { copyFile, link, mkdir, readFile, rename, rm, writeFile, open, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { randomBytes, randomInt } from "node:crypto";
 import { checkDataWrite, PROJECT_FILE, stampedProjectText } from "./dataFormat.ts";
@@ -50,6 +50,26 @@ export async function createExclusive(path: string, content: string): Promise<bo
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
     throw e;
+  }
+}
+
+/**
+ * 書き終えた中身だけを、既に無いときだけ置く（読み手は書きかけを見ない）。tmp に書いてから、同じ名前が無いときだけ成功する
+ * hard link で置く。既にあれば何も変えずに false
+ */
+export async function publishExclusive(path: string, content: string): Promise<boolean> {
+  await guardDataWrite(path);
+  await mkdir(dirname(path), { recursive: true });
+  const tmp = `${path}.${randomBytes(4).toString("hex")}.tmp`;
+  await writeFile(tmp, content, { encoding: "utf8", flag: "wx" });
+  try {
+    await link(tmp, path);
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw e;
+  } finally {
+    await unlink(tmp).catch(() => {});
   }
 }
 

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MetricStore } from "../packages/observer/src/core/metricStore.ts";
@@ -12,6 +12,8 @@ import { initialized, p3, snapshot } from "./cliHelpers.ts";
  * 目安は並べて見せるだけ（判定しない）。システムの項目（p3.）は人が作る・変える・値を足す・消すことはできない。CLI・API が同じ検証を通る
  */
 const store = () => new MetricStore(tempDir("p3-obs-"));
+/** 今の値の ID（作成日時 + 乱数） */
+const NEW_ID = /^V\d{17}-[0-9a-z]{8}$/;
 
 describe("項目キー", () => {
   it("登録・変更・削除。重複・不正な文字・予約の接頭辞は理由付きで断り、システムの項目は値が無くても一覧に出る", async () => {
@@ -114,7 +116,7 @@ describe("項目キー", () => {
     await expect(s.addValue(key, { value: 1 }, "h")).rejects.toMatchObject({ code: "forbidden" });
     await s.recordSystem(key, { value: 1, target: "r/T001" });
     await expect(s.deleteValue(key, "V1")).rejects.toMatchObject({ code: "forbidden" });
-    expect((await s.get(key)).values).toEqual([expect.objectContaining({ id: "V1", value: 1, target: "r/T001", by: "p3" })]);
+    expect((await s.get(key)).values).toEqual([expect.objectContaining({ id: expect.stringMatching(NEW_ID), value: 1, target: "r/T001", by: "p3" })]);
   });
 });
 
@@ -134,24 +136,27 @@ describe("値", () => {
     await expect(s.addValue("none", { value: 1 }, "h")).rejects.toMatchObject({ code: "not_found" });
     // 何を実行したか（command など）は保存しない
     const v = await s.addValue("n", { value: 9, at: "2026-11-30", target: "261128-c7z79", milestone: "0.18.0", note: "月末" }, "human:a");
-    expect(v).toEqual({ id: "V2", at: "2026-11-30T00:00:00.000Z", value: 9, target: "261128-c7z79", milestone: "0.18.0", note: "月末", by: "human:a", recordedAt: expect.any(String) });
+    expect(v).toEqual({ id: expect.stringMatching(NEW_ID), at: "2026-11-30T00:00:00.000Z", value: 9, target: "261128-c7z79", milestone: "0.18.0", note: "月末", by: "human:a", recordedAt: expect.any(String) });
     expect(JSON.stringify((await s.get("n")).values)).not.toContain("pnpm test");
     await expect(s.addValue("n", { value: 1, at: "来月" }, "h")).rejects.toMatchObject({ problems: [expect.objectContaining({ path: "at" })] });
   });
 
-  it("新しい順に返し、マイルストーンで絞る。消した番号は使い直さない", async () => {
+  it("新しい順に返し、マイルストーンで絞る。消すとその値のファイルだけが無くなる", async () => {
     const s = store();
     await s.createKey({ key: "n", name: "n", type: "number" }, "h");
     await s.addValue("n", { value: 1, at: "2026-11-01", milestone: "a" }, "h");
     await s.addValue("n", { value: 2, at: "2026-11-03", milestone: "b" }, "h");
-    await s.addValue("n", { value: 3, at: "2026-11-02", milestone: "a" }, "h");
+    const third = await s.addValue("n", { value: 3, at: "2026-11-02", milestone: "a" }, "h");
     expect((await s.get("n")).values.map((v) => v.value)).toEqual([2, 3, 1]);
     expect((await s.get("n", "a")).values.map((v) => v.value)).toEqual([3, 1]);
     const l = await s.list("a");
     expect(l.milestones).toEqual(["a", "b"]);
     expect(l.keys.find((k) => k.key === "n")).toMatchObject({ count: 2, latest: expect.objectContaining({ value: 3 }) });
-    await s.deleteValue("n", "V3");
-    expect((await s.addValue("n", { value: 4 }, "h")).id).toBe("V4");
+    await s.deleteValue("n", third.id);
+    expect((await s.get("n")).values.map((v) => v.value)).toEqual([2, 1]);
+    expect(readdirSync(join(s.dir, "value-entries", "n"))).toHaveLength(2);
+    await expect(s.deleteValue("n", third.id)).rejects.toMatchObject({ code: "not_found" });
+    await expect(s.deleteValue("n", "../keys/n")).rejects.toMatchObject({ code: "not_found" });
   });
 
   it("システムの値は once のとき同じ対象で1回だけ。読めない値のファイルは上書きしない", async () => {
@@ -176,7 +181,11 @@ describe("API と CLI", () => {
     expect((await send("POST", "/keys", { key: "x", name: "", type: "number" })).status).toBe(400);
     expect((await send("POST", "/keys", { key: "x", name: "X", type: "number" })).status).toBe(201);
     expect((await send("POST", "/keys/x/values", { value: "1" })).status).toBe(400);
-    expect((await send("POST", "/keys/x/values", { value: 1 })).status).toBe(201);
+    const added = await send("POST", "/keys/x/values", { value: 1 });
+    expect(added.status).toBe(201);
+    const addedJson = (await added.json()) as Record<string, unknown>;
+    // 値の結果の項目は今までどおり（ID の書き方だけが変わる）
+    expect(Object.keys(addedJson).sort()).toEqual(["at", "by", "id", "recordedAt", "value"]);
     expect((await send("POST", "/keys/p3.task.rework/values", { value: 1 })).status).toBe(403);
     expect((await send("PUT", "/keys/x", { rev: 9, name: "Y", type: "number" })).status).toBe(409);
     expect((await send("POST", "/keys", { key: "y", name: "Y", type: "number", direction: "up" })).status).toBe(400);
@@ -185,7 +194,7 @@ describe("API と CLI", () => {
     expect((await send("DELETE", "/keys/x?rev=1")).status).toBe(409);
     const got = (await (await send("GET", "/keys/x")).json()) as { values: unknown[] };
     expect(got.values).toHaveLength(1);
-    expect((await send("DELETE", "/keys/x/values/V1")).status).toBe(200);
+    expect((await send("DELETE", `/keys/x/values/${String(addedJson.id)}`)).status).toBe(200);
     expect((await send("DELETE", "/keys/x?rev=3")).status).toBe(200);
   });
 

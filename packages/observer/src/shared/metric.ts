@@ -69,7 +69,10 @@ export type MetricData = number | string | boolean | Record<string, unknown> | u
 
 /** 値の1件。何を実行して得たかは持たない */
 export interface MetricValue {
-  /** 項目キーの中で一意（V1, V2, ...。消した番号は使い直さない） */
+  /**
+   * 項目キーの中で一意。値のファイル名にもなる（valueIdProblem）。今は作成日時と乱数（V20261208012345678-k7m3x9qz）で、別のマシン・ブランチで同時に
+   * 振っても重ならない。以前の1ファイルの形で振った V1, V2, ... はそのまま使う
+   */
   id: string;
   /** いつの値か（期間で考える値は期間の終わり） */
   at: string;
@@ -293,4 +296,20 @@ export function cardOf(k: Pick<MetricKey, "type" | "aggregate" | "latestPerTarge
 }
 
 /** 新しい順（いつの値か、同じなら番号の大きい方） */
-export const byNewest = (a: MetricValue, b: MetricValue) => b.at.localeCompare(a.at) || Number(b.id.slice(1)) - Number(a.id.slice(1));
+/** 以前の続き番号の ID（V1, V2, ...） */
+const LEGACY_ID = /^V(\d+)$/;
+/** 値の ID として使える形（ファイル名にするので、英数字・_・- だけ。先頭は英数字） */
+const VALUE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
+export const valueIdProblem = (id: unknown): string | undefined => (typeof id === "string" && VALUE_ID.test(id) ? undefined : `値の ID の形が違います: ${String(id)}`);
+
+/**
+ * 新しい順（at の降順）。同じ時点は、列挙の順によらず決まる順: 以前の番号どうしは番号の大きい順、番号と今の ID では今の ID を先に、
+ * 今の ID どうしは文字の降順（作成日時から始まるので新しく振ったものが先）
+ */
+export const byNewest = (a: MetricValue, b: MetricValue) => b.at.localeCompare(a.at) || compareIdsDesc(a.id, b.id);
+function compareIdsDesc(a: string, b: string): number {
+  const [la, lb] = [LEGACY_ID.exec(a), LEGACY_ID.exec(b)];
+  if (la && lb) return Number(lb[1]) - Number(la[1]) || (a < b ? 1 : a > b ? -1 : 0);
+  if (la || lb) return la ? 1 : -1;
+  return a < b ? 1 : a > b ? -1 : 0;
+}
