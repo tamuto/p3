@@ -1,6 +1,7 @@
 // 要望 ID のコピー: 要望の枠の見出し（タブの外・本文のスクロールの外）に1組だけあり、概要・タスクボードのどのタブでも、
 // 本文を下へ送っても押せる。コピーされるのは今の要望の ID 全文。失敗は手で選ぶよう案内し、キーボードでも押せ、タイトルの入力中に
 // マウスで押しても保存しない。375 / 1280・明暗・長い題・タスク 0 件と複数件で、はみ出しと本文への到達を確かめる。
+// コピーボタンの横にはタスク化済みかを出す（タスク化済み・手で作ったタスク・評価済みで採用待ち・タスク化前。ステータスを手で変えても変わらない）。
 import type { Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { inViewport, isDark, pageOverflow } from "./layout.ts";
@@ -13,7 +14,7 @@ const longBody = (n: number) =>
   Array.from({ length: 40 }, (_, i) => `段落 ${i + 1}: 経費の申請に領収書を添付する手順を説明する長い文章。承認する人は添付された画像を申請の詳細で確かめる。`).join("\n\n") +
   "\n";
 
-const ids = { tasks: "", empty: "" };
+const ids = { tasks: "", empty: "", waiting: "", manual: "" };
 
 async function prepare(env: UiEnv) {
   const j = async (args: string[], input?: string) => JSON.parse(await env.p3([...args, "--json"], input)) as { id: string };
@@ -23,6 +24,13 @@ async function prepare(env: UiEnv) {
   await env.p3(["accept", ids.tasks]);
   // タスクの無い要望（長い本文）
   ids.empty = (await j(["request", "new", "タスクの無い要望", "--body", "-"], longBody(2))).id;
+  // 評価が済み、採用を待っている要望（ステータスを手で進行中にしても、タスク化前のまま）
+  ids.waiting = (await j(["request", "new", "採用を待つ要望", "--body", "申請を絞り込む"])).id;
+  await env.p3(["preflight", ids.waiting, "--engine", "mock"]);
+  await env.p3(["request", "set", ids.waiting, "status=active"]);
+  // 採用せず、手でタスクを作った要望
+  ids.manual = (await j(["request", "new", "手で作ったタスクの要望", "--body", "申請を並べ替える"])).id;
+  await env.p3(["new", "並べ替えの項目を足す", "--req", ids.manual]);
 }
 
 describe.skipIf(!inject("chromium").available)("要望 ID のコピー", () => {
@@ -69,7 +77,14 @@ describe.skipIf(!inject("chromium").available)("要望 ID のコピー", () => {
             const [idBox, h1Box] = [(await idText.boundingBox())!, (await page.locator("main h1").first().boundingBox())!];
             expect(idBox.y + idBox.height, at("ID はタイトルの上")).toBeLessThanOrEqual(h1Box.y + 1);
             await until.visible(page.getByText(/タスク \d+\/\d+ 完了/));
+            // タスク化済みかはコピーボタンの横（同じ行）に出る
+            const taskified = page.locator("main").getByText("タスク化済み", { exact: true });
+            await until.count(taskified, 1);
+            const [copyBox, badgeBox] = [(await copy.boundingBox())!, (await taskified.boundingBox())!];
+            expect(Math.abs(copyBox.y + copyBox.height / 2 - (badgeBox.y + badgeBox.height / 2)), at("タスク化済みはコピーと同じ行")).toBeLessThan(4);
+            expect(badgeBox.x, at("タスク化済みはコピーの右")).toBeGreaterThan(copyBox.x);
             await copiesAfterScroll(ids.tasks, "概要", true);
+            expect(await inViewport(page, taskified, "タスク化済み"), at("送ったあとのタスク化済み")).toEqual([]);
           },
           page,
         );
@@ -81,6 +96,7 @@ describe.skipIf(!inject("chromium").available)("要望 ID のコピー", () => {
             await until.url(page, /\/board$/);
             await until.visible(page.locator("section article").first());
             await copiesAfterScroll(ids.tasks, "タスクボード", width < 768);
+            await until.count(page.locator("main").getByText("タスク化済み", { exact: true }), 1);
           },
           page,
         );
@@ -91,6 +107,7 @@ describe.skipIf(!inject("chromium").available)("要望 ID のコピー", () => {
             await page.goto(`/requests/${ids.empty}`);
             await until.text(page.locator("main h1").first(), "タスクの無い要望");
             expect(await page.getByText(/タスク \d+\/\d+ 完了/).count(), at("タスクの完了数（0 件では出さない）")).toBe(0);
+            await until.count(page.locator("main").getByText("タスク化前", { exact: true }), 1);
             // 前の要望の「コピーしました」は持ち込まない
             expect(await status.filter({ hasText: "コピーしました" }).count(), at("前の要望の知らせ")).toBe(0);
             await copiesAfterScroll(ids.empty, "タスクの無い要望", true);
@@ -119,6 +136,29 @@ describe.skipIf(!inject("chromium").available)("要望 ID のコピー", () => {
       });
     }
   }
+
+  it("タスク化済みかは採用の記録とタスクで決まり、ステータスを手で変えても変わらない", async () => {
+    const page = await s.open({ width: 1280 });
+    const badge = (label: string) => page.locator("main").getByText(label, { exact: true });
+    for (const [id, title, label, hint] of [
+      [ids.waiting, "採用を待つ要望", "タスク化前（採用待ち）", /採用（タスク化）を待っています/],
+      [ids.manual, "手で作ったタスクの要望", "タスク化済み", /手で作ったタスクがあります/],
+      [ids.tasks, LONG_TITLE, "タスク化済み", /採用してタスク/],
+      [ids.empty, "タスクの無い要望", "タスク化前", /まだタスク化していません/],
+    ] as const) {
+      await s.step(
+        label + "（" + title.slice(0, 12) + "）",
+        async () => {
+          await page.goto(`/requests/${id}`);
+          await until.text(page.locator("main h1").first(), title);
+          await until.count(badge(label), 1);
+          expect(await badge(label).getAttribute("title")).toMatch(hint);
+        },
+        page,
+      );
+    }
+    await page.context().close();
+  });
 
   it("Clipboard API が無ければ手で選ぶよう案内し、ID は全体を選べる", async () => {
     const page = await s.open({ width: 1280 });
