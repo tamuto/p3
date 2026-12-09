@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { copyNotice, copyText, type ClipboardLike, type CopyState } from "../lib/copy.ts";
 import { Alert, Button } from "@infodb/p3-shared/web/ui.tsx";
 
@@ -8,8 +8,9 @@ import { Alert, Button } from "@infodb/p3-shared/web/ui.tsx";
  *   - ボタンは枠つきで、コピーのアイコンと文字を出す（成功したらアイコンをチェックにする）
  *   - 結果は role="status" で支援技術にも伝える。成功は書き込みが終わってから出し、しばらくして消す
  *   - ボタンを押してもタイトルの入力欄からフォーカスを奪わない（入力中のタイトルを保存させない）
+ *   - status はボタンの横に出す（タスク化済みか。ID を渡す前に分かるように）
  */
-export function RequestIdCopy({ id, clipboard }: { id: string; clipboard?: ClipboardLike }) {
+export function RequestIdCopy({ id, clipboard, status }: { id: string; clipboard?: ClipboardLike; status?: ReactNode }) {
   const [state, setState] = useState<CopyState | null>(null);
   useEffect(() => {
     if (!state) return;
@@ -31,6 +32,7 @@ export function RequestIdCopy({ id, clipboard }: { id: string; clipboard?: Clipb
         {notice?.ok ? <CheckIcon /> : <CopyIcon />}
         コピー
       </Button>
+      {status}
       <Alert tone={notice?.ok ? "ok" : "danger"} live="status" className="min-w-0">{notice?.text ?? ""}</Alert>
     </div>
   );

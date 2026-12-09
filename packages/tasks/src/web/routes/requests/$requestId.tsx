@@ -2,13 +2,14 @@ import { createFileRoute, Link, Outlet, useNavigate } from "@tanstack/react-rout
 import { RequestIdCopy } from "../../components/RequestIdCopy.tsx";
 import { ArchivedTaskDrawer } from "../../components/ArchivedTaskDrawer.tsx";
 import { TaskDrawer } from "../../components/TaskDrawer.tsx";
-import { Heading, Alert, Button, Empty } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Alert, Badge, Button, Empty } from "@infodb/p3-shared/web/ui.tsx";
+import { TASKIFIED_VIEW, taskifiedState } from "../../lib/taskified.ts";
 import { useAppCtx } from "../../lib/appCtx.ts";
 import { RequestDataProvider, useRequestData } from "../../lib/requestData.tsx";
 import { optionalString } from "../../lib/search.ts";
 
 /**
- * 要望の枠: 見出し（祖先へのリンク・要望 ID とコピー・タイトル・タスクの完了数。状態は概要・Preflight の管理情報に出す）・タブ（概要と Preflight / タスクボード / 対応済み / アーカイブ）・
+ * 要望の枠: 見出し（祖先へのリンク・要望 ID とコピーとタスク化済みか・タイトル・タスクの完了数。状態は概要・Preflight の管理情報に出す）・タブ（概要と Preflight / タスクボード / 対応済み / アーカイブ）・
  * タスク詳細（?task=T003）・アーカイブしたタスクの閲覧専用の詳細（?archived=T003。通常の詳細とは URL も部品も分ける）。
  * 見出しとタブは本文のスクロールの外に置く（本文を下へ送っても ID をコピーできる）。
  * 要望は作業の単位で、ここから下はすべてこの要望の中だけを扱う。
@@ -48,6 +49,7 @@ function RequestFrame() {
   const { task, archived } = Route.useSearch();
   const navigate = useNavigate();
   const finished = tasks.filter((t) => t.status === "done").length;
+  const taskified = TASKIFIED_VIEW[taskifiedState(data.runs, tasks, request.lastPreflight)];
 
   return (
     <div className="flex h-full flex-col">
@@ -65,7 +67,14 @@ function RequestFrame() {
             ))}
           </nav>
         )}
-        <RequestIdCopy id={request.id} />
+        <RequestIdCopy
+          id={request.id}
+          status={
+            <Badge tone={taskified.tone} title={taskified.hint}>
+              {taskified.label}
+            </Badge>
+          }
+        />
         <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <Heading level={1} className="min-w-0 break-words">{request.title}</Heading>
           {tasks.length > 0 && (
