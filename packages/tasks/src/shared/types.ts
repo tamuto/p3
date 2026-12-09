@@ -572,6 +572,8 @@ export interface PreflightNote {
   requestId: string;
   createdAt: string;
   createdBy?: string;
+  /** 書いた時点の要望のタイトル・本文の識別子（以前のメモには無い。今の要望と違えば Preflight に渡さない） */
+  requestHash?: string;
   body: string;
 }
 

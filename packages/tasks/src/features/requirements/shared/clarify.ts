@@ -4,6 +4,7 @@
  *
  *   - 回答は要望の clarifyAnswers に残す（過去の run と評価は書き換えない）。持つのは元の run と確認事項の ID・質問の写し・回答・回答した人・日だけ。
  *     次の run の同じ質問へ文字の一致で移さず、元の組のまま資料として渡す
+ *   - 元の run の後で要望のタイトル・本文が書き換えられた回答（以前の本文への回答）は渡さない。消さずに残す（StaleAnswers）
  *   - 状態は 回答済み・未回答 の2つ。質問は回答に写してあるので、元の run が無くても読める
  *   - 以前の版の回答の出典（source）・根拠（basis）・対応する記録（links）は読むときに無視する（評価対象の比較にも入れない）
  *   - 直接編集で壊れた値は黙って消さず problems にし、関係のない更新ではファイルの元の値のまま書き戻す（keepRaw）
@@ -225,10 +226,25 @@ export interface RequirementInput {
   answers: ClarifyAnswer[];
 }
 
-/** 要望から評価の資料にする回答を取り出す（無ければ undefined） */
-export function requirementInputOf(r: RequirementState): RequirementInput | undefined {
-  const answers = r.clarifyAnswers ?? [];
-  return answers.length ? { answers: answers.map((a) => ({ ...a })) } : undefined;
+/** 回答の鍵（元の run と確認事項の ID。`<run>/Q1`） */
+export const answerKey = (a: Pick<ClarifyAnswer, "run" | "question">) => `${a.run}/${a.question}`;
+
+/**
+ * 以前の本文への回答: 元の run が評価したタイトル・本文と今の要望が違う（か確かめられない）回答の鍵と、その理由。
+ * Preflight に渡さず、評価対象の比較にも入れない（回答は消さない。core/preflight/input.ts の staleAnswers が作る。要望 261209-69y8s）
+ */
+export type StaleAnswers = ReadonlyMap<string, string>;
+
+/** Preflight に渡す回答（以前の本文への回答を除く。無ければ undefined） */
+export function currentAnswers(r: RequirementState, stale?: StaleAnswers): ClarifyAnswer[] | undefined {
+  const answers = (r.clarifyAnswers ?? []).filter((a) => !stale?.has(answerKey(a)));
+  return answers.length ? answers : undefined;
+}
+
+/** 要望から評価の資料にする回答を取り出す（stale: 以前の本文への回答。除く。無ければ undefined） */
+export function requirementInputOf(r: RequirementState, stale?: StaleAnswers): RequirementInput | undefined {
+  const answers = currentAnswers(r, stale);
+  return answers ? { answers: answers.map((a) => ({ ...a })) } : undefined;
 }
 
 /** run に固定した資料を読む（以前の run の sources と、回答の source・basis・links は無視する） */
