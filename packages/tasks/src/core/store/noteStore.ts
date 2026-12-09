@@ -20,14 +20,15 @@ export class NoteStore {
     return join(this.requestsDir, requestId, "notes");
   }
 
-  async add(requestId: string, body: string, actor?: string): Promise<PreflightNote> {
+  /** requestHash: 書いた時点の要望のタイトル・本文の識別子（core/preflight/input.ts の inputHash。回答は含めない） */
+  async add(requestId: string, body: string, actor?: string, requestHash?: string): Promise<PreflightNote> {
     const text = body.trim();
     if (!text) throw new Error("メモが空です");
     for (;;) {
       const createdAt = nowIso();
       const stamp = createdAt.replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
-      const note: PreflightNote = { id: `N-${stamp}-${randomBytes(2).toString("hex")}`, requestId, createdAt, createdBy: actor, body: text };
-      const file = stringifyFrontmatter({ id: note.id, createdAt, createdBy: actor }, text);
+      const note: PreflightNote = { id: `N-${stamp}-${randomBytes(2).toString("hex")}`, requestId, createdAt, createdBy: actor, ...(requestHash ? { requestHash } : {}), body: text };
+      const file = stringifyFrontmatter({ id: note.id, createdAt, createdBy: actor, ...(requestHash ? { requestHash } : {}) }, text);
       if (await createExclusive(join(this.dir(requestId), `${note.id}.md`), file)) return note;
     }
   }
@@ -45,7 +46,8 @@ export class NoteStore {
         if (!body.trim()) throw new Error("本文が空です");
         const createdAt = typeof data.createdAt === "string" ? data.createdAt : "";
         if (!createdAt) throw new Error("createdAt がありません");
-        notes.push({ id, requestId, createdAt, createdBy: typeof data.createdBy === "string" ? data.createdBy : undefined, body: body.trim() });
+        const requestHash = typeof data.requestHash === "string" && data.requestHash ? data.requestHash : undefined;
+        notes.push({ id, requestId, createdAt, createdBy: typeof data.createdBy === "string" ? data.createdBy : undefined, ...(requestHash ? { requestHash } : {}), body: body.trim() });
       } catch (e) {
         invalid.push({ file: `notes/${f}`, error: (e as Error).message });
       }

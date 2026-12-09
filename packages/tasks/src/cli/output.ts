@@ -1,4 +1,4 @@
-import { requestRequirementView } from "../features/requirements/shared/clarify.ts";
+import { requestRequirementView, type StaleAnswers } from "../features/requirements/shared/clarify.ts";
 import { milestoneName } from "../core/milestones.ts";
 import { absRef } from "../shared/refs.ts";
 import { relationRole, type Request, type Task } from "../shared/types.ts";
@@ -25,7 +25,8 @@ export class Output {
 export const dependentsOf = (ctx: P3Context, t: Task): Task[] =>
   ctx.ws.tasksOf(t.request).list().filter((x) => x.relations.some((r) => r.type === "depends_on" && r.target === t.id));
 
-export function formatEntity(ctx: P3Context, item: Task | Request, file: string): string {
+/** stale: 要望の以前の本文への回答（PreflightService.staleAnswers。タスクでは使わない） */
+export function formatEntity(ctx: P3Context, item: Task | Request, file: string, stale?: StaleAnswers): string {
   const head = "ref" in item ? item.ref : item.id;
   const home = "ref" in item ? item.request : item.id;
   const lines = [`${head}  ${item.title}`, ""];
@@ -44,7 +45,7 @@ export function formatEntity(ctx: P3Context, item: Task | Request, file: string)
   }
   if ("ref" in item) lines.push("", ...formatAcceptance(item));
   if (!("ref" in item)) {
-    const req = requestRequirementView(item);
+    const req = requestRequirementView(item, stale);
     if (req.answers.length || req.problems.length) lines.push("", ...formatRequirement(req));
   }
   if ("ref" in item && (item.reworkHistory?.length || item.reworkProblems?.length)) lines.push("", ...formatRework(item));

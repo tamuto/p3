@@ -111,7 +111,7 @@ export function Notes({
                 {info.notes.map((n) => (
                   <li key={n.id} className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2 text-base text-fg-4">
-                      <Badge tone={n.pending ? "amber" : "slate"}>{n.pending ? "次に渡す" : "渡し済み"}</Badge>
+                      <Badge tone={n.pending ? "amber" : "slate"}>{n.stale ? "以前の本文へのメモ（渡しません）" : n.pending ? "次に渡す" : "渡し済み"}</Badge>
                       <span className="font-mono">{n.id}</span>
                       <span>{n.createdBy ?? "不明"}</span>
                       <span>{n.createdAt.slice(0, 16).replace("T", " ")}</span>

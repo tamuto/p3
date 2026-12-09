@@ -1,9 +1,9 @@
 import { useEffect, useId, useState } from "react";
-import { ANSWER_STATE_LABEL, clarificationStates, type AnswerState, type Clarification, type ClarifyAnswer } from "../shared/clarify.ts";
+import { ANSWER_STATE_LABEL, answerKey, clarificationStates, runAnswersStale, type AnswerState, type Clarification, type ClarifyAnswer } from "../shared/clarify.ts";
 import type { Request } from "../../../shared/types.ts";
 import { api, failureOf, saveErrorText, type RunInfo } from "../../../web/lib/api.ts";
 import { useUnsaved } from "../../../web/lib/unsaved.ts";
-import { Heading, Alert, Badge, Button, inputCls, type Tone } from "@infodb/p3-shared/web/ui.tsx";
+import { Heading, Alert, Badge, Button, cx, inputCls, type Tone } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
  * Preflight の確認事項（clarify の構造化した確認事項）のカードと回答欄。確認先・質問・対象・必要な根拠・判断への影響・元の run と ID・
@@ -11,7 +11,7 @@ import { Heading, Alert, Badge, Button, inputCls, type Tone } from "@infodb/p3-s
  * 「回答を要望に保存」と「保存した内容で再評価」は分け、自動では実行しない。過去の run の質問なら、回答は今の要望に残ることを示す。
  */
 
-const STATE_TONE: Record<AnswerState, Tone> = { answered: "emerald", unanswered: "amber" };
+const STATE_TONE: Record<AnswerState, Tone> = { answered: "emerald", unanswered: "amber", stale: "slate" };
 
 /** 保存の失敗（他で更新されたら入力は残して読み直しを促す） */
 const saveError = (e: unknown) => (failureOf(e) === "rev_conflict" ? "他で更新されました。入力は残しています。最新を読み込んでから、もう一度保存してください" : saveErrorText(e));
@@ -39,7 +39,10 @@ export function Clarifications({
 }) {
   const qs = run.assessment?.clarifications ?? [];
   const problems = run.assessment?.clarificationProblems ?? [];
-  const items = clarificationStates(run.id, qs, request.clarifyAnswers);
+  // 以前の本文への回答（この run の後で要望のタイトル・本文が書き換えられた。Preflight に渡さない。サーバーの staleAnswers と同じ規則）
+  const staleReason = runAnswersStale(run.id, run.inputMatch);
+  const stale = new Map(staleReason ? (request.clarifyAnswers ?? []).filter((a) => a.run === run.id).map((a) => [answerKey(a), staleReason] as const) : []);
+  const items = clarificationStates(run.id, qs, request.clarifyAnswers, stale);
   const [dirtyBy, setDirtyBy] = useState<Record<string, boolean>>({});
   const anyDirty = Object.values(dirtyBy).some(Boolean);
   useEffect(() => onDirty(anyDirty), [anyDirty, onDirty]);
@@ -69,6 +72,7 @@ export function Clarifications({
             q={i.clarification}
             state={i.state}
             answer={i.answer}
+            staleReason={i.staleReason}
             onDirty={(d) => setDirtyBy((cur) => (cur[i.clarification.id] === d ? cur : { ...cur, [i.clarification.id]: d }))}
             onSaved={() => {
               setSaved(true);
@@ -95,6 +99,7 @@ function ClarificationCard({
   q,
   state,
   answer,
+  staleReason,
   onDirty,
   onSaved,
 }: {
@@ -103,6 +108,8 @@ function ClarificationCard({
   q: Clarification;
   state: AnswerState;
   answer?: ClarifyAnswer;
+  /** 以前の本文への回答の理由（Preflight に渡さない） */
+  staleReason?: string;
   onDirty: (dirty: boolean) => void;
   onSaved: () => void;
 }) {
@@ -164,11 +171,16 @@ function ClarificationCard({
         )}
       </dl>
       {answer && !open && (
-        <div className="min-w-0 rounded-md bg-ok-soft p-2 text-base">
+        <div className={cx("min-w-0 rounded-md p-2 text-base", staleReason ? "bg-surface-2 text-fg-3" : "bg-ok-soft")}>
           <p data-aux className="text-sm text-fg-3">
             回答{answer.by || answer.on ? `（${[answer.by, answer.on].filter(Boolean).join("・")}）` : ""}
           </p>
           <p className="break-words whitespace-pre-wrap">{answer.answer}</p>
+          {staleReason && (
+            <p data-aux className="mt-1 text-sm text-fg-3">
+              {staleReason}。この回答は Preflight に渡しません（回答は残ります）
+            </p>
+          )}
         </div>
       )}
       {open ? (

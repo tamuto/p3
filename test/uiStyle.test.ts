@@ -19,7 +19,7 @@ export const ALLOWED: { file: string; text: string; reason: string }[] = [
   ...["h1", "h2", "h3", "h4"].map((h) => ({ file: "packages/tasks/src/web/components/Markdown.tsx", text: `${h}: ({ children }) => <`, reason: "要望・タスクの本文（Markdown）の見出し。画面の見出しより1段下げて描く" })),
   { file: "packages/app/src/web/routes/__root.tsx", text: '"読み込み中…" : "再読み込み"', reason: "再読み込みのボタンの文言（読み込み中の表示ではない）" },
   { file: "packages/tasks/src/web/components/request/RunView.tsx", text: '"bg-danger-soft" : "bg-warn-soft"', reason: "リスク・確認の一覧の行の色（知らせではなく、一覧の項目の重さ）" },
-  { file: "packages/tasks/src/features/requirements/web/Clarifications.tsx", text: "rounded-md bg-ok-soft p-2", reason: "確認事項への回答の表示（知らせではなく、記録した回答の本文）" },
+  { file: "packages/tasks/src/features/requirements/web/Clarifications.tsx", text: 'staleReason ? "bg-surface-2 text-fg-3" : "bg-ok-soft"', reason: "確認事項への回答の表示（知らせではなく、記録した回答の本文。以前の本文への回答は控えめの地の色）" },
 ];
 
 const PALETTE = "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";

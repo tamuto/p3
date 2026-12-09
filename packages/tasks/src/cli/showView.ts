@@ -1,4 +1,4 @@
-import { ANSWER_STATE_LABEL, requestRequirementView, type RequestRequirementView } from "../features/requirements/shared/clarify.ts";
+import { ANSWER_STATE_LABEL, requestRequirementView, type RequestRequirementView, type StaleAnswers } from "../features/requirements/shared/clarify.ts";
 import { absRef, parseRef } from "../shared/refs.ts";
 import type { Request, Task } from "../shared/types.ts";
 import { acceptanceStatus, basisDetail, basisLabel, MET_BASIS_KINDS, EVIDENCE_BASIS_LABEL, evidenceBasisOf, type AcceptanceEvidence, type CriterionState } from "../features/requirements/shared/acceptance.ts";
@@ -141,7 +141,8 @@ export function formatBriefTask(view: ReturnType<typeof briefTask>): string {
   return lines.join("\n");
 }
 
-export function briefRequest(ctx: P3Context, r: Request, issue: string | undefined) {
+/** stale: 以前の本文への回答（PreflightService.staleAnswers） */
+export function briefRequest(ctx: P3Context, r: Request, issue: string | undefined, stale?: StaleAnswers) {
   const item: Pick<Request, "id" | "title" | "status" | "parent" | "body" | "rev" | "workstreams"> = {
     id: r.id,
     title: r.title,
@@ -157,7 +158,7 @@ export function briefRequest(ctx: P3Context, r: Request, issue: string | undefin
     .list()
     .map((t) => ({ id: t.id, ref: t.ref, title: t.title, status: t.status, repo: t.repo, ...(t.block ? { blocked: true } : {}) }));
   // 確認事項への回答（回答・読めない値があるときだけ）
-  const req = requestRequirementView(r);
+  const req = requestRequirementView(r, stale);
   const requirement = req.answers.length || req.problems.length ? req : undefined;
   return { item, branches, tasks, ...(issue ? { issue } : {}), ...(requirement ? { requirement } : {}) };
 }
@@ -165,7 +166,10 @@ export function briefRequest(ctx: P3Context, r: Request, issue: string | undefin
 /** 要望の確認事項への回答（p3 clarify・p3 show で使う） */
 export function formatRequirement(v: RequestRequirementView): string[] {
   const lines = ["確認事項への回答:"];
-  for (const a of v.answers) lines.push(`  ${a.run}/${a.question}  [${ANSWER_STATE_LABEL[a.state]}]  ${a.copy.question}`, `    回答${a.by || a.on ? `（${[a.by, a.on].filter(Boolean).join("・")}）` : ""}: ${a.answer.split("\n").join("\n          ")}`);
+  for (const a of v.answers) {
+    lines.push(`  ${a.run}/${a.question}  [${ANSWER_STATE_LABEL[a.state]}]  ${a.copy.question}`, `    回答${a.by || a.on ? `（${[a.by, a.on].filter(Boolean).join("・")}）` : ""}: ${a.answer.split("\n").join("\n          ")}`);
+    if (a.staleReason) lines.push(`    ※ ${a.staleReason}`);
+  }
   for (const p of v.problems) lines.push(`  ※読めない: ${p}（request.md を直してください）`);
   return lines;
 }

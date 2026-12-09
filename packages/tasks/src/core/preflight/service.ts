@@ -23,7 +23,7 @@ import {
 } from "../../shared/types.ts";
 import { REQUEST_ID } from "../../shared/refs.ts";
 import { AcceptanceInputError, applyAcceptanceOps, criteriaForTask, readDraftCriteria, sameCriteria, tidyDraftCriteria, type AcceptanceCriterion } from "../../features/requirements/shared/acceptance.ts";
-import { readClarifications, RequirementInputError, requirementInputOf } from "../../features/requirements/shared/clarify.ts";
+import { currentAnswers, readClarifications, RequirementInputError, requirementInputOf } from "../../features/requirements/shared/clarify.ts";
 import { qualityCriteria, QualityInputError, qualitySnapshot, type QualityConfig } from "../../features/quality/shared/quality.ts";
 import { dataFs, newRequestId, nowIso, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
 import { NotFoundError } from "../store/collection.ts";
@@ -43,7 +43,7 @@ import { checkRepoTarget, planWorkstreams, workstreamPatch } from "../workTarget
 import { hideConfigPath } from "../userConfig.ts";
 import { extractXlsx, XlsxError } from "./xlsx.ts";
 import { applyUiShortage, IMAGE_TYPES, loadUiMaterials, readUiImage, UI_DIR, UiMaterialError } from "./uiMaterials.ts";
-import { compareFamily, compareInput, inputHash, normalizeInput, renderRequestSnapshot, runInput, StaleInputError } from "./input.ts";
+import { compareFamily, compareInput, inputHash, normalizeInput, renderRequestSnapshot, runInput, runInputLoader, staleAnswers, StaleInputError } from "./input.ts";
 import { changedLabel } from "../../shared/preflightInput.ts";
 import { PREFLIGHT_CANCELLED } from "../../shared/directTask.ts";
 import { NEW_REQUEST_HINT, preflightClosedReason } from "../../shared/preflightClosed.ts";
@@ -169,10 +169,16 @@ export class PreflightService {
     return selectCarryover(this.ws, requestId);
   }
 
+  /** 以前の本文への回答（鍵 `<run>/Q1` と理由。表示に使う。input.ts の staleAnswers） */
+  staleAnswers(requestId: string) {
+    return staleAnswers(this.ws.requests.require(requestId), runInputLoader(this.ws.preflight, requestId));
+  }
+
   /** Preflight へのメモを書き足す */
   async addNote(requestId: string, body: string, actor?: string) {
-    this.ws.requests.require(requestId);
-    const note = await this.ws.notes.add(requestId, body, actor);
+    const r = this.ws.requests.require(requestId);
+    // 書いた時点の要望のタイトル・本文の識別子（後で本文が書き換えられたら、このメモは渡さない。carryover.ts）
+    const note = await this.ws.notes.add(requestId, body, actor, inputHash({ title: r.title, body: r.body }));
     this.ws.emit({ type: "changed", kind: "note", request: requestId });
     return note;
   }
@@ -477,7 +483,6 @@ export class PreflightService {
     // タスク化した後の要望は再評価しない（ディスクの最新の状態と記録から決める）
     await this.assertOpen(requestId);
     const text = normalizeInput(current);
-    const request: Request = { ...current, ...text };
     // 親子の評価対象も固定する: 子なら親の目的、親なら今の子（分割の採用・子のタスク化の直前に比べる。input.ts の compareFamily）
     const parent = current.parent ? this.ws.requests.get(current.parent) : undefined;
     const kids = hierarchyNow(this.ws).children(requestId);
@@ -485,7 +490,12 @@ export class PreflightService {
     if (current.requirementProblems?.length) {
       throw new RequirementInputError(`${requestId} の確認事項への回答のファイルの値が読めないため、Preflight を始められません。request.md を直してください: ${current.requirementProblems.join(" / ")}`);
     }
-    const requirement = requirementInputOf(current);
+    // 以前の本文への回答（元の run の後でタイトル・本文が書き換えられた回答）は渡さない（消さない。要望 261209-69y8s）
+    const stale = await staleAnswers(current, runInputLoader(this.ws.preflight, requestId));
+    const requirement = requirementInputOf(current, stale);
+    // 指示（job.request）にも request.md・input と同じ回答だけを渡す
+    const request: Request = { ...current, ...text, clarifyAnswers: currentAnswers(current, stale) };
+    if (!request.clarifyAnswers) delete request.clarifyAnswers;
     const input: PreflightInput = {
       ...text,
       ...(parent ? { parent: { id: parent.id, hash: inputHash(parent) } } : {}),
@@ -551,6 +561,8 @@ export class PreflightService {
     }
     else if (carry.previousSkipped) this.log(run, { kind: "info", text: `前回の結果は引き継ぎません（${carry.previousSkipped}）` });
     if (carry.notes.length) this.log(run, { kind: "info", text: `メモ ${carry.notes.length} 件を渡します: ${carry.notes.map((n) => n.id).join(", ")}` });
+    if (carry.staleAnswers.size) this.log(run, { kind: "info", text: `以前の本文への回答 ${carry.staleAnswers.size} 件は渡しません: ${[...carry.staleAnswers.keys()].join(", ")}` });
+    if (carry.staleNotes.length) this.log(run, { kind: "info", text: `以前の本文へのメモ ${carry.staleNotes.length} 件は渡しません: ${carry.staleNotes.map((n) => n.id).join(", ")}` });
     if (run.attachments) this.log(run, { kind: "info", text: `添付 ${run.attachments.length} 件を固定して渡します: ${run.attachments.map((a) => `${a.id}（${a.name}）`).join(", ")}` });
     for (const n of carry.invalidNotes) this.log(run, { kind: "error", text: `読めないメモを除きました: ${n.file}（${n.error}）` });
     for (const s of run.scope ?? []) if (s.status !== "ok") this.log(run, { kind: "info", text: `見ていない参照先: ${s.name}（${s.reason}）` });
@@ -879,7 +891,8 @@ export class PreflightService {
     // 親子も比べるので、読み直すときは要望の一覧ごと
     if (opts.fresh) await this.ws.requests.load();
     const request = this.ws.requests.require(requestId);
-    const base = compareInput(await runInput(run, this.ws.preflight.runDir(requestId, run.id)), request);
+    const stale = await staleAnswers(request, runInputLoader(this.ws.preflight, requestId));
+    const base = compareInput(await runInput(run, this.ws.preflight.runDir(requestId, run.id)), request, stale);
     if (base.status === "unknown") return base;
     const parent = request.parent ? this.ws.requests.get(request.parent) : undefined;
     const family = compareFamily(run.input, run.id, request, parent, hierarchyNow(this.ws).children(requestId));

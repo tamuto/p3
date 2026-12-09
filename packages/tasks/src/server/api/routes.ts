@@ -247,7 +247,7 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
     return c.json({
       request: ws.requests.get(id),
       // 確認事項への回答（shared/clarify.ts）
-      requirement: requestRequirementView(ws.requests.require(id)),
+      requirement: requestRequirementView(ws.requests.require(id), await preflight.staleAnswers(id)),
       tasks: ws.tasksOf(id).list(),
       runs: await Promise.all((await preflight.list(id)).map((r) => preflight.withInputMatch(id, r))),
       // 対応済なのに未完了のタスクがある（外部の直接編集など）
@@ -281,7 +281,7 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
     if (!q) return c.json({ error: `${b.run} に確認事項 ${b.question} はありません`, code: "requirement_invalid" }, 400);
     const input = b.answer === null ? null : { answer: b.answer, by: b.by, on: b.on };
     const r = await saveClarifyAnswer(ctx, id, b.run, q, input, { expectedRev: expectedRev(c, b), actor: actorOf(c) });
-    return c.json({ request: r.request, answer: r.answer ?? null, requirement: requestRequirementView(r.request) });
+    return c.json({ request: r.request, answer: r.answer ?? null, requirement: requestRequirementView(r.request, await preflight.staleAnswers(id)) });
   });
 
   /** 子の表示順（直下の子を全部、上から順に。CLI の request order と同じ操作） */
@@ -390,8 +390,10 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
     const id = rid(c);
     const [{ notes, invalid }, carry] = await Promise.all([ws.notes.list(id), preflight.carryover(id)]);
     const pending = new Set(carry.notes.map((n) => n.id));
+    const stale = new Set(carry.staleNotes.map((n) => n.id));
     return c.json({
-      notes: notes.map((n) => ({ ...n, pending: pending.has(n.id) })),
+      // stale: 以前の本文へのメモ（書いた後で要望のタイトル・本文が書き換えられた。渡さない）
+      notes: notes.map((n) => ({ ...n, pending: pending.has(n.id), stale: stale.has(n.id) })),
       invalid,
       previous: carry.previous?.id ?? null,
       previousSkipped: carry.previousSkipped ?? null,

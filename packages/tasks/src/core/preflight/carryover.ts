@@ -1,6 +1,6 @@
 import type { InputMatch, PreflightInput, PreflightNote, PreflightRun } from "../../shared/types.ts";
 import type { Workspace } from "../store/workspace.ts";
-import { compareInput, runInput } from "./input.ts";
+import { compareInput, inputHash, runInput, runInputLoader, staleAnswers } from "./input.ts";
 import { changedLabel } from "../../shared/preflightInput.ts";
 
 /** 次の Preflight に引き継ぐもの: 前回の結果と、その後に書き足されたメモ */
@@ -11,6 +11,13 @@ export interface Carryover {
   previousSkipped?: string;
   /** まだ渡していないメモ（古い順） */
   notes: PreflightNote[];
+  /**
+   * 以前の本文へのメモ（まだ渡していないもののうち、書いた後で要望のタイトル・本文が書き換えられたもの。渡さない・消さない）。
+   * 識別子（requestHash）の無い以前のメモは、前回の後でタイトル・本文が変わった（か確かめられない）なら、書いたのが前か後か分からないので渡さない
+   */
+  staleNotes: PreflightNote[];
+  /** 以前の本文への回答（鍵 `<run>/Q1` と理由。渡さない・消さない。input.ts の staleAnswers） */
+  staleAnswers: Map<string, string>;
   /** 読めなかったメモ（渡さない） */
   invalidNotes: { file: string; error: string }[];
   /**
@@ -43,25 +50,50 @@ export async function selectCarryover(ws: Workspace, requestId: string): Promise
     seen.add(r.id);
     for (const n of r.notes ?? []) used.add(n);
   }
+  const request = ws.requests.require(requestId);
+  const stale = await staleAnswers(request, runInputLoader(ws.preflight, requestId));
   let requestChange: Carryover["requestChange"];
   if (previous) {
     const before = await runInput(previous, ws.preflight.runDir(requestId, previous.id));
-    const match = compareInput(before, ws.requests.require(requestId));
+    const match = compareInput(before, request, stale);
     if (match.status !== "same") requestChange = { match, ...("error" in before ? {} : { before }) };
   }
-  return { previous, previousSkipped, notes: notes.filter((n) => !used.has(n.id)), invalidNotes: invalid, ...(requestChange ? { requestChange } : {}) };
+  // 前回の後でタイトル・本文が変わった（か確かめられない）
+  const textChanged = !!requestChange && (requestChange.match.status === "unknown" || !!requestChange.match.changed?.some((k) => k === "title" || k === "body"));
+  const hashNow = inputHash({ title: request.title, body: request.body });
+  const pending = notes.filter((n) => !used.has(n.id));
+  const isStale = (n: PreflightNote) => (n.requestHash ? n.requestHash !== hashNow : textChanged);
+  return {
+    previous,
+    previousSkipped,
+    notes: pending.filter((n) => !isStale(n)),
+    staleNotes: pending.filter(isStale),
+    staleAnswers: stale,
+    invalidNotes: invalid,
+    ...(requestChange ? { requestChange } : {}),
+  };
 }
 
-/** 前回の評価のあとの要望の変更。今の要望を基準にし、前回の評価・案との食い違いは確認事項にさせる（回答・メモは本文より優先: instructions.ts の decisionSection） */
-function requestChangeSection(c: NonNullable<Carryover["requestChange"]>, previousId: string): string {
+/** 渡していない以前の本文への回答・メモの件数（中身は渡さない。無ければ undefined） */
+function staleLine(c: Carryover): string | undefined {
+  const parts = [c.staleAnswers.size ? `確認事項への回答 ${c.staleAnswers.size} 件` : "", c.staleNotes.length ? `メモ ${c.staleNotes.length} 件` : ""].filter(Boolean);
+  return parts.length ? `以前の本文への${parts.join("・")}は渡していません（元の評価・メモの後で要望のタイトル・本文が書き換えられたため。今の要望を基準にしてください）。` : undefined;
+}
+
+/**
+ * 前回の評価のあとの要望の変更。今の要望を基準にし、前回の評価・案との食い違いは確認事項にさせる（回答・メモは本文より優先: instructions.ts の decisionSection）。
+ * 以前の本文への回答・メモを渡していなければ、その件数も書く（中身は書かない）
+ */
+function requestChangeSection(c: NonNullable<Carryover["requestChange"]>, previousId: string, stale: string | undefined): string {
   const quote = (s: string) => (s ? s.split("\n").map((l) => `> ${l}`).join("\n") : "> （空）");
   const head = "## 前回の評価のあとで変わった要望（評価の基準は今の要望。前回の評価・タスク案と食い違う点は確認事項に。回答・メモとの食い違いは回答・メモを優先し risks に）";
   if (c.match.status === "unknown" || !c.before) {
-    return `${head}\n前回 ${previousId} が何を評価したか確かめられません（${c.match.reason ?? "不明"}）。前回の評価は今の要望に合っていないものとして扱ってください。`;
+    return [`${head}\n前回 ${previousId} が何を評価したか確かめられません（${c.match.reason ?? "不明"}）。前回の評価は今の要望に合っていないものとして扱ってください。`, ...(stale ? [stale] : [])].join("\n\n");
   }
   const parts = [head, `前回 ${previousId} の後で、要望の${changedLabel(c.match.changed)}が書き換えられました。前回が評価した内容:`];
   if (c.match.changed?.includes("title")) parts.push(`### 前回の時点のタイトル\n${quote(c.before.title)}`);
   if (c.match.changed?.includes("body")) parts.push(`### 前回の時点の本文\n${quote(c.before.body)}`);
+  if (stale) parts.push(stale);
   return parts.join("\n\n");
 }
 
@@ -92,13 +124,17 @@ function uiCarryover(p: PreflightRun): string {
  * 引き継ぐものが無ければ undefined。
  */
 export function renderCarryover(c: Carryover): string | undefined {
-  if (!c.previous && !c.notes.length) return undefined;
+  const stale = staleLine(c);
+  if (!c.previous && !c.notes.length && !stale) return undefined;
   const out: string[] = ["# 引き継ぎ"];
   const p = c.previous;
+  // 以前の本文への回答・メモの件数は「変わった要望」の節に書く（節が無ければ別の節に）
+  const staleInChange = !!(p?.assessment && c.requestChange);
+  if (stale && !staleInChange) out.push(`## 渡していない回答・メモ\n${stale}`);
   if (p?.assessment) {
     const a = p.assessment;
     const list = (xs: string[]) => (xs.length ? xs.map((x) => `- ${x}`).join("\n") : "（なし）");
-    if (c.requestChange) out.push(requestChangeSection(c.requestChange, p.id));
+    if (c.requestChange) out.push(requestChangeSection(c.requestChange, p.id, stale));
     out.push(
       `## 前回の評価（${p.id}）`,
       `判定: ${a.verdict} / 妥当性 ${a.validity.score} / 実現可能性 ${a.feasibility.score}`,

@@ -110,11 +110,15 @@ export async function preflightCommand(cmd: string, env: CommandEnv): Promise<nu
       const { notes, invalid } = await ctx.ws.notes.list(rid);
       const carry = await ctx.preflight.carryover(rid);
       const pending = new Set(carry.notes.map((n) => n.id));
-      const items = notes.map((n) => ({ ...n, pending: pending.has(n.id) }));
+      const stale = new Set(carry.staleNotes.map((n) => n.id));
+      // stale: 以前の本文へのメモ（書いた後で要望のタイトル・本文が書き換えられた。渡さない）
+      const items = notes.map((n) => ({ ...n, pending: pending.has(n.id), stale: stale.has(n.id) }));
       return out.result({ notes: items, invalid, previous: carry.previous?.id ?? null, previousSkipped: carry.previousSkipped ?? null }, () =>
         [
-          `次の Preflight: ${carry.previous ? `前回 ${carry.previous.id} を引き継ぐ` : carry.previousSkipped ? `前回を引き継がない（${carry.previousSkipped}）` : "前回なし"}・メモ ${carry.notes.length} 件を渡す`,
-          ...items.map((n) => `\n${n.pending ? "[未]" : "[済]"} ${n.id}  ${n.createdBy ?? ""}  ${n.createdAt.slice(0, 16).replace("T", " ")}\n${indent(n.body)}`),
+          `次の Preflight: ${carry.previous ? `前回 ${carry.previous.id} を引き継ぐ` : carry.previousSkipped ? `前回を引き継がない（${carry.previousSkipped}）` : "前回なし"}・メモ ${carry.notes.length} 件を渡す${
+            stale.size ? `（以前の本文へのメモ ${stale.size} 件は渡さない）` : ""
+          }`,
+          ...items.map((n) => `\n${n.stale ? "[以前の本文へのメモ・渡さない]" : n.pending ? "[未]" : "[済]"} ${n.id}  ${n.createdBy ?? ""}  ${n.createdAt.slice(0, 16).replace("T", " ")}\n${indent(n.body)}`),
           ...invalid.map((i) => `\n[読めない] ${i.file}: ${i.error}`),
         ].join("\n"),
       );

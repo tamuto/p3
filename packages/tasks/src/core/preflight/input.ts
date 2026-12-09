@@ -3,7 +3,15 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { InputField, InputMatch, PreflightInput, PreflightRun, Request } from "../../shared/types.ts";
 import { changedLabel, normalizeInput } from "../../shared/preflightInput.ts";
-import { readRequirementInput, renderRequirement, requirementInputKey, requirementInputOf, type RequirementInput } from "../../features/requirements/shared/clarify.ts";
+import {
+  answerKey,
+  readRequirementInput,
+  renderRequirement,
+  requirementInputKey,
+  requirementInputOf,
+  type RequirementInput,
+  type StaleAnswers,
+} from "../../features/requirements/shared/clarify.ts";
 
 export { normalizeInput };
 
@@ -12,7 +20,8 @@ export { normalizeInput };
  *
  * 比べるのは保存されたタイトルと本文そのもの（rev や lastPreflight では比べない。Preflight 自身の状態の更新や、
  * タグ・期限・ステータスだけの変更では古い評価にしない）。本文を元に戻せば一致に戻る。
- * 確認事項への回答（shared/clarify.ts）も評価対象に入れる。以前の run（記録なし）は、今の要望にも回答が無ければ同じとみなし、
+ * 確認事項への回答（shared/clarify.ts）も評価対象に入れる。ただし元の run の後でタイトル・本文が書き換えられた回答（以前の本文への回答。staleAnswers）は
+ * 渡さず、比べもしない。以前の run（記録なし）は、今の要望にも回答が無ければ同じとみなし、
  * あれば変わったとみなす。以前の run に固定した要求の根拠（sources）と、回答の出典・根拠・対応する記録は比べない（読まない）。
  */
 
@@ -79,13 +88,57 @@ export function compareFamily(saved: PreflightInput | undefined, runId: string, 
   return out;
 }
 
-export function compareInput(saved: PreflightInput | { error: string }, current: Pick<Request, "title" | "body" | "clarifyAnswers" | "requirementProblems">): InputMatch {
+/** stale: 以前の本文への回答（今の要望の側から除いて比べる。staleAnswers） */
+export function compareInput(saved: PreflightInput | { error: string }, current: Pick<Request, "title" | "body" | "clarifyAnswers" | "requirementProblems">, stale?: StaleAnswers): InputMatch {
   if ("error" in saved) return { status: "unknown", reason: saved.error };
   const now = normalizeInput(current);
   const changed: InputField[] = (["title", "body"] as const).filter((k) => saved[k] !== now[k]);
   // 今の要望の回答が読めなければ、同じとはみなさない
-  if (current.requirementProblems?.length || requirementInputKey(saved.requirement) !== requirementInputKey(requirementInputOf(current))) changed.push("requirement");
+  if (current.requirementProblems?.length || requirementInputKey(saved.requirement) !== requirementInputKey(requirementInputOf(current, stale))) changed.push("requirement");
   return changed.length ? { status: "changed", changed } : { status: "same" };
+}
+
+/** run の評価対象を読む（run が無い・読めなければ理由） */
+export type RunInputLoader = (runId: string) => Promise<PreflightInput | { error: string }>;
+
+/** 要望の run の評価対象を読む（同じ run は1回だけ読む） */
+export function runInputLoader(
+  store: { get(requestId: string, runId: string): Promise<PreflightRun | undefined>; runDir(requestId: string, runId: string): string },
+  requestId: string,
+): RunInputLoader {
+  const cache = new Map<string, Promise<PreflightInput | { error: string }>>();
+  return (runId) => {
+    let p = cache.get(runId);
+    if (!p) {
+      p = (async () => {
+        if (!/^PF-[\w-]+$/.test(runId)) return { error: `${runId} は run の ID の形ではありません` };
+        const run = await store.get(requestId, runId);
+        if (!run) return { error: `${runId} が見つからないか読めません` };
+        return runInput(run, store.runDir(requestId, runId));
+      })();
+      cache.set(runId, p);
+    }
+    return p;
+  };
+}
+
+/**
+ * 以前の本文への回答（鍵 `<run>/Q1` と理由）。回答ごとに元の run が評価したタイトル・本文と今の要望を比べ、違う・確かめられないものを返す
+ * （迷ったら渡さない）。回答と親子は比べない。要望 261209-69y8s
+ */
+export async function staleAnswers(request: Pick<Request, "title" | "body" | "clarifyAnswers">, load: RunInputLoader): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const now = normalizeInput(request);
+  for (const a of request.clarifyAnswers ?? []) {
+    const before = await load(a.run);
+    if ("error" in before) {
+      out.set(answerKey(a), `${a.run} が何を評価したか確かめられません（${before.error}）`);
+      continue;
+    }
+    const changed = (["title", "body"] as const).filter((k) => before[k] !== now[k]);
+    if (changed.length) out.set(answerKey(a), `${a.run} の評価のあとで要望の${changedLabel(changed)}が書き換えられました`);
+  }
+  return out;
 }
 
 /** 評価対象が今の要望と違う（か分からない）run からタスク化しようとした */
