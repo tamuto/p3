@@ -58,8 +58,9 @@ export interface ClarifyAnswer {
   recordedBy?: string;
 }
 
-export type AnswerState = "answered" | "unanswered";
-export const ANSWER_STATE_LABEL: Record<AnswerState, string> = { answered: "回答済み", unanswered: "未回答" };
+/** stale: 以前の本文への回答（元の run の後でタイトル・本文が書き換えられた。Preflight に渡さない。StaleAnswers） */
+export type AnswerState = "answered" | "unanswered" | "stale";
+export const ANSWER_STATE_LABEL: Record<AnswerState, string> = { answered: "回答済み", unanswered: "未回答", stale: "以前の本文への回答（Preflight に渡しません）" };
 
 /** 要望の持ち物（Request の一部） */
 export interface RequirementState {
@@ -137,12 +138,31 @@ export function readRequirement(d: Record<string, unknown>): RequirementState {
   return { ...(answers.length ? { clarifyAnswers: answers } : {}), ...(problems.length ? { requirementProblems: problems } : {}) };
 }
 
-/** 確認事項ごとの回答の状態（未回答を含む）。run の確認事項の順 */
-export function clarificationStates(runId: string, clarifications: readonly Clarification[], answers: readonly ClarifyAnswer[] | undefined): { clarification: Clarification; state: AnswerState; answer?: ClarifyAnswer }[] {
+/** 回答の状態（stale にあれば以前の本文への回答） */
+const answerState = (a: ClarifyAnswer | undefined, stale: StaleAnswers | undefined): AnswerState => (!a ? "unanswered" : stale?.has(answerKey(a)) ? "stale" : "answered");
+
+/** 確認事項ごとの回答の状態（未回答を含む）。run の確認事項の順。staleReason: 以前の本文への回答の理由 */
+export function clarificationStates(
+  runId: string,
+  clarifications: readonly Clarification[],
+  answers: readonly ClarifyAnswer[] | undefined,
+  stale?: StaleAnswers,
+): { clarification: Clarification; state: AnswerState; answer?: ClarifyAnswer; staleReason?: string }[] {
   return clarifications.map((q) => {
     const a = (answers ?? []).find((x) => x.run === runId && x.question === q.id);
-    return { clarification: q, state: a ? "answered" : "unanswered", ...(a ? { answer: a } : {}) };
+    const reason = a ? stale?.get(answerKey(a)) : undefined;
+    return { clarification: q, state: answerState(a, stale), ...(a ? { answer: a } : {}), ...(reason ? { staleReason: reason } : {}) };
   });
+}
+
+/**
+ * run の確認事項への回答が以前の本文への回答か（画面: run の評価対象と今の要望の比較から決める。サーバーの StaleAnswers と同じ規則:
+ * タイトル・本文が変わった・確かめられない）。理由が無ければ undefined
+ */
+export function runAnswersStale(runId: string, m: { status: "same" | "changed" | "unknown"; changed?: readonly string[]; reason?: string } | undefined): string | undefined {
+  if (!m) return undefined;
+  if (m.status === "unknown") return `${runId} が何を評価したか確かめられません（${m.reason ?? "不明"}）`;
+  return m.changed?.some((k) => k === "title" || k === "body") ? `${runId} の評価のあとで要望の本文かタイトルが書き換えられました` : undefined;
 }
 
 // --- 変える --------------------------------------------------------------------
@@ -276,10 +296,18 @@ export function renderRequirement(x: RequirementInput | undefined): string {
 
 /** 要望の回答（CLI・API・画面で同じ。保存した回答は回答済み） */
 export interface RequestRequirementView {
-  answers: (ClarifyAnswer & { state: AnswerState })[];
+  /** state: 回答済み（Preflight に渡す）か以前の本文への回答（渡さない。staleReason に理由） */
+  answers: (ClarifyAnswer & { state: AnswerState; staleReason?: string })[];
   problems: string[];
 }
 
-export function requestRequirementView(r: RequirementState): RequestRequirementView {
-  return { answers: (r.clarifyAnswers ?? []).map((a) => ({ ...a, state: "answered" as const })), problems: r.requirementProblems ?? [] };
+/** stale: 以前の本文への回答（無ければ全部を回答済みとして見せる） */
+export function requestRequirementView(r: RequirementState, stale?: StaleAnswers): RequestRequirementView {
+  return {
+    answers: (r.clarifyAnswers ?? []).map((a) => {
+      const reason = stale?.get(answerKey(a));
+      return { ...a, state: answerState(a, stale), ...(reason ? { staleReason: reason } : {}) };
+    }),
+    problems: r.requirementProblems ?? [],
+  };
 }

@@ -1,6 +1,6 @@
 // 確認事項への回答の画面: clarify の確認事項のカード（確認先・質問・対象・必要な根拠・判断への影響・元の run と ID）、回答（回答・回答した
 // 役割・日）の保存と回答済みの表示、入力中は評価を始めないこと、古い評価の案内と明示の再評価、以前の文の確認事項とメモ欄への案内、
-// 幅 375 / 1280 ではみ出さないこととキーボードでの到達を確かめる。状態は CLI で用意する。
+// 幅 375 / 1280 ではみ出さないこととキーボードでの到達、本文を書き換えた後の以前の本文への回答・メモの印を確かめる。状態は CLI で用意する。
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { pageOverflow, reachable } from "./layout.ts";
 import { openScenario, until, type Scenario } from "./scenario.ts";
@@ -75,5 +75,24 @@ describe.skipIf(!inject("chromium").available)("確認事項への回答", () =>
         p,
       );
     }
+  });
+
+  it("本文を書き換えると、以前の本文への回答とメモに「渡しません」の印が付く（回答とメモは残る）", async () => {
+    const { page, step } = s;
+    await step("メモを書いてから本文を書き換える", async () => {
+      await s.env.p3(["preflight", ids.clarify, "--note", "前の本文へのメモ", "--note-only"]);
+      await s.env.p3(["request", "set", ids.clarify, "--body", "-"], "書き直した本文\n");
+    });
+    await step("確認事項のカードとメモ欄で、以前の本文への回答・メモと分かる", async () => {
+      await page.goto(`/requests/${ids.clarify}`);
+      const card = page.getByRole("region", { name: "確認事項と回答" }).getByTestId("clarification-Q1");
+      await until.visible(card.getByText("以前の本文への回答（Preflight に渡しません）", { exact: true }));
+      await until.visible(card.getByText("完了条件は、月末の締めで請求書が出ること"));
+      await until.visible(card.getByText(/この回答は Preflight に渡しません/));
+      await until.visible(page.getByText("以前の本文へのメモ（渡しません）", { exact: true }));
+      await until.visible(page.getByText("前の本文へのメモ", { exact: true }));
+      const r = JSON.parse(await s.env.p3(["clarify", ids.clarify, "--json"])) as { items: { state: string }[] };
+      expect(r.items.map((i) => i.state)).toEqual(["stale"]);
+    });
   });
 });

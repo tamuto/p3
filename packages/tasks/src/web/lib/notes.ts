@@ -4,12 +4,13 @@ import { ApiError, type NotesInfo, type api as Api } from "./api.ts";
 /** 次の Preflight が何を引き継ぐか（実行する前に見せる） */
 export function nextRunLabel(info: Pick<NotesInfo, "notes" | "previous" | "previousSkipped">): string {
   const pending = info.notes.filter((n) => n.pending).length;
+  const stale = info.notes.filter((n) => n.stale).length;
   const prev = info.previous
     ? `前回 ${info.previous} の結果を引き継ぎます`
     : info.previousSkipped
       ? `前回の結果は引き継ぎません（${info.previousSkipped}）`
       : "最初の評価です";
-  return `次の Preflight: ${prev}。メモ ${pending} 件を渡します。`;
+  return `次の Preflight: ${prev}。メモ ${pending} 件を渡します${stale ? `（以前の本文へのメモ ${stale} 件は渡しません）` : ""}。`;
 }
 
 export type SubmitResult =

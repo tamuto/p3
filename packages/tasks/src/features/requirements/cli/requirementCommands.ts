@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
-import { ANSWER_STATE_LABEL, clarificationStates, RequirementInputError, type AnswerInput, type Clarification } from "../shared/clarify.ts";
+import { ANSWER_STATE_LABEL, answerKey, clarificationStates, RequirementInputError, type AnswerInput, type Clarification } from "../shared/clarify.ts";
 import { resolveRequestId } from "../../../core/ops.ts";
 import { saveClarifyAnswer } from "../../../core/requestOps.ts";
 import { pickRun } from "../../../cli/preflightCommands.ts";
@@ -52,7 +52,7 @@ async function clarifyCommand(env: CommandEnv): Promise<number> {
   if (args.length > 1) throw new UsageError("使い方: p3 clarify [<要望>] [--run <run>]");
   const { rid, run, clarifications } = await runClarifications(env, args[0]);
   const r = ctx.ws.requests.require(rid);
-  const items = clarificationStates(run.id, clarifications, r.clarifyAnswers);
+  const items = clarificationStates(run.id, clarifications, r.clarifyAnswers, await ctx.preflight.staleAnswers(rid));
   const questions = run.assessment?.questions ?? [];
   const problems = run.assessment?.clarificationProblems ?? [];
   return out.result({ request: rid, run: run.id, verdict: run.assessment?.verdict ?? null, items, questions, problems }, () => {
@@ -67,6 +67,7 @@ async function clarifyCommand(env: CommandEnv): Promise<number> {
         ...(q.needed ? [`      必要な根拠: ${q.needed}`] : []),
         ...(q.impact ? [`      判断への影響: ${q.impact}`] : []),
         ...(i.answer ? [`      回答${i.answer.by || i.answer.on ? `（${[i.answer.by, i.answer.on].filter(Boolean).join("・")}）` : ""}: ${i.answer.answer.split("\n").join("\n            ")}`] : []),
+        ...(i.staleReason ? [`      ※ ${i.staleReason}。この回答は Preflight に渡しません`] : []),
       );
     }
     if (questions.length) lines.push("確認事項（文）:", ...questions.map((x) => `  - ${x}`));
@@ -106,8 +107,14 @@ async function answerCommand(env: CommandEnv): Promise<number> {
   }
   try {
     const r = await saveClarifyAnswer(ctx, rid, run.id, q, input, { expectedRev, actor });
-    return out.result({ request: rid, rev: r.request.rev, run: run.id, question: q.id, answer: r.answer ?? null }, () =>
-      [`回答を要望に残しました: ${rid} ${run.id}/${q.id}（rev ${r.request.rev}）`, `今の内容で評価し直すなら: p3 preflight ${rid}`].join("\n"),
+    // 以前の本文への回答なら、保存しても Preflight に渡らないことを伝える
+    const stale = (await ctx.preflight.staleAnswers(rid)).get(answerKey({ run: run.id, question: q.id })) ?? null;
+    return out.result({ request: rid, rev: r.request.rev, run: run.id, question: q.id, answer: r.answer ?? null, stale }, () =>
+      [
+        `回答を要望に残しました: ${rid} ${run.id}/${q.id}（rev ${r.request.rev}）`,
+        ...(stale ? [`※ ${stale}。この回答は以前の本文への回答として、Preflight に渡しません`] : []),
+        `今の内容で評価し直すなら: p3 preflight ${rid}`,
+      ].join("\n"),
     );
   } catch (e) {
     if (e instanceof RequirementInputError) throw new UsageError(e.message);

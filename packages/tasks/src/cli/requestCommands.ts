@@ -16,6 +16,7 @@ import { briefRequest, formatBriefRequest, formatFamily } from "./showView.ts";
 
 import { UsageError } from "@infodb/p3-shared/node/usage.ts";
 import { tagsFrom } from "../shared/tags.ts";
+import { requestRequirementView } from "../features/requirements/shared/clarify.ts";
 import { findMilestone, MILESTONE_VERSION, milestoneIdFor, milestoneLabel, sortMilestones } from "../shared/milestoneOrder.ts";
 import { newRequestId } from "@infodb/p3-shared/node/fsutil.ts";
 import { parse, splitPair, list, date, readBody, readAttachFiles } from "./args.ts";
@@ -91,20 +92,24 @@ export async function requestCommand(
       const rid = requestArg(rest[0]);
       const r = ctx.ws.requests.require(rid);
       const family = await hierarchyView(ctx.ws, rid);
+      // 以前の本文への回答（Preflight に渡さない）を分けて見せる
+      const stale = await ctx.preflight.staleAnswers(rid);
       if (o.brief) {
-        const view = { ...briefRequest(ctx, r, resolvedIssue(ctx.ws, r)), ...family };
+        const view = { ...briefRequest(ctx, r, resolvedIssue(ctx.ws, r), stale), ...family };
         return out.result(view, () => formatBriefRequest(view));
       }
       const file = relative(process.cwd(), ctx.ws.requests.path(rid));
       const issue = resolvedIssue(ctx.ws, r);
       const branches = requestWorkstreams(r);
       const multi = ctx.ws.project.repos.length > 0;
-      return out.result({ item: r, workstreams: branches, tasks: ctx.ws.tasksOf(rid).list(), file, ...family, ...(issue ? { issue } : {}) }, () => {
+      const req = requestRequirementView(r, stale);
+      const requirement = req.answers.length || req.problems.length ? { requirement: req } : {};
+      return out.result({ item: r, workstreams: branches, tasks: ctx.ws.tasksOf(rid).list(), file, ...family, ...requirement, ...(issue ? { issue } : {}) }, () => {
         const tasks = ctx.ws.tasksOf(rid).list();
         return [
           issue ? `※ ${issue}\n` : "",
           ...family.hierarchyIssues.map((i) => `※ ${i.message}\n`),
-          formatEntity(ctx, r, file),
+          formatEntity(ctx, r, file, stale),
           ...formatFamily(family),
           ...(Object.keys(branches).length
             ? ["", "ブランチ（作業先のリポジトリごと）:", ...Object.entries(branches).map(([name, w]) => `  ${name}  ${w.branch}`)]

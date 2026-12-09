@@ -169,6 +169,11 @@ export class PreflightService {
     return selectCarryover(this.ws, requestId);
   }
 
+  /** 以前の本文への回答（鍵 `<run>/Q1` と理由。表示に使う。input.ts の staleAnswers） */
+  staleAnswers(requestId: string) {
+    return staleAnswers(this.ws.requests.require(requestId), runInputLoader(this.ws.preflight, requestId));
+  }
+
   /** Preflight へのメモを書き足す */
   async addNote(requestId: string, body: string, actor?: string) {
     const r = this.ws.requests.require(requestId);

@@ -187,8 +187,8 @@ export type WithWarnings<T> = T & { warnings?: { code: string; target: string; f
 
 /** メモの一覧と、次の Preflight が引き継ぐもの */
 export interface NotesInfo {
-  /** pending: まだ渡していない（次の Preflight に渡す） */
-  notes: (PreflightNote & { pending: boolean })[];
+  /** pending: まだ渡していない（次の Preflight に渡す）/ stale: 以前の本文へのメモ（書いた後で本文が書き換えられた。渡さない） */
+  notes: (PreflightNote & { pending: boolean; stale?: boolean })[];
   invalid: { file: string; error: string }[];
   /** 次の Preflight が引き継ぐ前回の run */
   previous: string | null;

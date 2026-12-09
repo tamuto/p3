@@ -1,12 +1,16 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { selectCarryover } from "../packages/tasks/src/core/preflight/carryover.ts";
 import type { PreflightEngine, PreflightJob } from "../packages/tasks/src/core/preflight/engine.ts";
 import { MockEngine } from "../packages/tasks/src/core/preflight/mockEngine.ts";
 import { saveClarifyAnswer, updateRequest } from "../packages/tasks/src/core/requestOps.ts";
-import { makeRepo, newRequest, openTestProject } from "./helpers.ts";
+import { apiRoutes } from "../packages/tasks/src/server/api/routes.ts";
+import { nextRunLabel } from "../packages/tasks/src/web/lib/notes.ts";
+import { makeRepo, newRequest, openTestProject, tempDir } from "./helpers.ts";
 
 /**
  * 要望の本文を書き換えたら、以前の本文への確認事項の回答とメモを Preflight に渡さない（消さない）。要望 261209-69y8s
@@ -122,5 +126,58 @@ describe("以前の本文へのメモ", () => {
     const c = await selectCarryover(ctx.ws, rid);
     expect(c.notes).toEqual([]);
     expect(c.staleNotes.map((n) => n.id)).toEqual([legacy]);
+  });
+});
+
+const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+function p3(dataDir: string, args: string[], input?: string) {
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("P3_"))), XDG_CONFIG_HOME: tempDir("p3-config-"), P3_ACTOR: "ai:test" };
+  const r = spawnSync(process.execPath, [BIN, "--dir", dataDir, ...args], { encoding: "utf8", env, input, cwd: dataDir });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+}
+
+describe("以前の本文への回答・メモの表示", () => {
+  it("CLI: show・request show --brief・clarify・answer・notes で、以前の本文への回答・メモを分けて見せる", async () => {
+    const { ctx, rid, dataDir, answered, rewrite } = await setup();
+    const r1 = await answered();
+    const label = "以前の本文への回答（Preflight に渡しません）";
+    expect(JSON.parse(p3(dataDir, ["clarify", rid, "--json"]).out).items[0].state).toBe("answered");
+    await ctx.preflight.addNote(rid, "前の本文へのメモ", "human:a");
+    await rewrite("書き直した本文");
+
+    const clarify = JSON.parse(p3(dataDir, ["clarify", rid, "--json"]).out);
+    expect(clarify.items[0]).toMatchObject({ state: "stale", staleReason: expect.stringContaining("書き換えられました"), answer: { answer: "前の本文では A にする" } });
+    expect(p3(dataDir, ["clarify", rid]).out).toContain(`[${label}]`);
+    expect(p3(dataDir, ["show", rid]).out).toContain(`${r1.id}/Q1  [${label}]`);
+    const full = JSON.parse(p3(dataDir, ["request", "show", rid, "--json"]).out);
+    expect(full.requirement.answers).toMatchObject([{ question: "Q1", state: "stale" }]);
+    expect(JSON.parse(p3(dataDir, ["request", "show", rid, "--brief", "--json"]).out).requirement.answers).toMatchObject([{ state: "stale" }]);
+
+    const an = p3(dataDir, ["answer", rid, "Q1", "--body", "答え直した", "--run", r1.id, "--json"]);
+    expect(an.code, an.err).toBe(0);
+    expect(JSON.parse(an.out).stale).toContain("書き換えられました");
+    expect(p3(dataDir, ["answer", rid, "Q1", "--body", "もう一度", "--run", r1.id]).out).toContain("Preflight に渡しません");
+
+    const notes = JSON.parse(p3(dataDir, ["notes", rid, "--json"]).out);
+    expect(notes.notes).toMatchObject([{ body: "前の本文へのメモ", pending: false, stale: true }]);
+    const text = p3(dataDir, ["notes", rid]).out;
+    expect(text).toContain("メモ 0 件を渡す（以前の本文へのメモ 1 件は渡さない）");
+    expect(text).toContain("[以前の本文へのメモ・渡さない]");
+  });
+
+  it("API: 要望詳細・回答の保存・メモの一覧で、以前の本文への回答・メモを別の状態で返す。画面の件数の文は渡すメモだけを数える", async () => {
+    const { ctx, rid, answered, rewrite } = await setup();
+    const app = apiRoutes(ctx);
+    const send = (method: string, path: string, body?: unknown) => app.request(path, { method, headers: { "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const r1 = await answered();
+    await ctx.preflight.addNote(rid, "前の本文へのメモ", "human:a");
+    await rewrite("書き直した本文");
+    const got = (await (await send("GET", `/requests/${rid}`)).json()) as { requirement: { answers: { state: string; staleReason?: string }[] } };
+    expect(got.requirement.answers).toMatchObject([{ state: "stale", staleReason: expect.stringContaining(r1.id) }]);
+    const saved = (await (await send("POST", `/requests/${rid}/answers`, { run: r1.id, question: "Q1", answer: "答え直した" })).json()) as { requirement: { answers: { state: string }[] } };
+    expect(saved.requirement.answers.map((a) => a.state)).toEqual(["stale"]);
+    const info = (await (await send("GET", `/requests/${rid}/notes`)).json()) as Parameters<typeof nextRunLabel>[0];
+    expect(info.notes).toMatchObject([{ pending: false, stale: true }]);
+    expect(nextRunLabel(info)).toContain("メモ 0 件を渡します（以前の本文へのメモ 1 件は渡しません）");
   });
 });
