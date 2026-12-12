@@ -141,6 +141,47 @@ export async function staleAnswers(request: Pick<Request, "title" | "body" | "cl
   return out;
 }
 
+/**
+ * 要望の保存で新たに渡さなくなった回答（鍵 `<run>/Q1` と理由）。保存の前は渡していて、保存の後は渡さない組だけ（前から渡していない回答は数えない）。
+ * 回答が無い・タイトルと本文が変わらない保存では run を読まない。要望 261212-h19x1
+ */
+export async function newlyStaleAnswers(
+  before: Pick<Request, "title" | "body" | "clarifyAnswers">,
+  after: Pick<Request, "title" | "body" | "clarifyAnswers">,
+  load: RunInputLoader,
+): Promise<Map<string, string>> {
+  if (!after.clarifyAnswers?.length) return new Map();
+  const b = normalizeInput(before);
+  const a = normalizeInput(after);
+  if (b.title === a.title && b.body === a.body) return new Map();
+  const [was, now] = await Promise.all([staleAnswers(before, load), staleAnswers(after, load)]);
+  return new Map([...now].filter(([k]) => !was.has(k)));
+}
+
+/** 要望の保存で回答を渡さなくなったことの警告（保存の応答の warnings に入れる。回答の本文は入れない） */
+export interface AnswersStaleWarning {
+  code: "answers_stale";
+  /** 保存した要望 */
+  target: string;
+  /** 渡さなくなった回答（`<run>/Q1`） */
+  answers: string[];
+  message: string;
+}
+
+export function answersStaleWarning(requestId: string, stale: ReadonlyMap<string, string>): AnswersStaleWarning | undefined {
+  if (!stale.size) return undefined;
+  const answers = [...stale.keys()];
+  const reasons = [...new Set(stale.values())];
+  return {
+    code: "answers_stale",
+    target: requestId,
+    answers,
+    message:
+      `${requestId} の確認事項への回答 ${answers.length} 件（${answers.join("、")}）を、次の Preflight に渡さなくなりました（${reasons.join(" / ")}）。` +
+      "回答で決めたことは本文に書いてください。同じ確認事項に回答し直しても渡りません（回答の記録は消えずに残ります）",
+  };
+}
+
 /** 評価対象が今の要望と違う（か分からない）run からタスク化しようとした */
 export class StaleInputError extends Error {
   readonly code = "stale_input";

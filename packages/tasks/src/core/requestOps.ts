@@ -10,6 +10,7 @@ import { appendRework, reworkOf, REWORK_SKIPPED } from "../features/records/shar
 import type { P3Context } from "./context.ts";
 import { withArchiveCheck, withChildOrder, withNewChild, withParentChange } from "./hierarchy.ts";
 import { type AncestorWarning, checkStatusChange, reopenAncestors, reopenIfNeeded } from "./requestStatus.ts";
+import { answersStaleWarning, newlyStaleAnswers, runInputLoader, type AnswersStaleWarning } from "./preflight/input.ts";
 import { checkRepoTarget, ensureWorkstreams } from "./workTargets.ts";
 import { observeRequest, observeTask, observeWorkStart } from "./systemObservations.ts";
 import { applyEvidenceFileOps, type EvidenceFileOp } from "../features/requirements/shared/evidenceFiles.ts";
@@ -60,7 +61,7 @@ export function qualityOpsFor(ctx: P3Context, repo: string | null): AcceptanceOp
 class NoChange extends Error {}
 
 /** 要望を作った・変えた結果に添える、祖先を戻した結果（無ければ何も足さない） */
-export type RequestResult = Request & { reopenedAncestors?: string[]; warnings?: AncestorWarning[]; observationSkipped?: string[] };
+export type RequestResult = Request & { reopenedAncestors?: string[]; warnings?: (AncestorWarning | AnswersStaleWarning)[]; observationSkipped?: string[] };
 
 function changed(ctx: P3Context, kind: "task" | "request", request: string, ref?: string) {
   ctx.ws.emit({ type: "changed", kind, request, ref });
@@ -296,16 +297,22 @@ export async function updateRequest(ctx: P3Context, rid: string, input: Partial<
     const observationSkipped = before ? await observeRequest(ctx, before, r, opts.actor) : [];
     return observationSkipped.length ? { ...r, observationSkipped } : r;
   };
+  // タイトル・本文の書き換えで、確認事項への回答を新たに Preflight に渡さなくなったら知らせる（祖先の警告と並べる。要望 261212-h19x1）
+  const answers = async (r: RequestResult): Promise<RequestResult> => {
+    if (!before || !("title" in patch || "body" in patch)) return r;
+    const w = answersStaleWarning(r.id, await newlyStaleAnswers(before, r, runInputLoader(ctx.ws.preflight, r.id)));
+    return w ? { ...r, warnings: [...(r.warnings ?? []), w] } : r;
+  };
   if (!("parent" in patch)) {
     const r = await write();
     changed(ctx, "request", r.id);
-    return after(await skipped(r));
+    return answers(await after(await skipped(r)));
   }
   const { result: r, previous } = await withParentChange(ctx.ws, rid, patch.parent, write);
   changed(ctx, "request", r.id);
   // 前と今の親の子の一覧も変わる
   for (const p of new Set([previous, r.parent])) if (p && p !== r.id) changed(ctx, "request", p);
-  return after(await skipped(r));
+  return answers(await after(await skipped(r)));
 }
 
 /** 要望の回答が読めないときは変えない */

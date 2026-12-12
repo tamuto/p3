@@ -43,6 +43,17 @@ p3 drafts k7m3x
 p3 preflight k7m3x --note "対象は CLI だけ。画面は要らない"
 ```
 
+確認事項（Q1, Q2 …）には、回答を残してから評価し直します。
+
+```bash
+p3 clarify k7m3x
+p3 answer k7m3x Q1 --body "月末に締める"
+p3 preflight k7m3x
+```
+
+回答した後に要望の本文やタイトルを書き換えると、その回答は次の Preflight に渡りません。保存したときに「回答 n 件を、次の Preflight に渡さなくなりました」と警告が出ます（`p3 request set` でも画面でも）。
+警告が出たら、回答で決めたことを本文に書いてから評価し直します。
+
 ## 3. 案を選んでタスクにする
 
 ```bash

@@ -4,6 +4,7 @@ import { REQUEST_STATUSES, type RequestStatus, type Request } from "../../../sha
 import { REQUEST_STATUS_LABEL } from "../RequestStatus.tsx";
 import { Alert, Button, buttonCls, Field, inputCls } from "@infodb/p3-shared/web/ui.tsx";
 import { api, failureOf } from "../../lib/api.ts";
+import { warningText } from "../../lib/warnings.ts";
 import { type AppCtx } from "../../lib/appCtx.ts";
 import { type RequestData } from "../../lib/requestData.tsx";
 import { TagInput } from "../TagInput.tsx";
@@ -24,6 +25,8 @@ export function RequestMeta({ ctx, data, drafts }: { ctx: AppCtx; data: RequestD
   /** タグの入力欄の、まだ足していない文字（取り直しても残す） */
   const [tagText, setTagText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  /** 保存できたときの警告（タイトルの書き換えで回答を Preflight に渡さなくなったなど） */
+  const [warning, setWarning] = useState<string | null>(null);
 
   async function save(
     patch: { title?: string; status?: RequestStatus; due?: string | null; milestone?: string | null; tags?: string[] },
@@ -36,10 +39,12 @@ export function RequestMeta({ ctx, data, drafts }: { ctx: AppCtx; data: RequestD
     try {
       const saved = await api.patchRequest(request.id, { ...patch, rev });
       setError(null);
+      setWarning(warningText(saved) || null);
       data.reload();
       ctx.reload();
       return saved;
     } catch (e) {
+      setWarning(null);
       if (failureOf(e) === "rev_conflict") {
         setError("競合: 他で更新されています。入力は残してあります（最新を見るには「入力を捨てて最新にする」）");
         data.reload();
@@ -134,6 +139,11 @@ export function RequestMeta({ ctx, data, drafts }: { ctx: AppCtx; data: RequestD
         </Alert>
       )}
       {request.status === "resolved" && !data.issue && <Alert tone="info" live="off">作業は全部終わっています。成果物を確かめたら、ステータスを「完了済」にしてください。</Alert>}
+      {warning && (
+        <Alert tone="warn" live="status">
+          {warning}
+        </Alert>
+      )}
       {error && <Alert live="off">{error}</Alert>}
     </section>
   );

@@ -74,6 +74,15 @@ export async function selectCarryover(ws: Workspace, requestId: string): Promise
   };
 }
 
+/**
+ * 前回の確認事項の見出しの注記。前回の run への回答を渡していなければ、そのことと理由を書く（回答の本文は書かない）。
+ * 渡している・回答が無いときは、回答の置き場所を書く。要望 261212-h19x1
+ */
+function clarificationsNote(c: Carryover, runId: string): string {
+  const reasons = [...new Set([...c.staleAnswers].filter(([k]) => k.startsWith(`${runId}/`)).map(([, why]) => why))];
+  return reasons.length ? `この評価への回答は渡していません: ${reasons.join(" / ")}。今の要望を基準にしてください` : "回答は要望の「確認事項への回答」に元の組のまま載せています";
+}
+
 /** 渡していない以前の本文への回答・メモの件数（中身は渡さない。無ければ undefined） */
 function staleLine(c: Carryover): string | undefined {
   const parts = [c.staleAnswers.size ? `確認事項への回答 ${c.staleAnswers.size} 件` : "", c.staleNotes.length ? `メモ ${c.staleNotes.length} 件` : ""].filter(Boolean);
@@ -142,7 +151,7 @@ export function renderCarryover(c: Carryover): string | undefined {
       `### 確認事項\n${list(a.questions)}`,
       ...(a.clarifications?.length
         ? [
-            `### 構造化した確認事項（回答は要望の「確認事項への回答」に元の組のまま載せています）\n${list(
+            `### 構造化した確認事項（${clarificationsNote(c, p.id)}）\n${list(
               a.clarifications.map((q) => `${p.id}/${q.id}: ${q.question}（確認先: ${q.ask} / 対象: ${q.target}${q.needed ? ` / 必要な根拠: ${q.needed}` : ""}）`),
             )}`,
           ]
