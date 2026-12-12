@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -93,6 +93,59 @@ describe("以前の本文への確認事項の回答", () => {
     await saveClarifyAnswer(ctx, rid, r1.id, r1.assessment!.clarifications![0], { answer: "答え直した" });
     expect((await ctx.preflight.inputMatch(rid, r2, { fresh: true })).status).toBe("same");
     expect((await selectCarryover(ctx.ws, rid)).staleAnswers.has(`${r1.id}/Q1`)).toBe(true);
+  });
+});
+
+describe("引き継ぎの前回の確認事項の見出し（要望 261212-h19x1）", () => {
+  const heading = (carry: string) => carry.split("\n").find((l) => l.startsWith("### 構造化した確認事項"));
+  const KEPT = "### 構造化した確認事項（回答は要望の「確認事項への回答」に元の組のまま載せています）";
+
+  it("前回の回答を本文の書き換えで渡していなければ、見出しにそのことと理由を書く（回答の本文は書かない）", async () => {
+    const { ctx, rid, answered, rewrite, file } = await setup();
+    const r1 = await answered();
+    await rewrite("書き直した本文");
+    const p = await ctx.preflight.prepare(rid, { actor: "ai:test" });
+    const carry = file(p.run.id, "carryover.md");
+    expect(heading(carry)).toBe(`### 構造化した確認事項（この評価への回答は渡していません: ${r1.id} の評価のあとで要望の本文が書き換えられました。今の要望を基準にしてください）`);
+    expect(carry).not.toContain("前の本文では A にする");
+    await ctx.preflight.cancelLocal(rid, p.run.id);
+  });
+
+  it("前回の回答を渡すなら、別の評価の渡さない回答や渡さないメモがあっても今の見出しのまま", async () => {
+    const { ctx, rid, preflight, answered, rewrite, file } = await setup();
+    await answered();
+    await ctx.preflight.addNote(rid, "前の本文へのメモ", "human:a");
+    await rewrite("書き直した本文");
+    const r2 = await preflight();
+    expect(r2.assessment?.clarifications?.length).toBeGreaterThan(0);
+    await saveClarifyAnswer(ctx, rid, r2.id, r2.assessment!.clarifications![0], { answer: "今の本文では B にする" });
+    const p = await ctx.preflight.prepare(rid, { actor: "ai:test" });
+    const carry = file(p.run.id, "carryover.md");
+    expect(carry).toContain(`## 前回の評価（${r2.id}）`);
+    expect(carry).toContain("以前の本文への確認事項への回答 1 件・メモ 1 件は渡していません");
+    expect(heading(carry)).toBe(KEPT);
+    await ctx.preflight.cancelLocal(rid, p.run.id);
+  });
+
+  it("前回の回答が無ければ今の見出しのまま。前回が何を評価したか確かめられなければ、書き換えたとは書かずにそう書く", async () => {
+    const { ctx, rid, preflight, answered, file } = await setup();
+    await preflight();
+    let p = await ctx.preflight.prepare(rid, { actor: "ai:test" });
+    expect(heading(file(p.run.id, "carryover.md"))).toBe(KEPT);
+    await ctx.preflight.cancelLocal(rid, p.run.id);
+
+    const r1 = await answered();
+    // 評価対象の記録（run.json の input と request.md）を無くす
+    const dir = ctx.ws.preflight.runDir(rid, r1.id);
+    const run = JSON.parse(readFileSync(join(dir, "run.json"), "utf8")) as Record<string, unknown>;
+    delete run.input;
+    writeFileSync(join(dir, "run.json"), JSON.stringify(run));
+    rmSync(join(dir, "request.md"));
+    p = await ctx.preflight.prepare(rid, { actor: "ai:test" });
+    const h = heading(file(p.run.id, "carryover.md"));
+    expect(h).toContain(`この評価への回答は渡していません: ${r1.id} が何を評価したか確かめられません`);
+    expect(h).not.toContain("書き換えられました");
+    await ctx.preflight.cancelLocal(rid, p.run.id);
   });
 });
 

@@ -2,6 +2,7 @@ import { useState, type Dispatch, type SetStateAction } from "react";
 import { type Request } from "../../../shared/types.ts";
 import { Heading, Alert, Badge, Button, inputCls } from "@infodb/p3-shared/web/ui.tsx";
 import { api, ApiError, failureOf } from "../../lib/api.ts";
+import { warningText } from "../../lib/warnings.ts";
 import { discardDraft, draftOf, editDraft, isDirty, sameBody, type Draft } from "../../lib/draft.ts";
 import { bodySaveErrorText, excerpt } from "../../lib/requestEdit.ts";
 import { NEW_REQUEST_HINT } from "../../../shared/preflightClosed.ts";
@@ -40,7 +41,7 @@ export function BodyEditor({
   onConflict: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
+  const [message, setMessage] = useState<{ error: boolean; warn?: boolean; text: string } | null>(null);
   const dirty = isDirty(draft, sameBody);
   const id = `request-body-${request.id}`;
 
@@ -67,14 +68,15 @@ export function BodyEditor({
       const saved = await api.patchRequest(request.id, { body: draft.value, rev: draft.baseRev });
       setDraft(draftOf(saved.body, saved.rev));
       setEditing(false);
-      setMessage({
-        error: false,
-        text: closed
-          ? `本文を保存しました。${closed}（${NEW_REQUEST_HINT}）`
-          : hasRuns
+      // 回答を Preflight に渡さなくなった（answers_stale）などの警告は、保存できたときだけ添える
+      const warning = warningText(saved);
+      const text = closed
+        ? `本文を保存しました。${closed}（${NEW_REQUEST_HINT}）`
+        : hasRuns
           ? "本文を保存しました。今の内容で評価するには「もう一度 Preflight」を実行してください（既存のタスク・成果物・ステータスはそのまま残ります）"
-          : "本文を保存しました。次の Preflight でこの内容を評価します",
-      });
+          : "本文を保存しました。次の Preflight でこの内容を評価します";
+      setMessage({ error: false, warn: !!warning, text: warning ? `${text}
+${warning}` : text });
       onSaved();
     } catch (e) {
       setMessage({ error: true, text: bodySaveErrorText(e) });
@@ -134,7 +136,11 @@ export function BodyEditor({
       ) : (
         <p className="break-words whitespace-pre-wrap">{request.body.trim() ? request.body : <span className="text-fg-4">（本文なし）</span>}</p>
       )}
-      {message && <Alert tone={message.error ? "danger" : "ok"} live={message.error ? "alert" : "status"}>{message.text}</Alert>}
+      {message && (
+        <Alert tone={message.error ? "danger" : message.warn ? "warn" : "ok"} live={message.error ? "alert" : "status"}>
+          {message.text}
+        </Alert>
+      )}
     </div>
   );
 }

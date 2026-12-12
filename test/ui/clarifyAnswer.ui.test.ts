@@ -6,12 +6,16 @@ import { pageOverflow, reachable } from "./layout.ts";
 import { openScenario, until, type Scenario } from "./scenario.ts";
 import type { UiEnv } from "./env.ts";
 
-const ids = { clarify: "" };
+const ids = { clarify: "", warn: "" };
 
 async function prepare(env: UiEnv) {
   // clarify の要望（Mock は短い本文で確認事項 Q1 を出す）
   ids.clarify = (JSON.parse(await env.p3(["request", "new", "締め日を決める", "--body", "-", "--json"], "短い\n")) as { id: string }).id;
   await env.p3(["preflight", ids.clarify, "--engine", "mock"]);
+  // 本文・タイトルの保存で回答を渡さなくなる要望（Q1 に回答済み）
+  ids.warn = (JSON.parse(await env.p3(["request", "new", "支払日を決める", "--body", "-", "--json"], "短い\n")) as { id: string }).id;
+  await env.p3(["preflight", ids.warn, "--engine", "mock"]);
+  await env.p3(["answer", ids.warn, "Q1", "--body", "支払日は月末"]);
 }
 
 describe.skipIf(!inject("chromium").available)("確認事項への回答", () => {
@@ -93,6 +97,35 @@ describe.skipIf(!inject("chromium").available)("確認事項への回答", () =>
       await until.visible(page.getByText("前の本文へのメモ", { exact: true }));
       const r = JSON.parse(await s.env.p3(["clarify", ids.clarify, "--json"])) as { items: { state: string }[] };
       expect(r.items.map((i) => i.state)).toEqual(["stale"]);
+    });
+  });
+
+  it("画面で本文・タイトルを保存して回答を渡さなくなったら、保存の後に警告が読める（要望 261212-h19x1）", async () => {
+    const { page, step } = s;
+    const warning = /確認事項への回答 1 件（PF-.*\/Q1）を、次の Preflight に渡さなくなりました/;
+    await step("本文を保存すると、保存の知らせに警告と次にすることが添えられる", async () => {
+      await page.goto(`/requests/${ids.warn}`);
+      await page.getByRole("button", { name: /本文を編集/ }).click();
+      await page.getByLabel("要望の本文").fill("画面で書き直した本文");
+      await page.getByRole("button", { name: "本文を保存" }).click();
+      await until.visible(page.getByText(warning));
+      await until.visible(page.getByText(/回答で決めたことは本文に書いてください/).first());
+    });
+    await step("本文を戻してからタイトルを変えると、タイトルの保存の後に警告が出る", async () => {
+      await s.env.p3(["request", "set", ids.warn, "--body", "-"], "短い\n");
+      // CLI で変えた rev を読み直してから入力する（古い rev のままだと競合になる）
+      await page.reload();
+      await until.visible(page.getByText("短い", { exact: true }));
+      const title = page.getByLabel("タイトル");
+      await until.value(title, "支払日を決める");
+      await title.fill("支払日と締め日を決める");
+      await title.press("Enter");
+      const status = page.getByRole("status").filter({ hasText: warning });
+      await until.visible(status);
+      await until.visible(status.getByText(/の評価のあとで要望のタイトルが書き換えられました/));
+      // 回答の記録は残り、渡さない回答になっている
+      const r = JSON.parse(await s.env.p3(["clarify", ids.warn, "--json"])) as { items: { state: string; answer?: { answer: string } }[] };
+      expect(r.items.map((i) => [i.state, i.answer?.answer])).toEqual([["stale", "支払日は月末"]]);
     });
   });
 });
