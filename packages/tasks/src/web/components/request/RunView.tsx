@@ -193,7 +193,18 @@ export function RunView({
       )}
 
       {/* 画面資料は評価の下（評価と一緒に、提案の画面イメージを確かめる）。run を替えれば作り直す */}
-      {(a || run.ui) && <UiMaterialsPanel key={run.id} requestId={request.id} run={run} />}
+      {(a || run.ui) && (
+        <UiMaterialsPanel
+          key={run.id}
+          requestId={request.id}
+          run={run}
+          onRerendered={(next) => {
+            // 描き直した run（判定・確認事項も変わる）をすぐ出し、要望と run の一覧も読み直す（失敗しても読み直して合わせる）
+            if (next) onChanged(next);
+            onRequestChanged?.();
+          }}
+        />
+      )}
 
       {/* 評価の下。評価が無い間（実行中・失敗）も同じ並びの位置なので、作り直されず入力も消えない */}
       {notes}

@@ -155,7 +155,16 @@ export const AI_MANIFEST = {
       desc:
         "Preflight の run。各 run に inputMatch {status: same|changed|unknown, changed?: [title|body], reason?}（評価対象と今の要望が同じか。タグ・期限・ステータスは比べない）。" +
         "running の run には liveness {state: alive|waiting|dead|unknown, reason?}（実行しているプロセスの今の状態）と、頼まれていれば cancelRequested {at, by?}。" +
-        "中断した run には interrupted {reason, at, acknowledgedBy?}",
+        "中断した run には interrupted {reason, at, acknowledgedBy?}。画面資料が足りない完了した run には rerender（描き直せるなら {ok: true, targets}、" +
+        "でなければ {ok: false, reason}）",
+    },
+    {
+      method: "POST",
+      path: "/api/requests/:rid/preflight/:run/rerender",
+      desc:
+        "画面イメージを描き直す（評価はやり直さない。描けなかった画面イメージだけを描き、判定を評価のファイルの元の値から決め直す。終わるまで待つ）" +
+        "→ {rendered, failed: [{id, error}], verdict, restored, run}。描き直せるのは完了・未タスク化の最新の run で、画像の無い原稿があるもの。" +
+        "描き直せない run は 409（code: rerender_refused）、同じ run を描き直している最中は 409（rerender_busy）、無い run は 404",
     },
     {
       method: "POST",

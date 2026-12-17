@@ -9,7 +9,7 @@ import { HierarchyError } from "./hierarchy.ts";
 import { SettingsError } from "./machineSettings.ts";
 import { ReviewRejected } from "../features/milestoneReview/core/service.ts";
 import { StaleInputError } from "./preflight/input.ts";
-import { ChildConflictError, ChildDraftsChangedError, DraftConflictError, PreflightClosedError } from "./preflight/service.ts";
+import { ChildConflictError, ChildDraftsChangedError, DraftConflictError, PreflightClosedError, RerenderBusyError, RerenderRefusedError } from "./preflight/service.ts";
 import { CompletionRejected } from "../features/releaseNotes/core/completeRequests.ts";
 import { GenerationRejected } from "../features/releaseNotes/core/generate.ts";
 import { ReleaseNoteError } from "../features/releaseNotes/core/store.ts";
@@ -88,6 +88,9 @@ export function errorOutcome(e: unknown): ErrorOutcome | undefined {
   if (e instanceof DraftConflictError || e instanceof ChildConflictError) return { ...coded(409, "rev_conflict", { current: e.current }) };
   if (e instanceof ChildDraftsChangedError) return { ...coded(409, e.code) };
   if (e instanceof PreflightClosedError) return { exit: 1, cli: e.message, ...coded(409, e.code) };
+  // 画面イメージの描き直し: 描き直せない run（理由）・同じ run の描き直しが動いている。何も変えていない
+  if (e instanceof RerenderRefusedError) return { exit: 1, cli: `描き直せません: ${e.message}`, ...coded(409, "rerender_refused") };
+  if (e instanceof RerenderBusyError) return { exit: 1, cli: e.message, ...coded(409, "rerender_busy") };
   if (e instanceof StaleInputError) return { ...coded(409, e.code, { inputMatch: e.match }) };
   if (e instanceof ReloadError) return { status: 503 };
   if (e instanceof ArchivedTaskReadError) return { ...coded(500, e.code) };

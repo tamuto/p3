@@ -24,6 +24,7 @@ export async function preflightCommand(cmd: string, env: CommandEnv): Promise<nu
     // --- Preflight ----------------------------------------------------------
     case "preflight": {
       const rid = requestArg(args[0]);
+      if (o.rerender) return rerenderPreflight(env, rid);
       const engine = o.engine as "codex" | "mock" | undefined;
       if (o["note-only"] && o.note === undefined) throw new UsageError("--note-only には --note でメモを渡してください");
       if (o["note-only"] && engine) throw new UsageError("--note-only は実行しないので --engine は使えません");
@@ -167,6 +168,36 @@ function preflightMode(o: CommandEnv["o"]): LocalMode | undefined {
   if (mode && o["note-only"]) throw new UsageError(`--${mode} と --note-only は一緒に使えません`);
   if (mode && mode !== "prepare" && o.note !== undefined) throw new UsageError(`--${mode} に --note は使えません（メモは次の Preflight に渡すものです）`);
   return mode;
+}
+
+/**
+ * 画面イメージの描き直し（p3 preflight <要望> --rerender [--run PF-...]）。評価はやり直さず、run に残った原稿から描けなかった画面イメージだけを
+ * 描いて、判定を決め直す（規則は service.ts の rerenderUi）。--run を省くと最新の run。終わるまで待つ。評価の開始・手元の評価・メモとは一緒に使えない
+ */
+async function rerenderPreflight(env: CommandEnv, rid: string): Promise<number> {
+  const { ctx, out, o, actor } = env;
+  const others = (["engine", "note", "note-only", "prepare", "complete", "cancel", "acknowledge-stopped"] as const).filter((k) => o[k] !== undefined && o[k] !== false);
+  if (others.length) throw new UsageError(`--rerender は描き直しだけなので、--${others.join(" / --")} とは一緒に使えません`);
+  const off = ctx.ws.on((e) => {
+    if (e.type === "preflight-log" && !out.json) process.stderr.write(`${e.entry.at.slice(11, 19)} ${e.entry.text}\n`);
+  });
+  try {
+    const r = await ctx.preflight.rerenderUi(rid, o.run, { actor });
+    const inputMatch = await ctx.preflight.inputMatch(rid, r.run);
+    out.result({ ...r.run, rerender: { rendered: r.rendered, failed: r.failed, verdict: r.verdict, restored: r.restored }, inputMatch }, () =>
+      [
+        `${r.run.id} の画面イメージを描き直しました: 描けた ${r.rendered.length} 枚${r.rendered.length ? `（${r.rendered.join(", ")}）` : ""}`,
+        ...r.failed.map((f) => `  描けなかった ${f.id}: ${f.error}`),
+        r.restored ? "画面イメージが足りたので、判定を clarify から go に戻しました" : `判定: ${r.verdict ?? "なし"}`,
+        "",
+        formatRun(ctx, rid, r.run),
+        inputMatchLine(rid, r.run, inputMatch),
+      ].join("\n"),
+    );
+    return 0;
+  } finally {
+    off();
+  }
 }
 
 /**

@@ -471,6 +471,13 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
     const text = await preflight.fixedExtract(rid(c), c.req.param("run"), c.req.param("aid"));
     return c.body(text, 200, { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" });
   });
+  // 画面イメージの描き直し（評価はやり直さない。規則は service.ts の rerenderUi）。終わるまで待って結果と run（inputMatch・rerender つき）を返す。
+  // 描き直せない run は 409（code: rerender_refused）、同じ run の描き直しが動いていれば 409（rerender_busy）、無い run は 404
+  app.post("/requests/:rid/preflight/:run/rerender", async (c) => {
+    const id = rid(c);
+    const r = await preflight.rerenderUi(id, c.req.param("run"), { actor: actorOf(c) });
+    return c.json({ rendered: r.rendered, failed: r.failed, verdict: r.verdict ?? null, restored: r.restored, run: await preflight.withInputMatch(id, r.run) });
+  });
   // 中断（最新でなくてもよい）。state: cancelled（中断した）/ requested（中断を頼んだ。まだ running）/ already（既に終わっている）。
   // acknowledgeStopped: 動いているか確かめられない run を、人が止まっていることを確かめて中断にする。完了した run・動いている run への
   // 確認は 409（code）。無い run は 404

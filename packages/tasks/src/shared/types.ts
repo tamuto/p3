@@ -427,6 +427,21 @@ export interface UiMaterials {
   verdictAdjusted?: { from: "go"; to: "clarify" };
 }
 
+/**
+ * 画面イメージの描き直し（評価をやり直さずに、描けなかった画面イメージだけを描く）ができるか。run の詳細に添える（run.json には書かない）。
+ * ok: 描き直せる（targets: 画像が無く原稿のある資料 ID）/ でなければ理由。画像が足りている run・原稿の無い run も理由つきで断る
+ */
+export type UiRerenderState = { ok: true; targets: string[] } | { ok: false; reason: string };
+
+/** 描き直しの結果。rendered: 描けた資料 ID / failed: 描けなかった資料 ID と理由 / restored: 描画の失敗で clarify にした判定を戻した */
+export interface UiRerenderResult {
+  run: PreflightRun;
+  rendered: string[];
+  failed: { id: string; error: string }[];
+  verdict?: PreflightAssessment["verdict"];
+  restored: boolean;
+}
+
 export interface PreflightRun {
   id: string;
   requestId: string;
