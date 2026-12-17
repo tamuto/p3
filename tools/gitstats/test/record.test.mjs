@@ -180,9 +180,13 @@ describe("本物の p3 に記録する（一時のデータのフォルダ）", 
     expect(log.mock.calls.join("\n")).toContain("足した 0 件・同じコミットの値があって飛ばした 6 件");
 
     const shown = /** @type {{ values: { target?: string, note?: string, at: string, value: number }[] }} */ (real(["observer", "show", "change.lines.added"]));
-    expect(shown.values.map((v) => [v.value, v.target, v.note])).toEqual([
-      [2, "261206-abcde", `commit ${r.head}`],
-      [2, undefined, `commit ${r.init}`],
-    ]);
+    // 2つのコミットは同じ日時なので、並びは記録した時刻（値の ID）で決まり、時計の補正（WSL2 など）で前後しうる。中身だけを比べる
+    expect(shown.values.map((v) => [v.value, v.target, v.note])).toEqual(
+      expect.arrayContaining([
+        [2, "261206-abcde", `commit ${r.head}`],
+        [2, undefined, `commit ${r.init}`],
+      ]),
+    );
+    expect(shown.values).toHaveLength(2);
   });
 });
