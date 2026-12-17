@@ -81,6 +81,7 @@ const OPTIONS = {
   "acknowledge-stopped": { type: "boolean" },
   complete: { type: "boolean" },
   cancel: { type: "boolean" },
+  rerender: { type: "boolean" },
   "archive-superseded": { type: "boolean" },
   archived: { type: "boolean" },
   paste: { type: "boolean" },

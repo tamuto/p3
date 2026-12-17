@@ -132,7 +132,8 @@ export async function readUiImage(uiDir: string, file: string): Promise<{ data: 
 const isRendered = (v: unknown): v is { by: "p3"; clipped?: unknown; blocked?: unknown } => !!v && typeof v === "object" && (v as { by?: unknown }).by === "p3";
 const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim()) : []);
-const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
+/** 資料 ID の形（描画の出力のファイル名 <id>.png にも使う） */
+export const UI_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 
 /**
  * エンジンが書いた ui/ を確かめて取り込む。draftKeys: この run のタスク案の D キー。
@@ -180,7 +181,7 @@ export async function loadUiMaterials(runDir: string, runId: string, draftKeys: 
     }
     const r = raw as Record<string, unknown>;
     const id = text(r.id);
-    if (!id || !ID.test(id)) {
+    if (!id || !UI_ID.test(id)) {
       problems.push(`${label}: id は英数字・_・- で書いてください（${String(r.id)}）`);
       continue;
     }

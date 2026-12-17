@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { FILE_FORMATS, type PreflightRun, type UiMaterial } from "../../shared/types.ts";
+import { api, type RunInfo } from "../lib/api.ts";
 import {
   draftAnchor,
   fixedAttachmentUrl,
@@ -14,9 +15,11 @@ import { Alert, Badge, Button, buttonCls, Empty, ImageZoom, PlainButton, Section
 
 /**
  * 画面資料（その run の ui/）。提案・現状（添付）・仕様書から を分けて見せ、対象のタスク案へ移れる。
- * 画像は 要望 / run / 資料 ID の URL で取る（その run に固定したものだけ）
+ * 画像は 要望 / run / 資料 ID の URL で取る（その run に固定したものだけ）。
+ * 描き直せる run（run.rerender.ok。描画に失敗した画面イメージがある）には「画面イメージを描き直す」を出す。終わったら onRerendered で
+ * 描き直した run を渡し（判定・確認事項も変わる）、失敗しても onRerendered() で読み直す
  */
-export function UiMaterialsPanel({ requestId, run }: { requestId: string; run: PreflightRun }) {
+export function UiMaterialsPanel({ requestId, run, onRerendered }: { requestId: string; run: RunInfo; onRerendered?: (run?: RunInfo) => void }) {
   const view = uiStatusView(run);
   const items = sortMaterials(run.ui?.items ?? []);
   const [open, setOpen] = useState<UiMaterial | null>(null);
@@ -26,6 +29,7 @@ export function UiMaterialsPanel({ requestId, run }: { requestId: string; run: P
       <div className="space-y-3">
         {view.message && <p className="break-words text-base text-fg-3">{view.message}</p>}
         {run.ui?.verdictAdjusted && <Alert tone="warn" live="off" box>必要な画面イメージが足りないので、判定を go から clarify にしました</Alert>}
+        {onRerendered && <Rerender requestId={requestId} run={run} onDone={onRerendered} />}
         {items.length > 0 ? (
           <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {items.map((m) => (
@@ -93,6 +97,51 @@ export function UiMaterialsPanel({ requestId, run }: { requestId: string; run: P
         aside={open && <Badge tone={KIND_TONE[open.kind]}>{kindLabel(open.kind)}</Badge>}
       />
     </Section>
+  );
+}
+
+/** 画面イメージの描き直し（描き直せる run だけ）。描いている間はボタンを押せない。結果（描けなかった理由）を出す */
+function Rerender({ requestId, run, onDone }: { requestId: string; run: RunInfo; onDone: (run?: RunInfo) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ tone: "warn" | "info"; text: string } | null>(null);
+  const targets = run.rerender?.ok ? run.rerender.targets : [];
+  if (!targets.length && !busy && !message) return null;
+  const go = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const r = await api.rerenderUi(requestId, run.id);
+      setMessage(
+        r.failed.length
+          ? { tone: "warn", text: `描けなかった画面イメージがあります: ${r.failed.map((f) => `${f.id}（${f.error}）`).join(" / ")}` }
+          : { tone: "info", text: `${r.rendered.join(", ")} を描き直しました${r.restored ? "。判定を go に戻しました" : ""}` },
+      );
+      onDone(r.run);
+    } catch (e) {
+      setMessage({ tone: "warn", text: `描き直せません: ${(e as Error).message}` });
+      onDone();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-2 rounded-md bg-page p-3 text-base">
+      {targets.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button onClick={() => void go()} disabled={busy} aria-busy={busy}>
+            {busy ? "描き直しています…" : "画面イメージを描き直す"}
+          </Button>
+          <span className="text-fg-4">
+            {busy ? "描画が終わるまでお待ちください（評価はやり直しません）" : `描けなかった ${targets.join(", ")} を、評価をやり直さずに描き直します`}
+          </span>
+        </div>
+      )}
+      {message && (
+        <Alert tone={message.tone} live="status">
+          {message.text}
+        </Alert>
+      )}
+    </div>
   );
 }
 

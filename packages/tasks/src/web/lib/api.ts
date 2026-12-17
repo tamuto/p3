@@ -19,6 +19,7 @@ import type {
   PreflightPulse,
   PreflightRun,
   RunLiveness,
+  UiRerenderState,
   Milestone,
   ProjectConfig,
   ProposedTask,
@@ -38,7 +39,7 @@ import type {
 } from "../../shared/types.ts";
 
 /** API の run（評価対象と今の要望が同じか inputMatch を添える。run.json には無い） */
-export type RunInfo = PreflightRun & { inputMatch?: InputMatch; liveness?: RunLiveness };
+export type RunInfo = PreflightRun & { inputMatch?: InputMatch; liveness?: RunLiveness; rerender?: UiRerenderState };
 
 export interface AttachmentList {
   items: Attachment[];
@@ -304,6 +305,9 @@ export const api = {
   /** 中断（最新でなくてもよい）。acknowledgeStopped: 動いているか確かめられない run を、止まっていることを確かめて中断にする */
   cancelRun: (rid: string, runId: string, opts: { acknowledgeStopped?: boolean } = {}) =>
     call<{ state: "cancelled" | "requested" | "already"; message: string; acknowledgeable?: boolean }>("POST", `/requests/${rid}/preflight/${runId}/cancel`, opts),
+  /** 画面イメージの描き直し（評価はやり直さない）。終わるまで待つ。run は描き直した後のもの */
+  rerenderUi: (rid: string, runId: string) =>
+    call<{ rendered: string[]; failed: { id: string; error: string }[]; verdict: string | null; restored: boolean; run: RunInfo }>("POST", `/requests/${rid}/preflight/${runId}/rerender`, {}),
   attachments: (rid: string) => call<AttachmentList>("GET", `/requests/${rid}/attachments`),
   /** 添付を足す（multipart。説明・出典は空なら送らない） */
   addAttachment: (rid: string, input: { file: File; description?: string; source?: string }) => postFile<Attachment>(`/requests/${rid}/attachments`, input),
