@@ -116,10 +116,56 @@ export const SYSTEM_KEYS: readonly MetricKey[] = [
   // 満たした割合（以前の満たした件数 p3.task.criteria.met は記録をやめ、一覧から外した。値のファイルは消さず、割合と混ぜない）
   { key: "p3.task.criteria.met_rate", name: "完了したタスクの受け入れ基準: 満たした割合", type: "number", unit: "%", description: "タスクが完了になったときと、完了のまま証拠を直して数・割合が変わったときの、満たした基準の数 ÷ 基準の数（未達・未検証・証拠なし・古い証拠を含む）。カードと推移はタスクごとに最新の値で集計する。基準の無いタスクは記録しない", aggregate: "avg", direction: "higher", system: true, latestPerTarget: true, rev: 0 },
   { key: "p3.task.rework", name: "手戻り", type: "number", unit: "件", description: "タスクを完了から戻したとき 1", aggregate: "sum", direction: "lower", system: true, rev: 0 },
+  // 要望の書き方の質と計画の当たり具合（要望 261218-dhef1）。p3 に残る記録（評価・タスク化・タスク）だけから決める
+  {
+    key: "p3.request.validity_score",
+    name: "要望の妥当性（タスク化した評価）",
+    type: "number",
+    unit: "点",
+    description:
+      "タスク案からタスク化したときの、その評価（タスク化に使った Preflight の run）の妥当性のスコア（0〜100）。要望ごとに1回。手元のエージェントの評価も含む。子の要望に分けた（分割の採用）ときは記録しない。カードは要望ごとの値の平均",
+    aggregate: "avg",
+    direction: "higher",
+    system: true,
+    rev: 0,
+  },
+  {
+    key: "p3.request.draft_adoption_rate",
+    name: "タスク案の採用率",
+    type: "number",
+    unit: "%",
+    description:
+      "タスク案からタスク化したときの、作ったタスクの数 ÷ その評価のタスク案の数（小数 2 桁）。要望ごとに1回。案を直してから採ったかは区別しない。案が 0 件・分割の採用のときは記録しない。カードは要望ごとの割合の平均",
+    aggregate: "avg",
+    direction: "higher",
+    system: true,
+    rev: 0,
+  },
+  {
+    key: "p3.request.unplanned_tasks",
+    name: "案に無かったタスク",
+    type: "number",
+    unit: "件",
+    description:
+      "要望が対応済になるたびの、その要望のタスク（アーカイブしたものを除く）のうち、タスク化で案から作ったもの以外の数。手戻りの後にまた対応済になれば追記し、カードと推移は要望ごとに最新の値で集計する（平均）。タスク化していない要望（Preflight を通さずに作った・分割の採用だけ）は記録しない",
+    aggregate: "avg",
+    direction: "lower",
+    system: true,
+    latestPerTarget: true,
+    rev: 0,
+  },
 ];
 /** 完了したタスクの受け入れ基準の不足の状態ごとの項目（acceptanceStatus の状態と同じ名前） */
 export const CRITERIA_STATES = ["unmet", "unverified", "missing", "stale"] as const;
-export type SystemKey = "p3.request.lead_time_resolved" | "p3.request.lead_time_done" | "p3.request.wait_to_start" | "p3.request.ai_work" | `p3.task.criteria.${(typeof CRITERIA_STATES)[number]}` | "p3.task.criteria.met_rate" | "p3.task.rework";
+export type SystemKey =
+  | "p3.request.lead_time_resolved"
+  | "p3.request.lead_time_done"
+  | "p3.request.wait_to_start"
+  | "p3.request.ai_work"
+  | "p3.request.validity_score"
+  | "p3.request.draft_adoption_rate"
+  | "p3.request.unplanned_tasks"
+  | `p3.task.criteria.${(typeof CRITERIA_STATES)[number]}` | "p3.task.criteria.met_rate" | "p3.task.rework";
 export const systemKey = (key: string) => SYSTEM_KEYS.find((k) => k.key === key);
 
 export const METRIC_LIMITS = { key: 100, name: 200, description: 2000, unit: 50, expected: 1000, string: 10_000, json: 100_000, target: 200, milestone: 100, note: 2000 } as const;

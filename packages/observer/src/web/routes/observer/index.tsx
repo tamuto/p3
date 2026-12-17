@@ -81,9 +81,10 @@ function KeyCard({ k, m }: { k: KeySummary; m?: string }) {
           {k.system && <Badge>システム</Badge>}
         </div>
         <p className="text-fg-3">{METRIC_DIRECTION_LABEL[directionOf(k)]}</p>
+        {k.description && <p className="mt-1 break-words text-fg-3">{k.description}</p>}
       </div>
       {k.card === undefined ? (
-        <Empty plain>値なし</Empty>
+        <Empty plain>値なし{k.unit ? `（単位 ${k.unit}）` : ""}</Empty>
       ) : (
         <p className="min-w-0 break-all">
           <span className="text-fg-3">{METRIC_AGGREGATE_LABEL[k.aggregate ?? "last"]} </span>

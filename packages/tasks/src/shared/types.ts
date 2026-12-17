@@ -566,6 +566,8 @@ export interface MaterializeResult {
   tasks: Task[];
   /** 対応済から進行中に戻した祖先（子の要望をタスク化した） */
   reopenedAncestors?: string[];
+  /** 観測のシステムの項目（妥当性・採用率）に記録できなかった理由（タスク化はしている） */
+  observationSkipped?: string[];
 }
 
 /** 子の案の採用の結果。created: 作った子 / failed: 作れなかった案（その後は pending）/ pending: まだ作っていない案 */

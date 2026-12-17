@@ -51,7 +51,7 @@ describe("項目キー", () => {
     const values = [v("V5", 3, "r/T1"), v("V4", 9), v("V3", 9), v("V2", 1, "r/T2"), v("V1", 7, "r/T1")];
     expect(cardOf({ type: "number", aggregate: "sum", latestPerTarget: true }, values)).toEqual({ card: 22, series: [{ at: values[0].at, value: 1 }, { at: values[0].at, value: 10 }, { at: values[0].at, value: 19 }, { at: values[0].at, value: 22 }] });
     expect(cardOf({ type: "number", aggregate: "sum" }, values).card).toBe(29);
-    expect(SYSTEM_KEYS.filter((k) => k.latestPerTarget).map((k) => k.key)).toEqual(["p3.task.criteria.unmet", "p3.task.criteria.unverified", "p3.task.criteria.missing", "p3.task.criteria.stale", "p3.task.criteria.met_rate"]);
+    expect(SYSTEM_KEYS.filter((k) => k.latestPerTarget).map((k) => k.key)).toEqual(["p3.task.criteria.unmet", "p3.task.criteria.unverified", "p3.task.criteria.missing", "p3.task.criteria.stale", "p3.task.criteria.met_rate", "p3.request.unplanned_tasks"]);
   });
 
   it("カードに出す数（合計・平均・最後の値）を項目キーに持ち、一覧のカードの数と推移を絞った値で出す。数値以外は最後の値だけ", async () => {
@@ -92,8 +92,8 @@ describe("項目キー", () => {
     // 向きの無い項目（以前からの項目を含む）は参考。システムの満たした割合は成果、到達時間・不足・手戻りは問題
     const groups = groupByDirection((await s.list()).keys).map((g) => [g.direction, g.keys.map((k) => k.key)]);
     const lower = SYSTEM_KEYS.filter((k) => k.direction === "lower").map((k) => k.key);
-    expect(lower).toEqual(["p3.request.lead_time_resolved", "p3.request.wait_to_start", "p3.request.ai_work", "p3.request.lead_time_done", "p3.task.criteria.unmet", "p3.task.criteria.unverified", "p3.task.criteria.missing", "p3.task.criteria.stale", "p3.task.rework"]);
-    expect(groups).toEqual([["higher", ["p3.task.criteria.met_rate", "c.up"]], ["lower", lower], ["none", ["a.none", "b.up"]]]);
+    expect(lower).toEqual(["p3.request.lead_time_resolved", "p3.request.wait_to_start", "p3.request.ai_work", "p3.request.lead_time_done", "p3.task.criteria.unmet", "p3.task.criteria.unverified", "p3.task.criteria.missing", "p3.task.criteria.stale", "p3.task.rework", "p3.request.unplanned_tasks"]);
+    expect(groups).toEqual([["higher", ["p3.task.criteria.met_rate", "p3.request.validity_score", "p3.request.draft_adoption_rate", "c.up"]], ["lower", lower], ["none", ["a.none", "b.up"]]]);
   });
 
   it("値があるあいだは値の形を変えられず、キーを消せない（先に値を消す）", async () => {
@@ -228,4 +228,32 @@ describe("API と CLI", () => {
     expect(Object.keys(after).filter((f) => !(f in before)).every((f) => f.startsWith("/observer/metrics/"))).toBe(true);
     for (const f of Object.keys(before)) expect(after[f]).toBe(before[f]);
   });
+
+  it("要望の妥当性・タスク案の採用率・案に無かったタスク: 数値のシステムの項目で平均。値が無くても CLI の一覧で名前・説明・単位・向きが読め、値があれば平均を出す", async () => {
+    const keys = ["p3.request.validity_score", "p3.request.draft_adoption_rate", "p3.request.unplanned_tasks"];
+    const defs = keys.map((k) => SYSTEM_KEYS.find((x) => x.key === k)!);
+    expect(defs.map((k) => [k.type, k.aggregate, k.system, k.unit, k.direction, !!k.latestPerTarget])).toEqual([
+      ["number", "avg", true, "点", "higher", false],
+      ["number", "avg", true, "%", "higher", false],
+      ["number", "avg", true, "件", "lower", true],
+    ]);
+    const { root } = await initialized();
+    const json = p3(root, ["observer", "list", "--json"]).json().keys as { key: string; count: number; card?: number; description?: string; latestPerTarget?: boolean }[];
+    for (const k of keys) expect(json.find((x) => x.key === k), k).toMatchObject({ count: 0, description: expect.stringContaining("。") });
+    const text = p3(root, ["observer", "list"]).out;
+    expect(text).toContain("p3.request.validity_score  [システム]  要望の妥当性（タスク化した評価）  値なし（単位 点）・0 件・多いほど良い");
+    expect(text).toContain("p3.request.draft_adoption_rate  [システム]  タスク案の採用率  値なし（単位 %）・0 件・多いほど良い");
+    expect(text).toContain("p3.request.unplanned_tasks  [システム]  案に無かったタスク  値なし（単位 件）・0 件・少ないほど良い");
+    expect(text).toContain("    タスク案からタスク化したときの、その評価（タスク化に使った Preflight の run）の妥当性のスコア");
+    // 値があれば平均（案に無かったタスクは要望ごとに最新の値）
+    const store = new MetricStore(join(root, ".p3"));
+    await store.recordSystem("p3.request.unplanned_tasks", { at: "2026-12-01T00:00:00.000Z", value: 1, target: "r1" });
+    await store.recordSystem("p3.request.unplanned_tasks", { at: "2026-12-02T00:00:00.000Z", value: 3, target: "r1" });
+    await store.recordSystem("p3.request.unplanned_tasks", { at: "2026-12-03T00:00:00.000Z", value: 0, target: "r2" });
+    const after = p3(root, ["observer", "list", "--json"]).json().keys.find((x: { key: string }) => x.key === "p3.request.unplanned_tasks");
+    expect(after).toMatchObject({ count: 3, card: 1.5 });
+    expect(after.series.map((x: { value: number }) => x.value)).toEqual([3, 0]);
+    expect(p3(root, ["observer", "list"]).out).toContain("案に無かったタスク  平均 1.5 件");
+  });
 });
+

@@ -122,3 +122,7 @@ export function workHint(ctx: P3Context, t: Task): string {
   return `作業先: ${w.repo}${w.branch ? `  ブランチ ${w.branch}` : "（ブランチなし）"}${w.registered ? "" : `\n  このマシンのパスが未登録です: p3 repo path ${w.repo} <パス>`}`;
 }
 
+/** 観測のシステムの項目に記録できなかった（操作はした）ことを知らせる */
+export function observationSkippedNote(list: readonly string[] | undefined) {
+  for (const m of list ?? []) process.stderr.write(`${m}\n`);
+}

@@ -135,8 +135,9 @@ const unitOf = (k: MetricKey) => (k.unit ? ` ${k.unit}` : "");
 function listText(keys: KeySummary[], unreadable: { file: string; reason: string }[], milestone?: string): string {
   const lines = [`観測の項目 ${keys.length} 件${milestone ? `（マイルストーン ${milestone} の値）` : ""}`];
   for (const k of keys) {
-    const card = k.card !== undefined && k.latest ? `${METRIC_AGGREGATE_LABEL[k.aggregate ?? "last"]} ${formatValue(k.card)}${unitOf(k)}（最後 ${k.latest.at.slice(0, 10)}）` : "値なし";
+    const card = k.card !== undefined && k.latest ? `${METRIC_AGGREGATE_LABEL[k.aggregate ?? "last"]} ${formatValue(k.card)}${unitOf(k)}（最後 ${k.latest.at.slice(0, 10)}）` : `値なし${k.unit ? `（単位 ${k.unit}）` : ""}`;
     lines.push(`${k.key}  ${k.system ? "[システム]" : `v${k.rev}`}  ${k.name}  ${card}・${k.count} 件・${METRIC_DIRECTION_LABEL[directionOf(k)]}`);
+    if (k.description) lines.push(`    ${k.description}`);
   }
   for (const u of unreadable) lines.push(`⚠ 読めないファイル ${u.file}: ${u.reason}`);
   return lines.join("\n");

@@ -29,9 +29,20 @@ describe.skipIf(!inject("chromium").available)("観測の望ましい向き", ()
       expect(await groups.allInnerTexts()).toEqual(["成果（多いほど良い）", "問題（少ないほど良い）", "参考（向きなし）"]);
       const good = page.getByRole("region", { name: "成果（多いほど良い）" });
       // システムの満たした割合と、登録した項目
-      expect(await good.getByRole("link").allInnerTexts()).toEqual(["完了したタスクの受け入れ基準: 満たした割合", "通ったテスト"]);
-      await until.count(good.getByRole("listitem").getByText("多いほど良い", { exact: true }), 2);
-      await until.visible(page.getByRole("region", { name: "問題（少ないほど良い）" }).getByRole("link", { name: "手戻り" }));
+      expect(await good.getByRole("link").allInnerTexts()).toEqual(["完了したタスクの受け入れ基準: 満たした割合", "要望の妥当性（タスク化した評価）", "タスク案の採用率", "通ったテスト"]);
+      await until.count(good.getByRole("listitem").getByText("多いほど良い", { exact: true }), 4);
+      const bad = page.getByRole("region", { name: "問題（少ないほど良い）" });
+      await until.visible(bad.getByRole("link", { name: "手戻り" }));
+      // 要望の妥当性・採用率・案に無かったタスク（値が無くても説明と単位が読める）
+      const rate = good.getByRole("listitem").filter({ has: page.getByRole("link", { name: "タスク案の採用率" }) });
+      await until.visible(rate.getByText("値なし（単位 %）"));
+      await until.visible(rate.getByText(/作ったタスクの数 ÷ その評価のタスク案の数/));
+      const unplanned = bad.getByRole("listitem").filter({ has: page.getByRole("link", { name: "案に無かったタスク" }) });
+      await until.visible(unplanned.getByText("値なし（単位 件）"));
+      await unplanned.getByRole("link", { name: "案に無かったタスク" }).click();
+      await until.url(page, /\/observer\/p3\.request\.unplanned_tasks/);
+      await until.visible(page.getByText("少ないほど良い（項目の説明で、判定はしません）"));
+      await page.goto("/observer");
       await until.visible(page.getByRole("region", { name: "参考（向きなし）" }).getByRole("link", { name: "向きの無い項目" }));
     });
     await step("値のある項目でも向きだけを変えられ、再読み込み後も出る", async () => {
