@@ -11,7 +11,7 @@ import { UsageError } from "@infodb/p3-shared/node/usage.ts";
 import { StaleInputError, staleMessage } from "../core/preflight/input.ts";
 import { changedLabel, isMaterialized } from "../shared/preflightInput.ts";
 import { readBody, type CommandEnv } from "./args.ts";
-import { deps, directTaskHint, indent } from "./output.ts";
+import { deps, directTaskHint, indent, observationSkippedNote } from "./output.ts";
 import { PreflightBusyError, PreflightClosedError } from "../core/preflight/service.ts";
 import { completeOrProblems, localMode, printPrepared, type LocalMode } from "./localCommands.ts";
 import { preflightFailed } from "../shared/directTask.ts";
@@ -155,6 +155,7 @@ export async function preflightCommand(cmd: string, env: CommandEnv): Promise<nu
         out.result({ error: e.message, code: e.code, request: rid, run: run.id, inputMatch: e.match }, () => "");
         return 1;
       }
+      observationSkippedNote(r.observationSkipped);
       return out.result(r, () => `タスク化 (${rid} / ${run.id}):\n${table(r.tasks.map((t) => [t.id, t.title, deps(t)]))}`);
     }
 

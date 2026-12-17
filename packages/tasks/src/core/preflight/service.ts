@@ -40,6 +40,7 @@ import { LOCAL_OUTPUTS, localInstructions } from "./instructions.ts";
 import { LOCAL_INSTRUCTIONS_FILE, LocalResultError, LocalRunError, linkProblems, localNext, waitingMessage, type LocalPrepared } from "../localRun.ts";
 import { renderManuscripts, unrenderedManuscripts, type Renderer } from "./uiRender.ts";
 import { acquireRerenderLock, RerenderBusyError } from "./rerenderLock.ts";
+import { observeMaterialize } from "../systemObservations.ts";
 import { repoTargetProblem } from "../../shared/workTarget.ts";
 import { refScope, type ResolvedRef } from "../repoRefs.ts";
 import { checkRepoTarget, planWorkstreams, workstreamPatch } from "../workTargets.ts";
@@ -1277,6 +1278,8 @@ export class PreflightService {
 
     state.done = true;
     await this.ws.preflight.save(run);
+    // 観測: 採用した評価の妥当性と採用率（タスク化を保存できてから。記録できなくてもタスク化はそのまま）
+    const observationSkipped = await observeMaterialize({ ws: this.ws }, run, actor);
 
     this.ws.emit({ type: "changed", kind: "task", request: requestId });
     this.ws.emit({ type: "changed", kind: "request", request: requestId });
@@ -1287,6 +1290,7 @@ export class PreflightService {
       tasks: created,
       ...(up.reopened.length ? { reopenedAncestors: up.reopened } : {}),
       ...(up.warnings.length ? { warnings: up.warnings } : {}),
+      ...(observationSkipped.length ? { observationSkipped } : {}),
     };
   }
 }

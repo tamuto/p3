@@ -16,7 +16,7 @@ import { NotFoundError } from "../core/store/collection.ts";
 import { basisFromOptions, parseTaskAssignments, checkStatus, evidenceOps, readBody, readEvidenceFileArgs, type CommandEnv } from "./args.ts";
 import { ACCEPTANCE_RESULTS, acceptanceStatus, applyAcceptanceOps, isAcceptanceResult, type AcceptanceOp } from "../features/requirements/shared/acceptance.ts";
 import type { BlockOp } from "../shared/taskBlock.ts";
-import { dependentsOf, formatEntity, indent, ambiguous, reopenedNote, warn, deps, workHint } from "./output.ts";
+import { dependentsOf, formatEntity, indent, ambiguous, reopenedNote, warn, deps, workHint, observationSkippedNote } from "./output.ts";
 import { requestCommand } from "./requestCommands.ts";
 import { pickRun } from "./preflightCommands.ts";
 
@@ -244,10 +244,6 @@ export function reworkSkippedNote(msg: string | undefined) {
   if (msg) process.stderr.write(`${msg}\n`);
 }
 
-/** 観測のシステムの項目に記録できなかった（操作はした）ことを知らせる */
-export function observationSkippedNote(list: readonly string[] | undefined) {
-  for (const m of list ?? []) process.stderr.write(`${m}\n`);
-}
 
 /** 基準・証拠の操作を当てて、今の基準と不足を出す */
 async function applyAcceptance({ ctx, out, actor, expectedRev, split }: CommandEnv, ref: string, acceptance: AcceptanceOp[]): Promise<number> {
