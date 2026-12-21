@@ -13,7 +13,7 @@ import { RequestDataProvider, useRequestData } from "../lib/requestData.tsx";
 import { CLOSED_STATUSES, filterRequests, parseShow, parseTagsSearch, SHOW_OPTIONS, type Show } from "../lib/requestFilter.ts";
 import { optionalString } from "../lib/search.ts";
 import { progressTree, type TreeRow } from "../lib/progressTree.ts";
-import { sortMilestones } from "../../shared/milestoneOrder.ts";
+import { milestoneLabel, sortMilestones } from "../../shared/milestoneOrder.ts";
 import {
   addDays,
   bucketStart,
@@ -260,7 +260,7 @@ function ProgressPage() {
             <div className="sticky left-0 z-30 shrink-0 border-r border-line bg-surface" style={{ width: leftW }}>
               <div className="sticky top-0 z-10 border-b border-line bg-surface" style={{ height: HEAD_H }} />
               {tree.slice(first, last).map((t, k) => (
-                <RequestCell key={t.p.request.id} t={t} top={HEAD_H + (first + k) * ROW_H} narrow={narrow} onToggle={toggle} />
+                <RequestCell key={t.p.request.id} t={t} top={HEAD_H + (first + k) * ROW_H} narrow={narrow} milestones={milestones} onToggle={toggle} />
               ))}
             </div>
 
@@ -375,13 +375,27 @@ function Legend() {
  * 左の要望の行。狭い画面では、ステータスを上に、タイトルを下に2行まで出す（全文は Hint と要望の画面で）。
  * 子は深さだけ字下げし（深いものは4段まで）、子のある親には畳む・開くの印を出す。文脈として出す親は薄くし「文脈」と添える。
  * 子のある親には配下の集計（自分と子孫のタスク）を添える（自分の値はスケジュールの印）
+ * マイルストーンに入っている要望は、タイトルの下に小さく版を出す（行の高さは変えない。狭い画面ではタイトルを1行にして版の行を空ける）
  */
-function RequestCell({ t, top, narrow, onToggle }: { t: TreeRow; top: number; narrow: boolean; onToggle: (id: string) => void }) {
+function RequestCell({
+  t,
+  top,
+  narrow,
+  milestones,
+  onToggle,
+}: {
+  t: TreeRow;
+  top: number;
+  narrow: boolean;
+  milestones: readonly { id: string; version: string }[];
+  onToggle: (id: string) => void;
+}) {
   const { p } = t;
   const r = p.request;
+  const milestone = r.milestone ? milestoneLabel(milestones, r.milestone) : null;
   const indent = Math.min(t.depth, 4) * (narrow ? 8 : 16);
   return (
-    <div className={cx("absolute inset-x-0 flex border-b border-line", t.context && "opacity-60")} style={{ top, height: ROW_H, paddingLeft: indent }}>
+    <div data-row={r.id} className={cx("absolute inset-x-0 flex border-b border-line", t.context && "opacity-60")} style={{ top, height: ROW_H, paddingLeft: indent }}>
       {t.hasChildren ? (
         <IconButton onClick={() => onToggle(r.id)} aria-expanded={!t.collapsed} aria-label={`${r.title} の子を${t.collapsed ? "開く" : "畳む"}`} className={narrow ? "w-5" : "w-6"}>
           {t.collapsed ? "▸" : "▾"}
@@ -398,9 +412,9 @@ function RequestCell({ t, top, narrow, onToggle }: { t: TreeRow; top: number; na
         {/* 広い画面では印を縮めず、題のほうを切る（重ならないように） */}
         <span className={cx("flex items-center gap-1", narrow ? "min-w-0" : "shrink-0")}>
           <RequestStatusBadge status={r.status} size={narrow ? "sm" : "md"} />
-          {t.context && <span className="shrink-0 text-sm text-fg-4">文脈</span>}
+          {t.context && <span data-aux className="shrink-0 text-sm text-fg-4">文脈</span>}
           {!narrow && p.children.length > 0 && (
-            <span className="shrink-0 text-sm whitespace-nowrap text-fg-4" title="配下全体（自身を含む）の完了したタスク / 全部">
+            <span data-aux className="shrink-0 text-sm whitespace-nowrap text-fg-4" title="配下全体（自身を含む）の完了したタスク / 全部">
               配下 {p.subtree.done}/{p.subtree.total}
             </span>
           )}
@@ -410,19 +424,24 @@ function RequestCell({ t, top, narrow, onToggle }: { t: TreeRow; top: number; na
             </Badge>
           )}
           {p.subtree.blocked > p.blocked && (
-            <span className="shrink-0 text-sm whitespace-nowrap text-warn" title="子孫の要望で止まっているタスクの数">
+            <span data-aux className="shrink-0 text-sm whitespace-nowrap text-warn" title="子孫の要望で止まっているタスクの数">
               配下の停止 {p.subtree.blocked - p.blocked}
             </span>
           )}
           {p.hierarchyIssues.length > 0 && (
-            <span className="shrink-0 text-sm text-warn" title={p.hierarchyIssues.map((i) => i.message).join("\n")}>
+            <span data-aux className="shrink-0 text-sm text-warn" title={p.hierarchyIssues.map((i) => i.message).join("\n")}>
               ※親子
             </span>
           )}
         </span>
-        <Hint content={`${r.title}\n${r.id}`} className="min-w-0">
-          {/* 狭い幅は2行で切る（line-clamp は display: -webkit-box が要るので block を付けない）。全文は Hint で見る */}
-          <span className={cx("font-medium", narrow ? "line-clamp-2 leading-5 break-all" : "block truncate")}>{r.title}</span>
+        <Hint content={`${r.title}\n${r.id}${milestone ? `\nマイルストーン ${milestone}` : ""}`} className={cx("min-w-0", milestone && "flex flex-col")}>
+          {/* 狭い幅は2行で切る（line-clamp は display: -webkit-box が要るので block を付けない）。版の行があるときは1行。全文は Hint で見る */}
+          <span className={cx("font-medium", narrow ? (milestone ? "block truncate leading-5" : "line-clamp-2 leading-5 break-all") : "block truncate")}>{r.title}</span>
+          {milestone && (
+            <span data-aux data-testid="request-milestone" className="block truncate text-sm leading-5 text-fg-3">
+              {milestone}
+            </span>
+          )}
         </Hint>
       </Link>
     </div>
@@ -482,7 +501,7 @@ function RequestLane({
   return (
     <>
       {/* 行の区切り（左の一覧の線とそろえる） */}
-      <div className="absolute inset-x-0 border-b border-line" style={{ top, height: ROW_H }} />
+      <div data-lane={r.id} className="absolute inset-x-0 border-b border-line" style={{ top, height: ROW_H }} />
       {r.due && inView(x(r.due)) && (
         <span className="absolute z-[4]" style={{ left: x(r.due) + px / 2 - 2, top: cy - 20 }}>
           <Hint content={`期限 ${r.due}${overdue ? "（過ぎています）" : ""}`}>
