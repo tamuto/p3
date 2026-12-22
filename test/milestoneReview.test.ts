@@ -312,7 +312,7 @@ describe("API と CLI", () => {
     gitInit(root);
     writeFileSync(join(root, "README.md"), "# app\n");
     expect(p3(root, ["init", "--yes", "--dir", ".p3", "--repo-name", "app"]).code).toBe(0);
-    p3(root, ["milestone", "add", "v1"]);
+    p3(root, ["milestone", "add", "v1", "--title", "題"]);
     const empty = p3(root, ["milestone", "review", "v1", "--engine", "mock"]);
     expect(empty.code).toBe(1);
     expect(empty.err).toContain("目的も予定機能もありません");

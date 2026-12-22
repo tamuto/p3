@@ -5,6 +5,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import type { ProjectConfig } from "@infodb/p3-tasks/shared/types.ts";
+import { DEFAULT_MILESTONE_BRANCH_PATTERN } from "@infodb/p3-tasks/shared/branchRules.ts";
 import { writeProjectFile, writeRepoEntry } from "@infodb/p3-tasks/core/store/projectFile.ts";
 import { normalizeProject } from "@infodb/p3-tasks/core/store/normalize.ts";
 import { repoNameProblem } from "@infodb/p3-tasks/shared/repos.ts";
@@ -264,7 +265,7 @@ export async function init(o: InitOptions): Promise<string> {
       milestones: [],
       branchPattern: "req/{id}-{slug}",
       baseBranch: null,
-      milestoneBranchPattern: null,
+      milestoneBranchPattern: DEFAULT_MILESTONE_BRANCH_PATTERN,
       preflight: { instructions },
     };
     await mkdir(join(dir, "requests"), { recursive: true });

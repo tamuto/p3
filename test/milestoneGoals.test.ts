@@ -179,7 +179,7 @@ describe("CLI", () => {
 
   it("--if-match が古ければ競合（終了コード 3）で何も書かない", async () => {
     const root = await cliProject();
-    p3(root, ["milestone", "add", "v1"]);
+    p3(root, ["milestone", "add", "v1", "--title", "題"]);
     const v = p3(root, ["milestone", "show", "v1", "--json"]).json().milestonesVersion as string;
     expect(p3(root, ["milestone", "goal", "add", "v1", "一つ目", "--if-match", v]).code).toBe(0);
     const r = p3(root, ["milestone", "goal", "add", "v1", "二つ目", "--if-match", v]);
@@ -190,7 +190,7 @@ describe("CLI", () => {
 
   it("別プロセスの保存はどの追加も落ちない。同じ版を元にした2つ目の保存は競合で断る", async () => {
     const root = await cliProject();
-    p3(root, ["milestone", "add", "v1"]);
+    p3(root, ["milestone", "add", "v1", "--title", "題"]);
     for (let i = 0; i < 3; i++) expect(p3(root, ["milestone", "goal", "add", "v1", `機能 ${i}`]).code).toBe(0);
     const goals = p3(root, ["milestone", "show", "v1", "--json"]).json().goals as { id: string; text: string }[];
     expect(goals.map((g) => g.id).sort()).toEqual(["G1", "G2", "G3"]);

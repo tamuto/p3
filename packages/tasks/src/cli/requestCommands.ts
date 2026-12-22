@@ -182,7 +182,7 @@ export async function requestCommand(
 
 /** マイルストーン（リリース）。複数の要望をまとめる単位で、project.yaml に書く */
 const MILESTONE_USAGE =
-  "p3 milestone [ls | show <版> | add <版> | set <版> [--version <新しい版>] | rm <版> | purpose <版> (--body 本文|- | --file ファイル | --off) | goal add <版> <文> | goal set <版> <G番号> <文> | goal rm <版> <G番号> | review <版> | reviews <版> | review-show <版> <run> | review-cancel <版> <run>]";
+  "p3 milestone [ls | show <版> | add <版> --title <名称> | set <版> [--version <新しい版>] | rm <版> | purpose <版> (--body 本文|- | --file ファイル | --off) | goal add <版> <文> | goal set <版> <G番号> <文> | goal rm <版> <G番号> | review <版> | reviews <版> | review-show <版> <run> | review-cancel <版> <run>]";
 
 /**
  * マイルストーンの操作。人が指すのは版で、ID は p3 が振る（add で要望 ID と同じ形を振る。人には見せない）。
@@ -217,11 +217,12 @@ export async function milestoneCommand(ctx: P3Context, out: Output, args: string
     return p.milestones.find((m) => m.id === mid)!;
   };
   if (sub === "add") {
-    if (!version || !MILESTONE_VERSION.test(version)) throw new UsageError("p3 milestone add <版>（英数字と . _ -）");
+    const title = o.title;
+    if (!version || !MILESTONE_VERSION.test(version) || !title?.trim()) throw new UsageError("p3 milestone add <版> --title <名称>（版と名称は必須。版は英数字と . _ -）");
     if (o.version !== undefined) throw new UsageError("add の版は p3 milestone add <版> で指定します（--version は set で版を変えるとき）");
     const id = newRequestId();
     const p = await ctx.ws.updateMilestones(
-      (cur) => [...cur, { id, version, title: o.title ?? version, due: o.due ? date(o.due) : undefined, done: o.done }],
+      (cur) => [...cur, { id, version, title, due: o.due ? date(o.due) : undefined, done: o.done }],
       save,
     );
     const next = p.milestones.find((m) => m.id === id)!;

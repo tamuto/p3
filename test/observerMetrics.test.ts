@@ -201,7 +201,7 @@ describe("API と CLI", () => {
   it("CLI で項目キーを登録して値を足し、show・list で見え、observer/metrics/ だけを書く", async () => {
     const { root } = await initialized();
     // 値に付けるマイルストーンは登録にある版だけ（未登録の版は断る）
-    expect(p3(root, ["milestone", "add", "0.18.0"]).code).toBe(0);
+    expect(p3(root, ["milestone", "add", "0.18.0", "--title", "題"]).code).toBe(0);
     const mid = p3(root, ["milestone", "show", "0.18.0", "--json"]).json().id as string;
     const before = snapshot(`${root}/.p3`);
     const add = p3(root, ["observer", "key", "add", "cost.ai", "--name", "AI の費用", "--type", "number", "--unit", "円", "--max", "50000", "--json"]);

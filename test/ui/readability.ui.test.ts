@@ -106,7 +106,7 @@ const screens: { name: string; open: (page: Page) => Promise<void> }[] = [
     open: async (page) => {
       await page.goto("/release-notes?tab=milestones");
       await page.getByRole("tabpanel", { name: "マイルストーン" }).getByText("リリース済み（1件）").click();
-      await until.visible(page.getByRole("list", { name: "リリース済みのマイルストーンの一覧" }).getByLabel("名前"));
+      await until.visible(page.getByRole("list", { name: "リリース済みのマイルストーンの一覧" }).getByLabel("名称"));
     },
   },
   {

@@ -36,11 +36,11 @@ AI 向けのスキルを2か所に置きます。
 ## 設定する
 
 ```bash
-p3 config set milestoneBranchPattern=stage/{version}   # マイルストーンブランチの名前の形。{version} は版、{id} は ID
+p3 config set milestoneBranchPattern=release/{version}  # マイルストーンブランチの名前を stage/1.5.0 の形から変えるときだけ
 p3 config set baseBranch=develop                       # 開発の起点を、リモートの既定のブランチから変えるときだけ
 ```
 
-- `milestoneBranchPattern` が無いと、マイルストーンに入れた要望の行き先が決まらず、AI は止まって知らせます
+- `milestoneBranchPattern` を決めなければ `stage/{version}` です。変えるときは `{version}` を必ず入れます
 - p3 の参照先の名前（`p3 repo ls`）は、英小文字・数字・`.`・`_`・`-` だけにします
 
 ## どこに集まるか

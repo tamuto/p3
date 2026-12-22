@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareMilestoneIds, findMilestone, milestoneIdFor, milestoneLabel, milestoneVersionProblems, sortMilestones } from "../packages/tasks/src/shared/milestoneOrder.ts";
+import { compareMilestoneIds, findMilestone, milestoneIdFor, milestoneLabel, milestoneNameProblems, sortMilestones } from "../packages/tasks/src/shared/milestoneOrder.ts";
 
 const ids = (list: { version: string }[]) => list.map((m) => m.version);
 const of = (...xs: string[]) => xs.map((id) => ({ id, version: id, title: `t-${id}` }));
@@ -37,9 +37,11 @@ describe("マイルストーンの版と ID", () => {
   });
 
   it("版の重複と使えない文字は保存できない", () => {
-    expect(milestoneVersionProblems(list)).toEqual([]);
-    expect(milestoneVersionProblems([...list, { version: "1.1.0" }])).toEqual(["同じ版のマイルストーンが既にあります: 1.1.0"]);
-    expect(milestoneVersionProblems([{ version: "1 1" }])).toHaveLength(1);
+    expect(milestoneNameProblems(list.map((m) => ({ ...m, title: "題" })))).toEqual([]);
+    expect(milestoneNameProblems([...list, { version: "1.1.0" }].map((m) => ({ ...m, title: "題" })))).toEqual(["同じ版のマイルストーンが既にあります: 1.1.0"]);
+    expect(milestoneNameProblems([{ version: "1 1", title: "題" }])).toHaveLength(1);
+    expect(milestoneNameProblems([{ version: "1.0", title: "  " }])).toEqual(["版 1.0 の名称を入力してください"]);
+    expect(milestoneNameProblems([{ version: "", title: "題" }])).toEqual(["名称「題」のマイルストーンの版を入力してください"]);
   });
 });
 

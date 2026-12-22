@@ -55,20 +55,20 @@ describe.skipIf(!inject("chromium").available)("リリース済みのマイル�
       expect(await v1.getByRole("button", { name: "削除" }).isDisabled()).toBe(true);
     });
     await step("名前を直して閉じ、開き直しても入力が残る。リリース済みを外しても行は動かない", async () => {
-      await rowIn(releasedList(page), "v2").getByLabel("名前").fill("次（直した）");
+      await rowIn(releasedList(page), "v2").getByLabel("名称").fill("次（直した）");
       await rowIn(releasedList(page), "v2").getByLabel("リリース済み").uncheck();
       await rowIn(unreleased(page), "v3").getByLabel("リリース済み").check();
       await panel(page).getByText("リリース済み（2件）").click();
       expect(await releasedList(page).isVisible()).toBe(false);
       await panel(page).getByText("リリース済み（2件）").click();
-      await until.value(rowIn(releasedList(page), "v2").getByLabel("名前"), "次（直した）");
+      await until.value(rowIn(releasedList(page), "v2").getByLabel("名称"), "次（直した）");
       expect(await ids(unreleased(page))).toEqual(["v3"]);
       expect(await ids(releasedList(page))).toEqual(["v2", "v1"]);
       // 足した行は未リリースの最後
       await panel(page).getByRole("button", { name: "＋ マイルストーンを追加" }).click();
       expect(await ids(unreleased(page))).toEqual(["v3", ""]);
       await unreleased(page).getByLabel("版", { exact: true }).last().fill("v4");
-      await unreleased(page).getByLabel("名前").last().fill("その次");
+      await unreleased(page).getByLabel("名称").last().fill("その次");
     });
     await step("保存して取り込むと、リリース済みの付け外しが欄に反映される", async () => {
       await panel(page).getByRole("button", { name: "保存", exact: true }).click();

@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { DEFAULT_MILESTONE_BRANCH_PATTERN } from "../../shared/branchRules.ts";
 import type { ProjectConfig } from "../../shared/types.ts";
 import { ChatGptPanel } from "../components/ChatGptPanel.tsx";
 import { ReposPanel } from "../../features/settings/web/ReposPanel.tsx";
@@ -148,8 +149,8 @@ function SettingsPage() {
             <Field label="基準ブランチ" hint="全部のリポジトリで使う。空欄なら、リポジトリごとのリモートの既定のブランチ">
               <input className={`${inputCls} font-mono`} value={draft.baseBranch ?? ""} onChange={(e) => set("baseBranch", e.target.value || null)} />
             </Field>
-            <Field label="マイルストーンブランチの名前" hint="{version}（版）{id}（ID）を置換する。空欄なら決めない">
-              <input className={`${inputCls} font-mono`} value={draft.milestoneBranchPattern ?? ""} onChange={(e) => set("milestoneBranchPattern", e.target.value || null)} />
+            <Field label="マイルストーンブランチの名前" hint="{version}（版。必須）{id}（ID）を置換する。空欄で保存すると stage/{version}">
+              <input className={`${inputCls} font-mono`} value={draft.milestoneBranchPattern} placeholder={DEFAULT_MILESTONE_BRANCH_PATTERN} onChange={(e) => set("milestoneBranchPattern", e.target.value)} />
             </Field>
           </div>
         </Section>

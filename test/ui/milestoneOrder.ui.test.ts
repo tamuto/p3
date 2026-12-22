@@ -93,7 +93,7 @@ describe.skipIf(!inject("chromium").available)("マイルストーンの並び�
     const panel = page.getByRole("tabpanel", { name: "マイルストーン" });
     const idInputs = panel.getByPlaceholder("1.1.0", { exact: true });
     const shownIds = () => idInputs.evaluateAll((is) => is.map((i) => (i as HTMLInputElement).value));
-    const row = (k: number) => idInputs.nth(k).locator("xpath=..");
+    const row = (k: number) => idInputs.nth(k).locator("xpath=ancestor::li[1]");
     await step("開いたときは降順", async () => {
       await page.goto("/release-notes?tab=milestones");
       await until.count(idInputs, 4);
@@ -108,7 +108,7 @@ describe.skipIf(!inject("chromium").available)("マイルストーンの並び�
       await page.keyboard.type("11");
       expect(await shownIds()).toEqual(["v0.10", "v0.9", "v0.11", "v0.1"]);
       expect(await input.evaluate((el) => el === document.activeElement)).toBe(true);
-      await row(2).getByPlaceholder("名前").fill("十一");
+      await row(2).getByPlaceholder("名称").fill("十一");
     });
     await step("v0.1 の行を消し、行を足す（足した行は最後）", async () => {
       await row(3).getByRole("button", { name: "削除" }).click();
@@ -116,7 +116,7 @@ describe.skipIf(!inject("chromium").available)("マイルストーンの並び�
       await panel.getByRole("button", { name: "＋ マイルストーンを追加" }).click();
       expect(await shownIds()).toEqual(["v0.10", "v0.9", "v0.11", ""]);
       await idInputs.nth(3).fill("v1.0");
-      await row(3).getByPlaceholder("名前").fill("一・〇");
+      await row(3).getByPlaceholder("名称").fill("一・〇");
       expect(await shownIds()).toEqual(["v0.10", "v0.9", "v0.11", "v1.0"]);
       // 保存するまで project.yaml は変わらない
       expect(projectYaml()).toBe(yaml);

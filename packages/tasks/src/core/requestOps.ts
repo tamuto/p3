@@ -79,7 +79,7 @@ function withMilestoneId<T extends Partial<Request>>(ctx: P3Context, input: T): 
     return { ...input, milestone: milestoneIdOf(ctx.ws, input.milestone) };
   } catch (e) {
     if (!(e instanceof UnknownMilestoneError)) throw e;
-    throw new OpRuleError(`マイルストーンがありません: ${input.milestone}（p3 milestone add ${input.milestone} か、画面のリリースノートの「マイルストーン」タブで追加してください）`);
+    throw new OpRuleError(`マイルストーンがありません: ${input.milestone}（p3 milestone add ${input.milestone} --title <名称> か、画面のリリースノートの「マイルストーン」タブで追加してください）`);
   }
 }
 
