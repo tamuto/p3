@@ -86,7 +86,7 @@ describe("p3 config", () => {
     expect(text).toContain("milestoneBranchPattern  stage/{version}-{id}");
 
     const before = readFileSync(file, "utf8");
-    for (const [arg, msg] of [["milestoneBranchPattern=stage", "{version} か {id}"], ["milestoneBranchPattern=stage/{version}-{slug}", "{slug} は使えません"], ["baseBranch=a b", "ブランチ名に使えません"], ["branchPattern=feature", "{id}"]]) {
+    for (const [arg, msg] of [["milestoneBranchPattern=stage", "{version} か {id}"], ["milestoneBranchPattern=stage/{version}-{slug}", "{slug} は使えません"], ["baseBranch=a b", "ブランチ名に使えません"], ["baseBranch=HEAD", "ブランチ名に使えません"], ["milestoneBranchPattern=HEAD", "{version} か {id}"], ["branchPattern=feature", "{id}"]]) {
       const ng = p3(root, ["config", "set", arg]);
       expect(ng.code, arg).toBe(1);
       expect(ng.err).toContain(msg);
