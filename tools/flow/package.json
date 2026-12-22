@@ -1,7 +1,7 @@
 {
   "name": "@infodb/p3-flow",
   "version": "0.1.0",
-  "description": "Reference implementation of an AI-driven development flow: the AI merges its work branch locally and records the merge commit (agent skill)",
+  "description": "Reference implementation of an AI-driven development flow: the AI collects finished requests on milestone branches and records the process in p3 (agent skill, requires p3)",
   "keywords": [
     "git",
     "workflow",
