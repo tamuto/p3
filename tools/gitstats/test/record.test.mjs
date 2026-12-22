@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { main } from "../src/cli.mjs";
-import { entriesOf, p3Runner, record, RecordError, requestIdOf } from "../src/record.mjs";
+import { entriesOf, p3Runner, record, RecordError, requestIdOf, shaOfNote } from "../src/record.mjs";
 
 /** このリポジトリの開発中の p3（記録のテストで、一時のデータのフォルダに書く） */
 const P3_BIN = fileURLToPath(new URL("../../../packages/p3/bin/p3.mjs", import.meta.url));
@@ -127,6 +127,58 @@ describe("記録の流れ（偽の p3）", () => {
   });
 });
 
+describe("--repo（リポジトリの区別）", () => {
+  const quiet = () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    return vi.spyOn(console, "error").mockImplementation(() => {});
+  };
+  const adds = (/** @type {string[][]} */ calls) => calls.filter((c) => c[1] === "value").map((c) => [c[3], c.at(-1)]);
+
+  it("行数の項目だけに参照先が入り、変化は共通の項目のままメモに入る。付けなければ今までの形", async () => {
+    const r = repo();
+    quiet();
+    const p3 = fakeP3();
+    expect(await main(["--record", "--repo", "app"], { cwd: r.dir, p3: p3.fn })).toBe(0);
+    expect(p3.calls.filter((c) => c[1] === "key").map((c) => c[3])).toEqual(["code.loc.app.md", "code.loc.app.ts", "change.lines.added", "change.lines.deleted"]);
+    expect(adds(p3.calls)).toEqual([
+      ["code.loc.app.md", `commit ${r.head}`],
+      ["code.loc.app.ts", `commit ${r.head}`],
+      ["change.lines.added", `commit ${r.init} repo app`],
+      ["change.lines.deleted", `commit ${r.init} repo app`],
+      ["change.lines.added", `commit ${r.head} repo app`],
+      ["change.lines.deleted", `commit ${r.head} repo app`],
+    ]);
+    const plain = fakeP3();
+    expect(await main(["--record"], { cwd: r.dir, p3: plain.fn })).toBe(0);
+    expect(new Set(adds(plain.calls).map(([, note]) => note))).toEqual(new Set([`commit ${r.head}`, `commit ${r.init}`]));
+    expect(adds(plain.calls).map(([key]) => key)).toContain("code.loc.ts");
+  });
+
+  it("どちらの形を先に記録しても、同じ項目の同じコミットは重ねない。別の行数の項目には入る", async () => {
+    const r = repo();
+    quiet();
+    const keys = ["change.lines.added", "change.lines.deleted", "code.loc.ts"].map((key) => ({ key, type: "number" }));
+    for (const [args, suffix, loc] of /** @type {[string[], string, string][]} */ ([[["--repo", "app"], "", "code.loc.app.ts"], [[], " repo app", "code.loc.ts"]])) {
+      const values = { "change.lines.added": [{ note: `commit ${r.head}${suffix}` }], "change.lines.deleted": [{ note: `commit ${r.head}${suffix}` }] };
+      const p3 = fakeP3({ keys, values });
+      expect(await main(["--record", "--since", r.init, ...args], { cwd: r.dir, p3: p3.fn })).toBe(0);
+      expect(adds(p3.calls).map(([key]) => key)).toEqual([loc.replace(/ts$/, "md"), loc]);
+    }
+    expect(shaOfNote(`前に commit ${r.head}`)).toBeUndefined();
+    expect(shaOfNote(`commit ${r.head.slice(0, 7)}`)).toBeUndefined();
+  });
+
+  it("使えない名前・長すぎる名前・--record なしは、p3 を呼ぶ前に理由を出して終了コード 1", async () => {
+    const r = repo();
+    const err = quiet();
+    const p3 = fakeP3();
+    for (const name of ["", "App", "本体", "a/b", "a b", "a".repeat(100)]) expect(await main(["--record", "--repo", name], { cwd: r.dir, p3: p3.fn }), name).toBe(1);
+    expect(await main(["--repo", "app"], { cwd: r.dir, p3: p3.fn })).toBe(1);
+    expect(p3.calls).toEqual([]);
+    expect(err.mock.calls.join("\n")).toMatch(/「App」は項目キーに使えません[\s\S]*長すぎます[\s\S]*--record と一緒に/);
+  });
+});
+
 describe("p3 の呼び出し", () => {
   it("コマンドは空白で区切り、シェルを通さずに起動する（pnpx @infodb/p3 も pnpm -s p3 も同じ形）。値はそのまま引数で渡す", () => {
     const d = tmp("gitstats-echo-");
@@ -189,4 +241,24 @@ describe("本物の p3 に記録する（一時のデータのフォルダ）", 
     );
     expect(shown.values).toHaveLength(2);
   });
+
+  it("--repo を付けても、途中で失敗した続きだけが入り、付けずに記録した変化とは重ならない", async () => {
+    const r = repo();
+    const data = join(tmp("gitstats-p3-"), ".p3");
+    const real = p3Runner(`node ${P3_BIN} --dir ${data}`, r.dir);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let adds = 0;
+    const flaky = (/** @type {string[]} */ args) => {
+      if (args[1] === "value" && ++adds === 4) throw new RecordError("わざと失敗");
+      return real(args);
+    };
+    expect(await main(["--record", "--repo", "app", "--since", r.init], { cwd: r.dir, p3: flaky })).toBe(2);
+    expect(await main(["--record", "--repo", "app", "--since", r.init], { cwd: r.dir, p3: real })).toBe(0);
+    expect(await main(["--record", "--since", r.init], { cwd: r.dir, p3: real })).toBe(0);
+    const l = /** @type {{ keys: { key: string, count: number, system?: boolean }[] }} */ (real(["observer", "list"]));
+    expect(Object.fromEntries(l.keys.filter((k) => !k.system).map((k) => [k.key, k.count]))).toEqual({
+      "code.loc.app.md": 1, "code.loc.app.ts": 1, "code.loc.md": 1, "code.loc.ts": 1, "change.lines.added": 1, "change.lines.deleted": 1,
+    });
+  }, 60_000);
 });
