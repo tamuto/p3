@@ -179,6 +179,58 @@ describe("--repo（リポジトリの区別）", () => {
   });
 });
 
+describe("無くなった種別の 0", () => {
+  const head = "a".repeat(40);
+  const old = "b".repeat(40);
+  const s = { head, headDate: "2026-12-02T00:00:00Z", loc: { md: 3 }, changes: [] };
+  const num = (/** @type {string} */ key) => ({ key, type: "number" });
+  const zeros = (/** @type {string[][]} */ calls) => calls.filter((c) => c[1] === "value" && c[4] === "0");
+
+  it("同じ範囲の項目にだけ、HEAD の日時とコミットで 0 を足す（. を含む参照先を取り違えない）", () => {
+    const keys = ["code.loc.ts", "code.loc.app.ts", "code.loc.app.web.ts"].map(num);
+    const values = Object.fromEntries(keys.map((k) => [k.key, [{ value: 2, note: `commit ${old}` }]]));
+    for (const [repo, key] of /** @type {[string | undefined, string][]} */ ([[undefined, "code.loc.ts"], ["app", "code.loc.app.ts"], ["app.web", "code.loc.app.web.ts"]])) {
+      const p3 = fakeP3({ keys, values });
+      record(s, p3.fn, () => {}, repo);
+      expect(zeros(p3.calls)).toEqual([["observer", "value", "add", key, "0", "--at", s.headDate, "--note", `commit ${head}`]]);
+    }
+  });
+
+  it("最新が 0・数値でない・この道具の行数の値が無い・同じコミットを記録済みなら足さない。最新が 0 でなければ、前に 0 があっても足す", () => {
+    const run = (/** @type {object[]} */ values, type = "number") => {
+      const p3 = fakeP3({ keys: [{ key: "code.loc.ts", type }], values: { "code.loc.ts": values } });
+      record(s, p3.fn, () => {});
+      return zeros(p3.calls).length;
+    };
+    const was = { value: 2, note: `commit ${old}` };
+    expect(run([{ value: 0, note: `commit ${"c".repeat(40)}` }, was])).toBe(0);
+    expect(run([was], "string")).toBe(0);
+    expect(run([])).toBe(0);
+    expect(run([{ value: 2, note: "手で入れた" }, { value: 2, note: `commit ${old} repo app` }])).toBe(0);
+    expect(run([{ value: 2, note: `commit ${head}` }])).toBe(0);
+    expect(run([was, { value: 0, note: `commit ${"c".repeat(40)}` }])).toBe(1);
+    expect(run([{ value: 9, note: "手で入れた" }, was])).toBe(1);
+  });
+});
+
+describe("オプションの値の抜け", () => {
+  it("値を取るオプションの次が末尾か、この道具のどのオプションでも、p3 を呼ばずに終了コード 1", async () => {
+    const r = repo();
+    const p3 = fakeP3();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const opt of ["--since", "--exclude", "--repo", "--p3"]) {
+      for (const next of [undefined, "-h", "--help", "--since", "--exclude", "--record", "--repo", "--p3", "--json"]) {
+        err.mockClear();
+        expect(await main(["--record", opt, ...(next ? [next] : [])], { cwd: r.dir, p3: p3.fn }), `${opt} ${next}`).toBe(1);
+        expect(err.mock.calls.join()).toContain(`${opt} には値が要ります`);
+      }
+    }
+    expect(await main(["--record", "--repo=app"], { cwd: r.dir, p3: p3.fn })).toBe(1);
+    expect(p3.calls).toEqual([]);
+  });
+});
+
 describe("p3 の呼び出し", () => {
   it("コマンドは空白で区切り、シェルを通さずに起動する（pnpx @infodb/p3 も pnpm -s p3 も同じ形）。値はそのまま引数で渡す", () => {
     const d = tmp("gitstats-echo-");
@@ -240,7 +292,7 @@ describe("本物の p3 に記録する（一時のデータのフォルダ）", 
       ]),
     );
     expect(shown.values).toHaveLength(2);
-  });
+  }, 60_000);
 
   it("--repo を付けても、途中で失敗した続きだけが入り、付けずに記録した変化とは重ならない", async () => {
     const r = repo();
@@ -260,5 +312,19 @@ describe("本物の p3 に記録する（一時のデータのフォルダ）", 
     expect(Object.fromEntries(l.keys.filter((k) => !k.system).map((k) => [k.key, k.count]))).toEqual({
       "code.loc.app.md": 1, "code.loc.app.ts": 1, "code.loc.md": 1, "code.loc.ts": 1, "change.lines.added": 1, "change.lines.deleted": 1,
     });
+  }, 60_000);
+
+  it("種別の最後のファイルを消してから記録すると、その項目の最新の値が 0 になり、もう一度動かしても増えない", async () => {
+    const r = repo();
+    const real = p3Runner(`node ${P3_BIN} --dir ${join(tmp("gitstats-p3-"), ".p3")}`, r.dir);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const go = () => main(["--record", "--repo", "app", "--since", "HEAD"], { cwd: r.dir, p3: real });
+    expect(await go()).toBe(0);
+    execFileSync("git", ["rm", "-q", "b.md"], { cwd: r.dir });
+    execFileSync("git", ["commit", "-q", "-m", "消す"], { cwd: r.dir, env: { ...process.env, GIT_COMMITTER_DATE: "2026-12-02T00:00:00Z" } });
+    expect(await go()).toBe(0);
+    expect(await go()).toBe(0);
+    const shown = /** @type {{ values: { value: number }[] }} */ (real(["observer", "show", "code.loc.app.md"]));
+    expect(shown.values.map((v) => v.value)).toEqual([0, 1]);
   }, 60_000);
 });

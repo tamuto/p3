@@ -5,6 +5,9 @@ import { collect, total, UsageError } from "./stats.mjs";
 /** p3 の項目キーの長さの上限 */
 const MAX_KEY = 100;
 
+/** この道具のオプション。値を取るオプションのすぐ後にあれば、値の抜けとみなす */
+const OPTIONS = new Set(["-h", "--help", "--since", "--exclude", "--record", "--repo", "--p3", "--json"]);
+
 const USAGE = `p3-gitstats — git の履歴から種別ごとの行数とコミットごとの変化を数える（README.md）
 
 使い方: p3-gitstats [--since <コミットかタグ>] [--exclude <glob>]... [--record [--repo <参照先>] [--p3 "<コマンド>"]] [--json]
@@ -34,7 +37,7 @@ export function parseArgs(argv) {
     const a = argv[i];
     const value = () => {
       const v = argv[++i];
-      if (v === undefined) throw new UsageError(`${a} には値が要ります`);
+      if (v === undefined || OPTIONS.has(v)) throw new UsageError(`${a} には値が要ります`);
       return v;
     };
     if (a === "-h" || a === "--help") o.help = true;
