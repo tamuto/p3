@@ -93,7 +93,7 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
                                --attach ファイル（PNG / JPEG / xlsx。繰り返し可。作る前に全部確かめ、だめなら要望を作らない）
                                --parent <要望>  子の要望にする（省いた期限・マイルストーン・タグは親から写す）
   request ls                   一覧（--status draft,active ... --milestone 版 --tag 値。繰り返すとどれか。--parent <要望> で直下の子を表示順に）
-  request show [<要望>]         --brief 作業に要る項目だけ（本文・状態・ブランチ・タスクの一覧・親子）
+  request show [<要望>]         --brief 作業に要る項目だけ（本文・状態・ブランチ・集約ブランチ・タスクの一覧・親子）
   request set [<要望>] キー=値   title status due milestone tags areas parent（status: ${REQUEST_STATUSES.join(" ")}。parent= で親を外す）
                                --body 本文|-  本文を書き換える（- は標準入力。どの状態でも書き換えられる。--rev で楽観ロック）
                                例: p3 request show <要望> --brief --json で rev を見て
