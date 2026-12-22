@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { MILESTONE_GOAL_LIMITS, nextGoalId } from "../../../shared/milestoneGoals.ts";
-import { compareMilestoneIds } from "../../../shared/milestoneOrder.ts";
+import { compareMilestoneIds, milestoneRequiredProblems } from "../../../shared/milestoneOrder.ts";
 import type { Milestone, MilestoneGoal } from "../../../shared/types.ts";
 import { api, saveErrorText } from "../../lib/api.ts";
 import { useAppCtx } from "../../lib/appCtx.ts";
@@ -32,6 +32,7 @@ const releasedOf = (rows: readonly Row[]): ReadonlySet<number> => new Set(rows.f
  *   - 行は取り込んだときに版の降順に並べ、編集の間は動かさない（版を書き換えても動かない。足した行は未リリースの最後）。保存する順
  *     （project.yaml）は行の元の順のままで、表示のために並べ替えない。保存して取り込み直すと降順に並べ直す
  *   - 外（CLI・ほかの画面・エディタ）で変わったら、編集中でなければ取り込む。編集中は入力を残して知らせ、読み直しを選べる
+ *   - 版と名称は必須。空（空白だけ）の欄がある間は理由を出して保存できない（閉じた欄の行の分も、保存のボタンの下に出る）
  *   - 保存は編集を始めたときの版（milestonesVersion）を付けて送る。その後に外で変わっていればサーバが断り（409）、入力は残す
  *   - 行の「目的・予定機能」を開くと、目的（複数行）と予定している機能・目標を編集できる（リリース済みでも変えられる）。予定機能の
  *     ID（G1, G2, ...）は足したときに振り、並べ替え・文言の変更で振り直さない。保存は全項目を送る（空なら消す）
@@ -154,23 +155,43 @@ export function MilestoneEditor({
     return null;
   };
   const byKey = new Map(rows.map((r) => [r.key, r]));
+  /** 版か名称が空で保存できない理由（規則は shared/milestoneOrder.ts。ほかの規則はサーバが断る） */
+  const missing = rows.flatMap((r) => milestoneRequiredProblems(r.m));
+  const requiredMark = <span className="ml-1 text-base text-danger">必須</span>;
   /** 1行（未リリースとリリース済みの欄で同じ） */
   const rowOf = (key: number) => {
     const r = byKey.get(key);
     if (!r) return null;
     const lock = lockOf(r);
     const count = inMilestone(r.orig ?? r.m.id);
+    const problems = milestoneRequiredProblems(r.m);
     return (
-      <li key={key} className="flex flex-wrap items-center gap-2 border-b border-line-soft pb-3">
-        <input
-          ref={r.orig === undefined && key === order[order.length - 1] ? added : undefined}
-          aria-label="版"
-          className={cx(inputCls, "!w-32 font-mono")}
-          value={r.m.version}
-          placeholder="1.1.0"
-          onChange={(e) => update(key, { version: e.target.value })}
-        />
-        <input aria-label="名前" className={cx(inputCls, "!w-auto min-w-40 flex-1")} value={r.m.title} placeholder="名前" onChange={(e) => update(key, { title: e.target.value })} />
+      <li key={key} className="flex flex-wrap items-end gap-2 border-b border-line-soft pb-3">
+        <label className="block">
+          <span className="text-base">版{requiredMark}</span>
+          <input
+            ref={r.orig === undefined && key === order[order.length - 1] ? added : undefined}
+            aria-label="版"
+            required
+            aria-invalid={!r.m.version.trim()}
+            className={cx(inputCls, "mt-1 !w-32 font-mono", !r.m.version.trim() && "!border-danger")}
+            value={r.m.version}
+            placeholder="1.1.0"
+            onChange={(e) => update(key, { version: e.target.value })}
+          />
+        </label>
+        <label className="block min-w-40 flex-1">
+          <span className="text-base">名称{requiredMark}</span>
+          <input
+            aria-label="名称"
+            required
+            aria-invalid={!r.m.title.trim()}
+            className={cx(inputCls, "mt-1", !r.m.title.trim() && "!border-danger")}
+            value={r.m.title}
+            placeholder="名称"
+            onChange={(e) => update(key, { title: e.target.value })}
+          />
+        </label>
         <input aria-label="期限" type="date" className={`${inputCls} !w-44 shrink-0`} value={r.m.due ?? ""} onChange={(e) => update(key, { due: e.target.value || undefined })} />
         <label className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
           <input type="checkbox" checked={!!r.m.done} onChange={(e) => update(key, { done: e.target.checked || undefined })} />
@@ -181,6 +202,7 @@ export function MilestoneEditor({
           削除
         </Button>
         {lock && <p className="w-full text-base text-fg-4">{lock}</p>}
+        {problems.length > 0 && <p className="w-full text-base text-danger">{problems.join(" / ")}</p>}
         <div className="w-full">
           <PlainButton className="text-base text-fg-3 underline-offset-2 hover:underline" aria-expanded={open.has(key)} aria-controls={`ms-goals-${key}`} onClick={() => toggle(key)}>
             {open.has(key) ? "▾" : "▸"} 目的・予定機能
@@ -219,7 +241,7 @@ export function MilestoneEditor({
       <Button onClick={add}>＋ マイルストーンを追加</Button>
       {unknownNotes.length > 0 && <Alert tone="warn" live="off">⚠ project.yaml に無いマイルストーンのノート: {unknownNotes.join(", ")}（「リリースノート」タブで読めます）</Alert>}
       <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4">
-        <Button variant="primary" disabled={!dirty || busy} onClick={() => void save()}>
+        <Button variant="primary" disabled={!dirty || busy || missing.length > 0} onClick={() => void save()}>
           保存
         </Button>
         <Button variant="cancel" disabled={!dirty || busy} onClick={() => (reset(), setMsg(null))}>
@@ -227,6 +249,11 @@ export function MilestoneEditor({
         </Button>
         {msg && <Alert tone={msg.ok ? "ok" : "danger"} live={msg.ok ? "status" : "alert"}>{msg.ok ? msg.text : `保存できませんでした: ${msg.text}`}</Alert>}
         {dirty && !msg && !changedElsewhere && <span className="text-fg-4">未保存の変更があります</span>}
+        {dirty && missing.length > 0 && (
+          <Alert tone="danger" live="status" className="w-full">
+            保存できません: {missing.join(" / ")}
+          </Alert>
+        )}
       </div>
       {changedElsewhere && (
         <Alert tone="warn" live="status" box className="flex flex-wrap items-center gap-3 p-3!">

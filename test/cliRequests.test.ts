@@ -137,7 +137,7 @@ describe("p3 milestone と要望の管理項目", () => {
   it("マイルストーンを作り、要望に期限・マイルストーン・タグを付け、進捗をマイルストーンごとにまとめる", async () => {
     const { root, rid } = await initialized();
     expect(p3(root, ["milestone", "add", "v0.2", "--title", "要望単位の運用", "--due", "2026-11-30"]).code).toBe(0);
-    expect(p3(root, ["milestone", "add", "v0.2"]).err).toContain("既にあります");
+    expect(p3(root, ["milestone", "add", "v0.2", "--title", "重複"]).err).toContain("既にあります");
     expect(p3(root, ["request", "set", rid, "milestone=nope"]).err).toContain("マイルストーンがありません");
     expect(p3(root, ["request", "set", rid, "milestone=v0.2", "due=2026-11-15", "tags=ui,feature"]).code).toBe(0);
     const other = p3(root, ["request", "new", "別の要望", "--tag", "bug", "--json"]).json();
@@ -153,6 +153,28 @@ describe("p3 milestone と要望の管理項目", () => {
     expect(m).toEqual({ id: expect.stringMatching(/^\d{6}-[0-9a-z]{5}$/), version: "v0.2", title: "要望単位の運用", due: "2026-11-30", done: true });
   });
 
+  it("版と名称は必須。add は省略・空・空白を断り、set は指定しない項目を変えず、空を指定したら何も書かない", async () => {
+    const { root } = await initialized();
+    const yaml = () => readFileSync(join(root, ".p3", "project.yaml"), "utf8");
+    const before = yaml();
+    for (const args of [["1.0.0"], ["1.0.0", "--title", ""], ["1.0.0", "--title", "  "], [], ["", "--title", "題"], [" ", "--title", "題"]]) {
+      const r = p3(root, ["milestone", "add", ...args]);
+      expect(r.code, args.join(",")).toBe(1);
+      expect(r.err).toContain("版と名称は必須");
+    }
+    expect(yaml()).toBe(before);
+    expect(p3(root, ["milestone", "add", "1.0.0", "--title", "最初"]).code).toBe(0);
+    const added = yaml();
+    for (const args of [["--title", ""], ["--title", "  "], ["--version", ""], ["--version", " "]]) {
+      const r = p3(root, ["milestone", "set", "1.0.0", ...args, "--done"]);
+      expect(r.code, args.join(",")).toBe(1);
+      expect(r.err).toContain("入力してください");
+    }
+    expect(yaml()).toBe(added);
+    expect(p3(root, ["milestone", "set", "1.0.0", "--done"]).code).toBe(0);
+    expect(p3(root, ["milestone", "show", "1.0.0", "--json"]).json()).toMatchObject({ version: "1.0.0", title: "最初", done: true });
+  });
+
   it("ID は p3 が振り、人は版で指す。版を変えても要望・観測の値・ノートは付け替えず、改版の前の版では当たらない", async () => {
     const { root, rid } = await initialized();
     const added = p3(root, ["milestone", "add", "1.0.2", "--title", "機能改善"]);
@@ -161,7 +183,7 @@ describe("p3 milestone と要望の管理項目", () => {
     expect(id).toMatch(/^\d{6}-[0-9a-z]{5}$/);
     // 人向けの表示に ID は出さない
     for (const args of [[], ["show", "1.0.2"]]) expect(p3(root, ["milestone", ...args]).out).not.toContain(id);
-    expect(p3(root, ["milestone", "add", "1.0.2"]).err).toContain("同じ版のマイルストーンが既にあります");
+    expect(p3(root, ["milestone", "add", "1.0.2", "--title", "重複"]).err).toContain("同じ版のマイルストーンが既にあります");
     expect(p3(root, ["request", "set", rid, "milestone=1.0.2"]).code).toBe(0);
     expect(p3(root, ["request", "show", rid, "--json"]).json().item.milestone).toBe(id);
     expect(p3(root, ["observer", "key", "add", "dev.score", "--name", "点", "--type", "number"]).code).toBe(0);
@@ -189,7 +211,7 @@ describe("p3 milestone と要望の管理項目", () => {
     expect(readdirSync(join(root, ".p3", "release-notes"))).toEqual(before);
     expect(p3(root, ["release-notes"]).out).toContain("1.1.0");
     // 版の重複は改版でも断る
-    p3(root, ["milestone", "add", "1.2.0"]);
+    p3(root, ["milestone", "add", "1.2.0", "--title", "次"]);
     expect(p3(root, ["milestone", "set", "1.2.0", "--version", "1.1.0"]).err).toContain("同じ版のマイルストーンが既にあります");
   });
 

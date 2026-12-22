@@ -49,7 +49,7 @@ export const AI_MANIFEST = {
       method: "PUT",
       path: "/api/project",
       desc:
-        "プロジェクト設定を項目ごとに保存する。milestones の各項目は version（版。必須・重複不可）と、既にある行は id（新しい行は省くとサーバが振る）を持つ。" +
+        "プロジェクト設定を項目ごとに保存する。milestones の各項目は version（版。必須・重複不可）・title（名称。必須）と、既にある行は id（新しい行は省くとサーバが振る）を持つ。" +
         "purpose（目的）・goals（予定機能 {id, text}）も持てる（キーを省くと今の値を残す。null・空で消す）。" +
         "baseBranch（基準ブランチの上書き）・milestoneBranchPattern（マイルストーンブランチの形。{version} {id}）は、null・空で外す。" +
         "milestonesVersion を付けると最新と照らし、違えば 409 code: milestones_conflict で何も書かない",

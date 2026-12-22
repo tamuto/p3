@@ -111,9 +111,9 @@ const projectPatch = z
       z.object({
         /** 既にある行の ID（照合に使う。新しい行は省き、サーバが振る） */
         id: z.string().min(1).optional(),
-        /** 人が見て指定する版（重複は保存の側で断る）。省くと、既にある行は今の版（無ければ id）のまま */
-        version: z.string().regex(MILESTONE_VERSION, "マイルストーンの版は英数字と . _ -").optional(),
-        title: z.string().min(1),
+        /** 人が見て指定する版と名称。どちらも必須（空白だけの名称・版の重複は保存の側で断る） */
+        version: z.string({ error: "マイルストーンの版を入力してください" }).regex(MILESTONE_VERSION, "マイルストーンの版は英数字と . _ -"),
+        title: z.string({ error: "マイルストーンの名称を入力してください" }),
         due: date.optional(),
         done: z.boolean().optional(),
         // 目的・予定機能（キーを省くと今の値を残す。null・空で消す）。件数・文字数・空・重複の規則は保存の側（shared/milestoneGoals.ts）
@@ -137,7 +137,6 @@ const projectPatch = z
     const ids = p.milestones?.flatMap((x) => (x.id ? [x.id] : [])) ?? [];
     const dup = ids.find((x, i) => ids.indexOf(x) !== i);
     if (dup) ctx.addIssue({ code: "custom", message: `マイルストーンの id が重複しています: ${dup}` });
-    if (p.milestones?.some((x) => !x.id && !x.version)) ctx.addIssue({ code: "custom", message: "新しいマイルストーンには版（version）が要ります" });
   });
 
 /** null は「項目を消す」意味。frontmatter から外すため undefined に変換 */
@@ -207,11 +206,9 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
     // 使っている要望・リリースノートのあるマイルストーンは消さない（CLI の milestone rm と同じ規則）
     if (rows) await checkMilestoneRemoval(ctx, rows.flatMap((m) => (m.id ? [m.id] : [])));
     // 新しい行（id なし）には ID を振る。人には版だけを見せる
-    const now = (id?: string) => ws.project.milestones.find((x) => x.id === id);
     const milestones = rows?.map((m) => ({
       ...(Object.fromEntries(Object.entries(m).filter(([, v]) => v !== undefined)) as typeof m),
       id: m.id ?? newRequestId(),
-      version: m.version ?? now(m.id)?.version ?? m.id!,
     }));
     return c.json(await ws.saveProject({ ...patch, ...(milestones ? { milestones } : {}) }, { milestonesVersion }));
   });

@@ -48,10 +48,22 @@ export function milestoneLabel(list: readonly { id: string; version: string }[],
   return list.find((m) => m.id === id)?.version ?? (/^\d{6}-[0-9a-z]{5}$/.test(id) ? "未登録のマイルストーン" : id);
 }
 
-/** 保存できない版（使えない文字・重複） */
-export function milestoneVersionProblems(list: readonly { version: string }[]): string[] {
+/** 版と名称はどちらも必須（空白だけも空）。保存できない理由（1件のマイルストーンの分） */
+export function milestoneRequiredProblems(m: { version: string; title: string }): string[] {
+  const version = m.version.trim();
+  const title = m.title.trim();
+  return [
+    ...(version ? [] : [title ? `名称「${title}」のマイルストーンの版を入力してください` : "マイルストーンの版を入力してください"]),
+    ...(title ? [] : [version ? `版 ${version} の名称を入力してください` : "マイルストーンの名称を入力してください"]),
+  ];
+}
+
+/** 保存できない版と名称（版か名称の空、版に使えない文字・重複） */
+export function milestoneNameProblems(list: readonly { version: string; title: string }[]): string[] {
   const seen = new Set<string>();
   return list.flatMap((m) => {
+    const missing = milestoneRequiredProblems(m);
+    if (missing.length) return missing;
     if (!MILESTONE_VERSION.test(m.version)) return [`版に使えるのは英数字と . _ - です: ${m.version}`];
     if (seen.has(m.version)) return [`同じ版のマイルストーンが既にあります: ${m.version}`];
     seen.add(m.version);

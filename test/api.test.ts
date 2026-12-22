@@ -118,9 +118,9 @@ describe("REST API", () => {
     const ok = await call("PUT", "/project", { name: "新しい名前" });
     expect(ok.body).toMatchObject({ name: "新しい名前" });
     // 送った項目だけを変える（設定の基本とマイルストーンのタブは、互いの項目を送らない）
-    await call("PUT", "/project", { milestones: [{ id: "v1", title: "最初" }] });
-    expect((await call("PUT", "/project", { name: "もう一度", description: "説明" })).body).toMatchObject({ name: "もう一度", milestones: [{ id: "v1", title: "最初" }] });
-    expect((await call("PUT", "/project", { milestones: [{ id: "v1", title: "最初", done: true }] })).body).toMatchObject({ name: "もう一度", description: "説明" });
+    await call("PUT", "/project", { milestones: [{ id: "v1", version: "v1", title: "最初" }] });
+    expect((await call("PUT", "/project", { name: "もう一度", description: "説明" })).body).toMatchObject({ name: "もう一度", milestones: [{ id: "v1", version: "v1", title: "最初" }] });
+    expect((await call("PUT", "/project", { milestones: [{ id: "v1", version: "v1", title: "最初", done: true }] })).body).toMatchObject({ name: "もう一度", description: "説明" });
     // ブランチの設定: 省いた項目は残り、空・null で外れる。規則は CLI と同じ
     const branches = await call("PUT", "/project", { baseBranch: "develop", milestoneBranchPattern: "stage/{version}" });
     expect(branches.body).toMatchObject({ baseBranch: "develop", milestoneBranchPattern: "stage/{version}", name: "もう一度", milestones: [{ id: "v1" }] });
@@ -133,19 +133,33 @@ describe("REST API", () => {
 
   it("マイルストーン: 重複と使用中の削除を拒み、要望には定義済みのものだけ付けられる", async () => {
     const { call, rid } = await setup();
-    const dup = await call("PUT", "/project", { milestones: [{ id: "v1", title: "a" }, { id: "v1", title: "b" }] });
+    const dup = await call("PUT", "/project", { milestones: [{ id: "v1", version: "v1", title: "a" }, { id: "v1", version: "v2", title: "b" }] });
     expect(dup.status).toBe(400);
-    expect((await call("PUT", "/project", { milestones: [{ id: "v1", title: "最初", due: "2026-11-30" }] })).status).toBe(200);
+    expect((await call("PUT", "/project", { milestones: [{ id: "v1", version: "v1", title: "最初", due: "2026-11-30" }] })).status).toBe(200);
     const r = await call("PATCH", `/requests/${rid}`, { milestone: "v1", due: "2026-11-01", tags: ["ui"] });
     expect(r.body).toMatchObject({ milestone: "v1", due: "2026-11-01", tags: ["ui"] });
     expect((await call("PUT", "/project", { milestones: [] })).body.error).toContain("使用中のマイルストーン");
     expect((await call("PATCH", `/requests/${rid}`, { milestone: null, due: null })).body).not.toHaveProperty("milestone");
     expect((await call("PUT", "/project", { milestones: [] })).status).toBe(200);
     // 作成のときから期限・マイルストーン・タグを付けられる
-    await call("PUT", "/project", { milestones: [{ id: "v2", title: "次" }] });
+    await call("PUT", "/project", { milestones: [{ id: "v2", version: "v2", title: "次" }] });
     const created = await call("POST", "/requests", { title: "最初から", milestone: "v2", due: "2026-12-01", tags: ["ui"] });
     expect(created.body).toMatchObject({ milestone: "v2", due: "2026-12-01", tags: ["ui"], status: "draft" });
     expect((await call("POST", "/requests", { title: "x", milestone: "nope" })).status).toBe(400);
+  });
+
+  it("マイルストーン: 版か名称が欠けた行が1つでもあれば 400 で、他の行も同時に送った設定も変えない", async () => {
+    const { call } = await setup({ milestones: [{ id: "v1", version: "v1", title: "最初" }] });
+    const before = (await call("GET", "/project")).body.project;
+    const bad = [undefined, null, "", "  "];
+    for (const id of ["v1", undefined])
+      for (const key of ["version", "title"])
+        for (const value of bad) {
+          const row = { id, version: "v9", title: "次", [key]: value };
+          const res = await call("PUT", "/project", { name: "変わらない", milestones: [{ id: "v1", version: "v1", title: "改名" }, ...(id ? [] : [row])].map((m) => (id && m.id === id ? row : m)) });
+          expect(res.status, `${id} ${key}=${JSON.stringify(value)}`).toBe(400);
+        }
+    expect((await call("GET", "/project")).body.project).toEqual(before);
   });
 
   it("マイルストーン: 版を書いていない既存の 1.0.2 を 1.1.0 にしても、ID・要望・ノートの保存先・データの形は変わらない", async () => {

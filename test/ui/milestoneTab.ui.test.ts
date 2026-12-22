@@ -68,7 +68,7 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
       // 足した行の ID に入力の位置が移る
       expect(await idInputs(page).first().evaluate((el) => el === document.activeElement)).toBe(true);
       await page.keyboard.type("v1");
-      await panel(page).getByLabel("名前").fill("最初のリリース");
+      await panel(page).getByLabel("名称").fill("最初のリリース");
       await panel(page).getByLabel("期限").fill("2026-11-30");
       await until.visible(tab(page, "マイルストーン").getByText("●"));
       await panel(page).getByRole("button", { name: "保存", exact: true }).click();
@@ -152,6 +152,43 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
     });
   });
 
+  it("版と名称は必須。新しい行でも今ある行でも、空の欄の理由を出して保存できない。直して保存すると読み直しても残る", async () => {
+    const { page, step } = s;
+    const save = () => panel(page).getByRole("button", { name: "保存", exact: true });
+    await step("今ある行の名称を空にすると、理由が出て保存できない", async () => {
+      await page.goto("/release-notes?tab=milestones");
+      await expect.poll(() => shownIds(page)).toContain("v1");
+      const v1 = await row(page, "v1");
+      await until.visible(v1.getByText("必須").first());
+      await v1.getByLabel("名称").fill("  ");
+      await until.visible(v1.getByText("版 v1 の名称を入力してください"));
+      await until.visible(panel(page).getByText(/保存できません: 版 v1 の名称を入力してください/));
+      expect(await save().isDisabled()).toBe(true);
+      await v1.getByLabel("名称").fill("必須の確認");
+      expect(await save().isDisabled()).toBe(false);
+    });
+    await step("足した行も両方を入れるまで保存できない", async () => {
+      await panel(page).getByRole("button", { name: "＋ マイルストーンを追加" }).click();
+      await until.visible(panel(page).getByText(/保存できません: マイルストーンの版を入力してください/));
+      expect(await save().isDisabled()).toBe(true);
+      await panel(page).getByLabel("名称").last().fill("足した行");
+      await until.visible(panel(page).getByText(/保存できません: 名称「足した行」のマイルストーンの版を入力してください/));
+      await idInputs(page).last().fill("v9");
+      await save().click();
+      await until.visible(panel(page).getByRole("status").filter({ hasText: "保存しました" }));
+      await page.reload();
+      await expect.poll(() => shownIds(page)).toContain("v9");
+      await until.value((await row(page, "v1")).getByLabel("名称"), "必須の確認");
+      await until.value((await row(page, "v9")).getByLabel("名称"), "足した行");
+    });
+    await step("後のシナリオのために、足した行を消して名称を戻す", async () => {
+      await (await row(page, "v9")).getByRole("button", { name: "削除" }).click();
+      await (await row(page, "v1")).getByLabel("名称").fill("最初のリリース");
+      await save().click();
+      await until.visible(panel(page).getByRole("status").filter({ hasText: "保存しました" }));
+    });
+  });
+
   it("要望・ノートのある行は消せない（理由を出す。版は変えられる）。保存の失敗では入力を残す。消した・変えた版は保存で反映する", async () => {
     const { page, step } = s;
     await s.env.p3(["milestone", "add", "v2", "--title", "次"]);
@@ -217,12 +254,12 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
     await step("編集中に CLI で足されると知らせ、入力は残る。読み直すと最新になる", async () => {
       await page.goto("/release-notes?tab=milestones");
       await until.count(idInputs(page), 3);
-      await (await row(page, "v2")).getByLabel("名前").fill("書きかけの名前");
+      await (await row(page, "v2")).getByLabel("名称").fill("書きかけの名前");
       await s.env.p3(["milestone", "add", "v5", "--title", "外で足した"]);
       await reload(page);
       await until.visible(panel(page).getByText(/編集中にマイルストーンが他で変わりました/));
       expect(await shownIds(page)).toEqual(["v2", "v1", "v0"]);
-      await until.value((await row(page, "v2")).getByLabel("名前"), "書きかけの名前");
+      await until.value((await row(page, "v2")).getByLabel("名称"), "書きかけの名前");
       await panel(page).getByRole("button", { name: "入力を捨てて最新を読み直す" }).click();
       await until.count(idInputs(page), 4);
       expect(await shownIds(page)).toEqual(["v5", "v2", "v1", "v0"]);
@@ -242,7 +279,7 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
     await step("マイルストーンを編集中に外で基本が変わっても、マイルストーンの保存で巻き戻らない", async () => {
       await page.goto("/release-notes?tab=milestones");
       await until.count(idInputs(page), 5);
-      await (await row(page, "v6")).getByLabel("名前").fill("直した名前");
+      await (await row(page, "v6")).getByLabel("名称").fill("直した名前");
       await s.env.p3(["config", "set", "name=外の名前"]);
       await reload(page);
       await panel(page).getByRole("button", { name: "保存", exact: true }).click();

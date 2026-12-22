@@ -5,7 +5,7 @@ import YAML from "yaml";
 import { parseRef, REQUEST_ID, TASK_ID, taskId } from "../../shared/refs.ts";
 import { milestoneGoalProblems, tidyMilestoneGoals } from "../../shared/milestoneGoals.ts";
 import { branchRuleProblems } from "../../shared/branchRules.ts";
-import { milestoneVersionProblems } from "../../shared/milestoneOrder.ts";
+import { milestoneNameProblems } from "../../shared/milestoneOrder.ts";
 import { qualityPlain, type QualityConfig } from "../../features/quality/shared/quality.ts";
 import type { Milestone, ProjectConfig, ReleaseLocalResult, ReleaseLocalRun, Request, ServerEvent, SummaryMaterial, Task } from "../../shared/types.ts";
 import { fileLayout, folderLayout, MarkdownCollection, NotFoundError, type PreparedLoad } from "./collection.ts";
@@ -358,7 +358,7 @@ export class Workspace {
     if (opts.milestonesVersion !== undefined && opts.milestonesVersion !== now) throw new MilestonesConflictError(opts.milestonesVersion, now);
     const next = make(this.project);
     next.milestones = next.milestones.map((m) => tidyMilestoneGoals(m));
-    const problems = [...milestoneVersionProblems(next.milestones), ...next.milestones.flatMap((m) => milestoneGoalProblems(m)), ...(checkBranches ? branchRuleProblems(next) : [])];
+    const problems = [...milestoneNameProblems(next.milestones), ...next.milestones.flatMap((m) => milestoneGoalProblems(m)), ...(checkBranches ? branchRuleProblems(next) : [])];
     if (problems.length) throw new ProjectInputError(problems.join(" / "));
     await writeProjectFile(path, next);
     await this.loadProject();

@@ -39,7 +39,8 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
                                  all は全参照先で、個別の名前とは一緒に使えない。--repo を繰り返せるのは quality add / set だけ。--how= で確かめ方を外す
                                タスクを作るときに、作業先に当てはまる基準を受け入れ基準に足す（既にあるタスクは変えない）。P3 はコマンドを実行しない
   progress                     要望ごとの進捗（マイルストーンごと。--all で完了・見送りも。既定でも対応済を出す）
-  milestone [ls | add <版> | set <版> | rm <版>]  マイルストーン（リリース。人は版で指す。ID は p3 が振る）  --title 名前 --due YYYY-MM-DD --done
+  milestone [ls | add <版> --title <名称> | set <版> | rm <版>]  マイルストーン（リリース。人は版で指す。ID は p3 が振る）  --title 名称 --due YYYY-MM-DD --done
+                               版と名称は必須（add は --title が要る。set は指定しない項目を変えず、空は断る）
   milestone set <版> --version <新しい版>  版を変える（要望・ノート・レビュー・観測の値は付け替えない）。--if-match <値> で競合を確かめる
   milestone show <版>          目的・予定している機能（--json の milestonesVersion が --if-match の値）
   milestone purpose <版>       目的を保存する  --body 本文|- / --file 目的.md / --off（外す）
