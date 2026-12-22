@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { slugify } from "@infodb/p3-shared/node/fsutil.ts";
 import type { Workspace } from "./store/workspace.ts";
-import { branchNameProblem, milestoneBranchName } from "../shared/branchRules.ts";
+import { branchNameProblem, milestoneBranchName, milestonePatternProblem } from "../shared/branchRules.ts";
 import type { RepoOutput, Request, Task, Workstream } from "../shared/types.ts";
 import { repoTargetProblem, requestWorkstreams } from "../shared/workTarget.ts";
 
@@ -112,7 +112,7 @@ export interface Integration {
   milestone: { id: string; version: string | null } | null;
   /** マイルストーンブランチ。マイルストーンが無い・決まらないなら null */
   milestoneBranch: string | null;
-  /** 参照先の名前 → 集約ブランチ（決まらなければ null）。ブランチを割り当てた作業先だけ */
+  /** 参照先の名前 → 集約ブランチ（決まらなければ null）。今のタスク（状態は問わない）の作業先のうち、ブランチを割り当てたものだけ */
   branches: Record<string, string | null>;
   /** タスクの作業先のうち、ブランチの割り当てが無いもの（git でないフォルダか、まだ割り当てていない） */
   unassigned: string[];
@@ -127,8 +127,10 @@ export interface Integration {
 export function integrationOf(ws: Workspace, r: Request): Integration {
   const { baseBranch, milestoneBranchPattern: pattern, milestones } = ws.project;
   const streams = requestWorkstreams(r);
-  const unassigned = [...new Set(ws.tasksOf(r.id).list().flatMap((t) => (t.repo && !streams[t.repo] ? [t.repo] : [])))];
-  const to = (branch: (w: Workstream) => string | null) => Object.fromEntries(Object.entries(streams).map(([name, w]) => [name, branch(w)]));
+  // 割り当ては作業先を変えても残るので、集約先は今のタスクの作業先から選ぶ
+  const used = new Set(ws.tasksOf(r.id).list().flatMap((t) => (t.repo ? [t.repo] : [])));
+  const unassigned = [...used].filter((name) => !streams[name]);
+  const to = (branch: (w: Workstream) => string | null) => Object.fromEntries(Object.entries(streams).flatMap(([name, w]) => (used.has(name) ? [[name, branch(w)]] : [])));
   if (!r.milestone) return { baseBranch, milestone: null, milestoneBranch: null, branches: to((w) => w.branch), unassigned };
 
   const m = milestones.find((x) => x.id === r.milestone);
@@ -137,7 +139,7 @@ export function integrationOf(ws: Workspace, r: Request): Integration {
     ? "要望のマイルストーンが登録にありません（p3 milestone ls で確かめ、p3 request set <要望ID> milestone=<版> で付け直す）"
     : name === undefined
       ? "マイルストーンブランチの形が決まっていません（p3 config set milestoneBranchPattern=<形>。{version} は版、{id} は ID）"
-      : branchNameProblem(name);
+      : (milestonePatternProblem(pattern!) ?? branchNameProblem(name));
   const milestoneBranch = reason ? null : name!;
   return { baseBranch, milestone: { id: r.milestone, version: m?.version ?? null }, milestoneBranch, branches: to(() => milestoneBranch), unassigned, ...(reason ? { reason } : {}) };
 }
@@ -145,7 +147,7 @@ export function integrationOf(ws: Workspace, r: Request): Integration {
 /** 集約ブランチの行（request show の表の出力） */
 export function formatIntegration(v: Integration): string[] {
   const names = Object.entries(v.branches);
-  const target = v.reason ? `（決まりません）${v.reason}` : (v.milestoneBranch ?? (names.map(([n, b]) => `${n}: ${b}`).join("、") || "（要望ブランチがまだ割り当てられていません）"));
+  const target = v.reason ? `（決まりません）${v.reason}` : (v.milestoneBranch ?? (names.map(([n, b]) => `${n}: ${b}`).join("、") || "（ブランチを割り当てた作業先のタスクがありません）"));
   return [`  基準ブランチ  ${v.baseBranch ?? "（リポジトリごとのリモートの既定のブランチ）"}`, `  集約ブランチ  ${target}`];
 }
 

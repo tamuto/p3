@@ -24,7 +24,7 @@ p3 の操作（着手・完了・変更の記録・止まっている理由な�
 
 - `baseBranch`: 基準ブランチ。`null` なら、そのリポジトリのリモートの既定のブランチ（`git ls-remote --symref origin HEAD` の `ref: refs/heads/<名前>`。`main` とは限らない）
 - `milestone`・`milestoneBranch`: 要望のマイルストーン（ID と版）と、そのブランチ
-- `branches`: 参照先（リポジトリ）ごとの集約ブランチ。`reason` があれば決まっていない。**推測で代えず、理由を人に伝えて止める**
+- `branches`: 今のタスクの作業先（リポジトリ）ごとの集約ブランチ。`reason` があれば決まっていない。**推測で代えず、理由を人に伝えて止める**
 - `unassigned`: ブランチの割り当てが無い作業先。git でないフォルダならこの手順の対象外。git のリポジトリなら人に伝えて止める
 
 集約ブランチは、**作業を終えてマージ・push するときの値**で決める。作業を始めたときの値は覚えておかなくてよい。
@@ -81,23 +81,68 @@ p3 の操作（着手・完了・変更の記録・止まっている理由な�
 git fetch origin
 git switch stage/1.5.0
 git merge --ff-only origin/stage/1.5.0                     # リモートにあるとき。早送りできなければ止めて人に伝える
-git merge --no-ff -m "Merge branch 'req/261222-j03n6-x'" req/261222-j03n6-x
-git log -1 --format=%B | grep -oE '[0-9]{6}-[a-z0-9]{5}' | sort -u   # この要望の ID 1つだけになること
+git merge --no-ff -m "Merge 261222-j03n6: req/261222-j03n6-x" req/261222-j03n6-x
 # ここで検証をもう一度全部通す
+# ここで「公開するコミットを確かめる」（下）を通す
 git push origin stage/1.5.0
 ```
 
-- `-m` を付ける。git の既定のメッセージはマージ先の名前も入れるので、ブランチ名にマイルストーンの ID があると ID が2つになる
+- `-m` を付け、**要望 ID を独立した語で書く**（`Merge <要望ID>: <要望ブランチ>`）。ブランチ名だけだと、名前の形（`work{id}` など）によっては GitStats が ID を読めない。
+  git の既定のメッセージはマージ先の名前も入れるので、ブランチ名にマイルストーンの ID があると ID が2つになる
+- 未コミットの変更と重なってマージが始まらなければ、消したり退避（stash）したりせず、止めて人に伝える
 - マージの後の検証が通らなければ push しない（要望ブランチで直し、未公開のマージを作り直す）
 - 衝突したら「衝突したとき」、断られたら「push を断られたとき」へ
 
 ### 5b. マイルストーンなし: 要望ブランチを push する
+
+先に「公開するコミットを確かめる」（次）を通す。
 
 ```bash
 git push -u origin req/261222-j03n6-x
 ```
 
 **ここで終わり**。集約のためのブランチもマージのコミットも作らない。PR の作成と基準ブランチへのマージは人が行う。
+
+### 公開するコミットを確かめる（5a・5b の push の直前に毎回）
+
+これから公開するコミット（リモートの集約ブランチに無いもの。集約ブランチがまだ無ければ、リモートの基準ブランチに無いもの）が、全部この要望のものかを確かめる。
+マイルストーンの付け替えで混ざった別の要望や、手元の集約ブランチだけにあったコミットを、ここで見つける。
+集約ブランチに切り替えた状態で、2行目の4つの値を今回のものにして動かす（集約ブランチ・基準ブランチ・要望 ID・p3 のデータのフォルダ = `p3 whoami --json` の `dataDir`）。
+
+```bash
+node --input-type=module - \
+  stage/1.5.0 main 261222-j03n6 .p3 <<'JS'
+import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { isAbsolute, relative, sep } from "node:path";
+const [branch, base, id, data] = process.argv.slice(2);
+const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 2 ** 28 }).trim();
+git("fetch", "-q", "origin");
+const from = git("ls-remote", "origin", `refs/heads/${branch}`) ? branch : base;
+// 要望 ID の読み方は p3-gitstats と同じ（前後が英小文字・数字でないもの。同じ ID が何度あっても1つ）
+const idsOf = (sha) => [...new Set(git("log", "-1", "--format=%B", sha).match(/(?<![0-9a-z])\d{6}-[a-z0-9]{5}(?![0-9a-z])/g))];
+const dir = relative(realpathSync(git("rev-parse", "--show-toplevel")), realpathSync(data));
+const inData = (path) => dir !== "" && !isAbsolute(dir) && dir.split(sep)[0] !== ".." && path.startsWith(`${dir.split(sep).join("/")}/`);
+const pathsOf = (sha) => git("diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "--no-renames", "-z", sha).split("\0").filter(Boolean);
+const ok = (sha) => {
+  const ids = idsOf(sha);
+  if (ids.length) return ids.length === 1 && ids[0] === id;
+  const paths = pathsOf(sha); // ID が無くてよいのは、p3 のデータだけを変えた記録のコミット
+  return paths.length > 0 && paths.every(inData);
+};
+const list = git("log", "--no-merges", "--format=%H", `refs/remotes/origin/${from}..HEAD`).split("\n").filter(Boolean);
+const bad = list.filter((sha) => !ok(sha));
+const merged = git("log", "-1", "--format=%P").includes(" ");
+if (merged && idsOf("HEAD").join() !== id) bad.push("HEAD");
+for (const sha of bad) console.error(`対象外: ${git("log", "-1", "--format=%h %an %s", sha)}`);
+console.log(`origin/${from}..HEAD のコミット ${list.length} 件、対象外 ${bad.length} 件`);
+process.exitCode = bad.length ? 1 : 0;
+JS
+```
+
+- **終了コード 0 のときだけ push する**。fetch などの失敗で 0 以外になったときも push しない
+- 「対象外」が出たら push せず、その一覧を人に見せて止める。**自分で取り除いたり、別のブランチへ移したりしない**
+- `対象外` がマージのメッセージだけ（自分がまだ公開していないマージ）なら、メッセージを直してやり直してよい
 
 ### 6. 記録する
 
@@ -149,7 +194,7 @@ pnpx @infodb/p3-gitstats --record --repo app --since <分岐元>      # マイ�
 2. 残りのリポジトリがあれば、同じ流れを回す
 3. 全部のリポジトリで下の「完了の条件」がそろったら、要望を対応済にする（`p3 request set <要望ID> status=resolved`）
 4. p3 のデータが作業しているリポジトリの中で git 管理されているなら、変わった要望のフォルダと観測のファイルを、記録だけのコミットにして集約ブランチへ push する
-   （メッセージに要望 ID を入れない）。この push は成果ではないので、GitStats と `flow.request` は記録しない
+   （メッセージに要望 ID を入れない。push の前に「公開するコミットを確かめる」も通す）。この push は成果ではないので、GitStats と `flow.request` は記録しない
 5. 人に伝える: 集約ブランチと push したコミット、記録したもの。基準ブランチへの反映と、要望の完了済は人が行う
 
 要望ブランチは、続きの作業のために残す。
@@ -184,9 +229,22 @@ pnpx @infodb/p3-gitstats --record --repo app --since <分岐元>      # マイ�
 ## push を断られたとき
 
 - **先にほかの push があった**（`fetch first`・`non-fast-forward`）
-  - マイルストーンブランチ: まだ公開していない自分のマージだけを捨てて作り直す。捨てる前に、`origin/<マイルストーンブランチ>..HEAD` の第一親の履歴にあるのが
-    自分のマージのコミットだけであることを `git log --first-parent` で確かめる。`git fetch origin` → `git reset --hard origin/<マイルストーンブランチ>` → 5a のマージからやり直し、検証も通し直す。
-    3回続けて断られたら止める
+  - マイルストーンブランチ: まだ公開していない自分のマージだけを捨てて作り直す
+
+    ```bash
+    git fetch origin
+    git log --first-parent --format='%h %s' origin/stage/1.5.0..HEAD
+    ```
+
+    出たのが自分のマージのコミット1件だけであることを確かめる。違えば止めて人に伝える。確かめてから捨てる:
+
+    ```bash
+    git reset --keep origin/stage/1.5.0
+    ```
+
+    - `--keep` は未コミットの変更（p3 の記録・ほかの編集）を残し、相手の変更と同じファイルに重なるときは何も変えずに失敗する。
+      **失敗したら `--hard` や stash で進めず、止めて人に伝える**（`--hard` は未コミットの変更を消す）
+    - 通ったら 5a のマージからやり直し、検証と「公開するコミットを確かめる」も通し直す。3回続けて断られたら止める
   - 要望ブランチ: 同じ要望をほかの誰かが進めている。取り込んだり捨てたりせず、止めて人に伝える
 - **権限やブランチの保護**（`permission denied`・`protected branch`・`GH006` など）: やり直しても直らない。繰り返さず、断られた内容をそのまま人に伝える
 - どの場合も `--force`（`--force-with-lease` も）は使わない

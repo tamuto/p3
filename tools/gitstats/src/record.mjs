@@ -89,6 +89,27 @@ export function p3Runner(command, cwd) {
 export const shaOfNote = (note) => /^commit ([0-9a-f]{40,64})(?: repo [a-z0-9._-]+)?$/.exec(note ?? "")?.[1];
 
 /**
+ * 前に行数を記録したのに今の HEAD に無くなった種別へ入れる 0（足さないと、観測の最新の値が消える前の行数のまま残る）。
+ * 種別に . は入らないので、範囲の接頭辞の後に . があるキー（別の参照先のもの）は対象にしない
+ * @param {import("./stats.mjs").Stats} s
+ * @param {{ key: string, type: string }[]} existing
+ * @param {(key: string) => { value?: unknown, note?: string }[]} valuesOf 項目の値（新しい順）
+ * @param {string} [repo]
+ * @returns {Entry[]}
+ */
+function goneEntries(s, existing, valuesOf, repo) {
+  const prefix = repo === undefined ? "code.loc." : `code.loc.${repo}.`;
+  return existing.flatMap(({ key, type }) => {
+    const kind = key.startsWith(prefix) ? key.slice(prefix.length) : "";
+    if (!/^[a-z0-9_-]+$/.test(kind) || kind in s.loc || type !== "number") return [];
+    const values = valuesOf(key);
+    // この道具が行数を書いた項目だけ（人が作った同じ形の項目には書かない）。もう 0 なら足さない
+    if (!values.some((v) => /^commit [0-9a-f]{40,64}$/.test(v.note ?? "")) || values[0].value === 0) return [];
+    return [{ key, value: 0, at: s.headDate, sha: s.head }];
+  });
+}
+
+/**
  * 観測に記録する（無い項目キーを登録し、同じコミットの値がある分は、メモに参照先があるかによらず飛ばす）。失敗したらそこで止める（RecordError）
  * @param {import("./stats.mjs").Stats} s
  * @param {(args: string[]) => unknown} p3
@@ -127,12 +148,16 @@ export function record(s, p3, log, repo) {
 
   /** 項目キー → 記録済みのコミット @type {Map<string, Set<string | undefined>>} */
   const recorded = new Map();
-  for (const key of usable) {
-    const shown = /** @type {{ values?: { note?: string }[] }} */ (p3(["observer", "show", key]));
+  const valuesOf = (/** @type {string} */ key) => {
+    const shown = /** @type {{ values?: { value?: unknown, note?: string }[] }} */ (p3(["observer", "show", key]));
     if (!Array.isArray(shown?.values)) throw new RecordError(`p3 observer show ${key} の結果の形が違います（values が無い）`);
     recorded.set(key, new Set(shown.values.map((v) => shaOfNote(v.note))));
-  }
-  for (const e of entries) {
+    return shown.values;
+  };
+  for (const key of usable) valuesOf(key);
+  const gone = goneEntries(s, list.keys, valuesOf, repo);
+  for (const e of gone) usable.add(e.key);
+  for (const e of [...gone, ...entries]) {
     if (!usable.has(e.key)) continue;
     const note = repo !== undefined && e.key.startsWith("change.") ? `commit ${e.sha} repo ${repo}` : `commit ${e.sha}`;
     const label = `${e.key} ${e.sha.slice(0, 7)}`;

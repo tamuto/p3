@@ -126,7 +126,9 @@ p3 config set milestoneBranchPattern=stage/{version}   # {version} は版、{id}
 p3 config set baseBranch=develop                       # 開発の起点のブランチをそろえるときだけ
 ```
 
-`baseBranch` を決めなければ、リポジトリごとのリモートの既定のブランチ（`main` など）が起点になります。`p3 config set baseBranch=` のように値を空にすると外れます。
+`baseBranch` を決めなければ、リポジトリごとのリモートの既定のブランチ（`main` など）が起点になります。`p3 config set baseBranch=` のように値を空にすると外れます。形には `{version}` か `{id}` を入れます。
+
+要望の成果を集めるブランチは `p3 request show <要望ID>` の「集約ブランチ」に出ます（今あるタスクの作業先だけ）。決まらないときは、直すところがそこに出ます。
 
 **できたと分かる目安**: `p3 config` に決めた値が出る。
 
