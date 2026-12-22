@@ -20,7 +20,9 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
                                隣に同じ名前で並べたほかの参照先もまとめて登録する（登録済みは変えない。無いものは repo path を案内）
                                --project 名前 --dir フォルダ（既定はリポジトリのルートの .p3）--repo-name 参照先の名前（共有の定義にあるもの）--yes
   project [ls | add <名前> <フォルダ> | rm <名前>]  個人設定のプロジェクト
-  config [set キー=値 ...]      設定の表示・変更（name description branchPattern instructions）
+  config [set キー=値 ...]      設定の表示・変更（name description branchPattern baseBranch milestoneBranchPattern instructions。キー= で外す）
+                               baseBranch  基準ブランチ（全部のリポジトリで使う上書き。無ければリポジトリごとのリモートの既定のブランチ）
+                               milestoneBranchPattern  マイルストーンブランチの形（{version} は版、{id} は ID。無ければ決めない）
   repo [ls | add | set | path | rm]   Preflight が読む参照先（リポジトリ・フォルダ。数と名前は自由）
                                add <名前> [<パス>] [role=… readFirst=true writable=true]  共有の定義を足す
                                set <名前> キー=値 …  共有の定義を変える / path <名前> <パス>  このマシンのパスだけ登録

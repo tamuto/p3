@@ -263,6 +263,8 @@ export async function init(o: InitOptions): Promise<string> {
       repos: [{ name: refName, role: "本体", readFirst: true, writable: true, map }],
       milestones: [],
       branchPattern: "req/{id}-{slug}",
+      baseBranch: null,
+      milestoneBranchPattern: null,
       preflight: { instructions },
     };
     await mkdir(join(dir, "requests"), { recursive: true });

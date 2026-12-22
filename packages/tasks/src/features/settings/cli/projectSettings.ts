@@ -82,7 +82,7 @@ export function currentRequest(ctx: P3Context, explicit: string | undefined, cwd
 }
 
 
-const CONFIG_KEYS = ["name", "description", "branchPattern", "instructions"] as const;
+const CONFIG_KEYS = ["name", "description", "branchPattern", "baseBranch", "milestoneBranchPattern", "instructions"] as const;
 
 /** p3 config [set key=value ...] */
 export async function config(ws: Workspace, args: string[]): Promise<{ data: unknown; text: string }> {
@@ -99,6 +99,7 @@ export async function config(ws: Workspace, args: string[]): Promise<{ data: unk
       if (key === "instructions") patch.preflight = { ...patch.preflight, instructions: value };
       else if (key === "branchPattern" && !value.includes("{id}")) throw new UsageError("branchPattern には {id} を含めてください");
       else if (key === "name" && !value) throw new UsageError(`${key} は空にできません`);
+      else if (key === "baseBranch" || key === "milestoneBranchPattern") patch[key] = value || null; // 空で外す
       else patch[key] = value;
     }
     if (!Object.keys(patch).length) throw new UsageError("p3 config set キー=値 ...");
@@ -113,6 +114,8 @@ export async function config(ws: Workspace, args: string[]): Promise<{ data: unk
     `repos          ${p.repos.map((r) => r.name).join(", ") || "（なし）"}  (p3 repo ls)`,
     `milestones     ${sortMilestones(p.milestones).map((m) => `${m.version}${m.due ? `(${m.due})` : ""}${m.done ? "[済]" : ""}`).join(", ") || "（なし）"}`,
     `branchPattern  ${p.branchPattern}`,
+    `baseBranch     ${p.baseBranch ?? "（なし。リポジトリごとのリモートの既定のブランチ）"}`,
+    `milestoneBranchPattern  ${p.milestoneBranchPattern ?? "（なし。マイルストーンブランチを決めない）"}`,
     `instructions   ${p.preflight.instructions || "（なし）"}`,
     "",
     `ファイル: ${join(ws.dataDir, "project.yaml")}`,

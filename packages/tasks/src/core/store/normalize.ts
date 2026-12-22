@@ -149,6 +149,8 @@ export function normalizeProject(d: Record<string, unknown>): ProjectConfig {
           }))
       : [],
     branchPattern: str(d.branchPattern) ?? "req/{id}-{slug}",
+    baseBranch: str(d.baseBranch)?.trim() || null,
+    milestoneBranchPattern: str(d.milestoneBranchPattern)?.trim() || null,
     preflight: { instructions: str(preflight.instructions) ?? "" },
     quality: readQuality(d.quality, normalizeRepos(d.repos).map((r) => r.name)),
   };

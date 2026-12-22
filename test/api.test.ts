@@ -121,6 +121,14 @@ describe("REST API", () => {
     await call("PUT", "/project", { milestones: [{ id: "v1", title: "最初" }] });
     expect((await call("PUT", "/project", { name: "もう一度", description: "説明" })).body).toMatchObject({ name: "もう一度", milestones: [{ id: "v1", title: "最初" }] });
     expect((await call("PUT", "/project", { milestones: [{ id: "v1", title: "最初", done: true }] })).body).toMatchObject({ name: "もう一度", description: "説明" });
+    // ブランチの設定: 省いた項目は残り、空・null で外れる。規則は CLI と同じ
+    const branches = await call("PUT", "/project", { baseBranch: "develop", milestoneBranchPattern: "stage/{version}" });
+    expect(branches.body).toMatchObject({ baseBranch: "develop", milestoneBranchPattern: "stage/{version}", name: "もう一度", milestones: [{ id: "v1" }] });
+    expect((await call("PUT", "/project", { description: "説明" })).body).toMatchObject({ baseBranch: "develop", milestoneBranchPattern: "stage/{version}", repos: [{ name: "main" }] });
+    const badPattern = await call("PUT", "/project", { milestoneBranchPattern: "stage" });
+    expect(badPattern.status).toBe(400);
+    expect(badPattern.body.error).toContain("{version} か {id}");
+    expect((await call("PUT", "/project", { baseBranch: "", milestoneBranchPattern: null })).body).toMatchObject({ baseBranch: null, milestoneBranchPattern: null });
   });
 
   it("マイルストーン: 重複と使用中の削除を拒み、要望には定義済みのものだけ付けられる", async () => {

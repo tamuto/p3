@@ -44,6 +44,8 @@ export function projectConfig(patch: Partial<ProjectConfig> = {}): ProjectConfig
     repos: [MAIN_REF],
     milestones: [],
     branchPattern: "req/{id}-{slug}",
+    baseBranch: null,
+    milestoneBranchPattern: null,
     preflight: { instructions: "" },
     ...patch,
   };

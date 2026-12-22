@@ -977,6 +977,10 @@ export interface ProjectConfig {
   milestones: Milestone[];
   /** ブランチ命名規則。{id} {slug} を置換 */
   branchPattern: string;
+  /** 基準ブランチ（全部のリポジトリで使う上書き）。null ならリポジトリごとのリモートの既定のブランチ。規則は shared/branchRules.ts */
+  baseBranch: string | null;
+  /** マイルストーンブランチの名前の形。{version} {id} を置換。null なら決めない（既定の形は持たない） */
+  milestoneBranchPattern: string | null;
   preflight: {
     /** プロジェクト固有の評価の観点・制約（例: 「外部 API の追加は要相談」） */
     instructions: string;
