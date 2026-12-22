@@ -1,21 +1,26 @@
 // p3-gitstats のコマンド（引数の解釈と表示）。数えるのは stats.mjs、観測への記録は record.mjs
-import { DEFAULT_P3, p3Runner, record, RecordError } from "./record.mjs";
+import { DEFAULT_P3, entriesOf, p3Runner, record, RecordError, repoProblem } from "./record.mjs";
 import { collect, total, UsageError } from "./stats.mjs";
+
+/** p3 の項目キーの長さの上限 */
+const MAX_KEY = 100;
 
 const USAGE = `p3-gitstats — git の履歴から種別ごとの行数とコミットごとの変化を数える（README.md）
 
-使い方: p3-gitstats [--since <コミットかタグ>] [--exclude <glob>]... [--record [--p3 "<コマンド>"]] [--json]
+使い方: p3-gitstats [--since <コミットかタグ>] [--exclude <glob>]... [--record [--repo <参照先>] [--p3 "<コマンド>"]] [--json]
 
   数える対象は今いるリポジトリの HEAD（コミット済みのものだけ）。
   --since <rev>     そのコミットより後の変化だけを数える（HEAD の第一親の履歴の上のコミットかタグ）。省くと全部の履歴
   --exclude <glob>  数えないパスを足す（リポジトリのルートからのパスに当てる。例 "docs/**"・"**/*.svg"。繰り返し可）
   --record          p3 の観測に記録する（付けなければ表示だけで何も書かない）
+  --repo <参照先>   記録する値にリポジトリの区別を付ける（行数の項目は code.loc.<参照先>.<種別>、変化はメモに repo <参照先>）。
+                    p3 の参照先の名前。英小文字・数字・. _ - だけ
   --p3 "<コマンド>"  記録に使う p3 の呼び方（既定 "pnpx @infodb/p3"）
   --json            結果を JSON で出す
   -h, --help        この説明`;
 
 /**
- * @typedef {{ since?: string, exclude: string[], record: boolean, p3?: string, json: boolean, help: boolean }} Options
+ * @typedef {{ since?: string, exclude: string[], record: boolean, repo?: string, p3?: string, json: boolean, help: boolean }} Options
  */
 
 /**
@@ -36,11 +41,17 @@ export function parseArgs(argv) {
     else if (a === "--since") o.since = value();
     else if (a === "--exclude") o.exclude.push(value());
     else if (a === "--record") o.record = true;
+    else if (a === "--repo") o.repo = value();
     else if (a === "--p3") o.p3 = value();
     else if (a === "--json") o.json = true;
     else throw new UsageError(`知らない引数です: ${a}（p3-gitstats --help）`);
   }
   if (o.p3 !== undefined && !o.record) throw new UsageError("--p3 は --record と一緒に使います");
+  if (o.repo !== undefined) {
+    if (!o.record) throw new UsageError("--repo は --record と一緒に使います");
+    const problem = repoProblem(o.repo);
+    if (problem) throw new UsageError(problem);
+  }
   return o;
 }
 
@@ -87,7 +98,10 @@ export async function main(argv, env = {}) {
       return 0;
     }
     const log = o.json ? () => {} : (/** @type {string} */ line) => console.log(line);
-    const r = record(s, env.p3 ?? p3Runner(o.p3 ?? DEFAULT_P3, cwd), log);
+    // 書き始める前に、作る項目キーの長さを確かめる（途中まで書いて止まらないように）
+    const long = entriesOf(s, o.repo).keys.find((k) => k.key.length > MAX_KEY);
+    if (long) throw new UsageError(`項目キー ${long.key} が長すぎます（${MAX_KEY} 文字まで）。--repo の名前を短くしてください`);
+    const r = record(s, env.p3 ?? p3Runner(o.p3 ?? DEFAULT_P3, cwd), log, o.repo);
     if (o.json) console.log(JSON.stringify({ ...s, record: r }, null, 2));
     else {
       console.log(formatText(s), "\n");

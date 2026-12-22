@@ -4,6 +4,7 @@ import { join } from "node:path";
 import YAML from "yaml";
 import { parseRef, REQUEST_ID, TASK_ID, taskId } from "../../shared/refs.ts";
 import { milestoneGoalProblems, tidyMilestoneGoals } from "../../shared/milestoneGoals.ts";
+import { branchRuleProblems } from "../../shared/branchRules.ts";
 import { milestoneVersionProblems } from "../../shared/milestoneOrder.ts";
 import { qualityPlain, type QualityConfig } from "../../features/quality/shared/quality.ts";
 import type { Milestone, ProjectConfig, ReleaseLocalResult, ReleaseLocalRun, Request, ServerEvent, SummaryMaterial, Task } from "../../shared/types.ts";
@@ -326,7 +327,8 @@ export class Workspace {
       const preflight = patch.preflight ? { ...cur.preflight, ...patch.preflight } : cur.preflight;
       const milestones = patch.milestones ? keepGoals(patch.milestones, cur.milestones) : cur.milestones;
       return { ...cur, ...patch, milestones, preflight };
-    }, opts);
+      // ブランチの規則は、その項目を保存するときだけ確かめる（直接編集で壊れた値が、ほかの項目の保存を止めないように）
+    }, opts, patch.baseBranch !== undefined || patch.milestoneBranchPattern !== undefined);
   }
 
   /**
@@ -349,14 +351,14 @@ export class Workspace {
     return this.writeProject((cur) => ({ ...cur, milestones: fn(cur.milestones) }), opts);
   }
 
-  private async writeProject(make: (cur: ProjectConfig) => ProjectConfig, opts: MilestoneSaveOpts): Promise<ProjectConfig> {
+  private async writeProject(make: (cur: ProjectConfig) => ProjectConfig, opts: MilestoneSaveOpts, checkBranches = false): Promise<ProjectConfig> {
     const path = join(this.dataDir, "project.yaml");
     await this.loadProject();
     const now = milestonesVersion(this.project.milestones);
     if (opts.milestonesVersion !== undefined && opts.milestonesVersion !== now) throw new MilestonesConflictError(opts.milestonesVersion, now);
     const next = make(this.project);
     next.milestones = next.milestones.map((m) => tidyMilestoneGoals(m));
-    const problems = [...milestoneVersionProblems(next.milestones), ...next.milestones.flatMap((m) => milestoneGoalProblems(m))];
+    const problems = [...milestoneVersionProblems(next.milestones), ...next.milestones.flatMap((m) => milestoneGoalProblems(m)), ...(checkBranches ? branchRuleProblems(next) : [])];
     if (problems.length) throw new ProjectInputError(problems.join(" / "));
     await writeProjectFile(path, next);
     await this.loadProject();

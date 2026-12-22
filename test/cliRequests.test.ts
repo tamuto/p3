@@ -82,7 +82,7 @@ describe("show --brief（作業に要る項目だけ）", () => {
     writeFileSync(reqFile, readFileSync(reqFile, "utf8").replace(/^status: \w+$/m, "status: resolved"));
     const full = p3(root, ["request", "show", rid, "--json"]).json();
     const b = p3(root, ["request", "show", rid, "--brief", "--json"]).json();
-    expect(Object.keys(b)).toEqual(["item", "branches", "tasks", "issue", "parent", "ancestors", "children", "hierarchyIssues"]);
+    expect(Object.keys(b)).toEqual(["item", "branches", "integration", "tasks", "issue", "parent", "ancestors", "children", "hierarchyIssues"]);
     expect(Object.keys(b.item)).toEqual(["id", "title", "status", "body", "rev", "workstreams"]); // タスクを足したときに作業先のブランチを割り当てている
     for (const k of Object.keys(b.item)) expect(b.item[k]).toEqual(full.item[k]);
     expect(b.tasks).toEqual(full.tasks.map((t: any) => ({ id: t.id, ref: t.ref, title: t.title, status: t.status, repo: "app" })));

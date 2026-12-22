@@ -20,7 +20,9 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
                                隣に同じ名前で並べたほかの参照先もまとめて登録する（登録済みは変えない。無いものは repo path を案内）
                                --project 名前 --dir フォルダ（既定はリポジトリのルートの .p3）--repo-name 参照先の名前（共有の定義にあるもの）--yes
   project [ls | add <名前> <フォルダ> | rm <名前>]  個人設定のプロジェクト
-  config [set キー=値 ...]      設定の表示・変更（name description branchPattern instructions）
+  config [set キー=値 ...]      設定の表示・変更（name description branchPattern baseBranch milestoneBranchPattern instructions。キー= で外す）
+                               baseBranch  基準ブランチ（全部のリポジトリで使う上書き。無ければリポジトリごとのリモートの既定のブランチ）
+                               milestoneBranchPattern  マイルストーンブランチの形（{version} は版、{id} は ID。無ければ決めない）
   repo [ls | add | set | path | rm]   Preflight が読む参照先（リポジトリ・フォルダ。数と名前は自由）
                                add <名前> [<パス>] [role=… readFirst=true writable=true]  共有の定義を足す
                                set <名前> キー=値 …  共有の定義を変える / path <名前> <パス>  このマシンのパスだけ登録
@@ -91,7 +93,7 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
                                --attach ファイル（PNG / JPEG / xlsx。繰り返し可。作る前に全部確かめ、だめなら要望を作らない）
                                --parent <要望>  子の要望にする（省いた期限・マイルストーン・タグは親から写す）
   request ls                   一覧（--status draft,active ... --milestone 版 --tag 値。繰り返すとどれか。--parent <要望> で直下の子を表示順に）
-  request show [<要望>]         --brief 作業に要る項目だけ（本文・状態・ブランチ・タスクの一覧・親子）
+  request show [<要望>]         --brief 作業に要る項目だけ（本文・状態・ブランチ・集約ブランチ・タスクの一覧・親子）
   request set [<要望>] キー=値   title status due milestone tags areas parent（status: ${REQUEST_STATUSES.join(" ")}。parent= で親を外す）
                                --body 本文|-  本文を書き換える（- は標準入力。どの状態でも書き換えられる。--rev で楽観ロック）
                                例: p3 request show <要望> --brief --json で rev を見て

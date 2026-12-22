@@ -9,6 +9,7 @@ import { milestoneName, milestoneRecordId } from "../core/milestones.ts";
 import { archiveRequest, checkMilestoneRemoval, createRequest, orderChildren, updateRequest } from "../core/requestOps.ts";
 import { hierarchyNow, resolvedIssue } from "../core/requestStatus.ts";
 import { hierarchyView } from "../core/hierarchy.ts";
+import { formatIntegration, integrationOf } from "../core/workTargets.ts";
 import { resolveRequestId } from "../core/ops.ts";
 import { table } from "./format.ts";
 import { requestWorkstreams, taskRepo } from "../shared/workTarget.ts";
@@ -101,10 +102,11 @@ export async function requestCommand(
       const file = relative(process.cwd(), ctx.ws.requests.path(rid));
       const issue = resolvedIssue(ctx.ws, r);
       const branches = requestWorkstreams(r);
+      const integration = integrationOf(ctx.ws, r);
       const multi = ctx.ws.project.repos.length > 0;
       const req = requestRequirementView(r, stale);
       const requirement = req.answers.length || req.problems.length ? { requirement: req } : {};
-      return out.result({ item: r, workstreams: branches, tasks: ctx.ws.tasksOf(rid).list(), file, ...family, ...requirement, ...(issue ? { issue } : {}) }, () => {
+      return out.result({ item: r, workstreams: branches, integration, tasks: ctx.ws.tasksOf(rid).list(), file, ...family, ...requirement, ...(issue ? { issue } : {}) }, () => {
         const tasks = ctx.ws.tasksOf(rid).list();
         return [
           issue ? `※ ${issue}\n` : "",
@@ -114,6 +116,8 @@ export async function requestCommand(
           ...(Object.keys(branches).length
             ? ["", "ブランチ（作業先のリポジトリごと）:", ...Object.entries(branches).map(([name, w]) => `  ${name}  ${w.branch}`)]
             : []),
+          "",
+          ...formatIntegration(integration),
           "",
           `タスク (${tasks.length}):`,
           table(tasks.map((t) => [`  ${t.id}`, t.status, ...(multi ? [taskRepo(t) ?? "（なし）"] : []), t.title, deps(t)])) || "  （なし）",

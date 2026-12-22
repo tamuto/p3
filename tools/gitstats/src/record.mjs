@@ -21,18 +21,29 @@ export function requestIdOf(message) {
 }
 
 /**
- * 記録する値（行数は HEAD の日時、変化はそのコミットの日時。メモは commit <完全な SHA>）
+ * --repo の名前を項目キーに使えない理由（使えれば undefined）
+ * @param {string} repo
+ */
+export function repoProblem(repo) {
+  if (/^[a-z0-9._-]+$/.test(repo)) return undefined;
+  return `--repo の名前「${repo}」は項目キーに使えません（使えるのは英小文字・数字・. _ - だけ）`;
+}
+
+/**
+ * 記録する値（行数は HEAD の日時、変化はそのコミットの日時）。repo を渡すと行数の項目キーに参照先の名前を入れる
  * @param {import("./stats.mjs").Stats} s
+ * @param {string} [repo]
  * @returns {{ keys: KeyDef[], entries: Entry[] }}
  */
-export function entriesOf(s) {
+export function entriesOf(s, repo) {
+  const loc = repo === undefined ? "code.loc" : `code.loc.${repo}`;
   /** @type {KeyDef[]} */
   const keys = [];
   /** @type {Entry[]} */
   const entries = [];
   for (const [t, n] of Object.entries(s.loc).sort((a, b) => a[0].localeCompare(b[0]))) {
-    keys.push({ key: `code.loc.${t}`, name: `行数（${t}）`, aggregate: "last" });
-    entries.push({ key: `code.loc.${t}`, value: n, at: s.headDate, sha: s.head });
+    keys.push({ key: `${loc}.${t}`, name: repo === undefined ? `行数（${t}）` : `行数（${repo} の ${t}）`, aggregate: "last" });
+    entries.push({ key: `${loc}.${t}`, value: n, at: s.headDate, sha: s.head });
   }
   keys.push({ key: "change.lines.added", name: "コミットごとの追加の行数", aggregate: "avg" }, { key: "change.lines.deleted", name: "コミットごとの削除の行数", aggregate: "avg" });
   // 古い順に足す（観測の値の一覧は登録した順の番号になる）
@@ -72,14 +83,21 @@ export function p3Runner(command, cwd) {
 }
 
 /**
- * 観測に記録する（無い項目キーを登録し、同じコミットの値がある分は飛ばす）。失敗したらそこで止める（RecordError）
+ * メモから、この道具が書いた値のコミットの SHA を読む（--repo の有無の両方の形。ほかの形のメモは undefined）
+ * @param {string | undefined} note
+ */
+export const shaOfNote = (note) => /^commit ([0-9a-f]{40,64})(?: repo [a-z0-9._-]+)?$/.exec(note ?? "")?.[1];
+
+/**
+ * 観測に記録する（無い項目キーを登録し、同じコミットの値がある分は、メモに参照先があるかによらず飛ばす）。失敗したらそこで止める（RecordError）
  * @param {import("./stats.mjs").Stats} s
  * @param {(args: string[]) => unknown} p3
  * @param {(line: string) => void} log
+ * @param {string} [repo]
  * @returns {RecordResult}
  */
-export function record(s, p3, log) {
-  const { keys, entries } = entriesOf(s);
+export function record(s, p3, log, repo) {
+  const { keys, entries } = entriesOf(s, repo);
   const list = /** @type {{ keys?: { key: string, type: string, aggregate?: string, direction?: string }[], unreadable?: { file: string, reason: string }[] }} */ (p3(["observer", "list"]));
   if (!Array.isArray(list?.keys) || !Array.isArray(list?.unreadable)) throw new RecordError("p3 observer list の結果の形が違います（keys・unreadable が無い）");
   const existing = new Map(list.keys.map((k) => [k.key, k]));
@@ -107,23 +125,23 @@ export function record(s, p3, log) {
     usable.add(def.key);
   }
 
-  /** @type {Map<string, Set<string>>} */
+  /** 項目キー → 記録済みのコミット @type {Map<string, Set<string | undefined>>} */
   const recorded = new Map();
   for (const key of usable) {
     const shown = /** @type {{ values?: { note?: string }[] }} */ (p3(["observer", "show", key]));
     if (!Array.isArray(shown?.values)) throw new RecordError(`p3 observer show ${key} の結果の形が違います（values が無い）`);
-    recorded.set(key, new Set(shown.values.map((v) => v.note ?? "")));
+    recorded.set(key, new Set(shown.values.map((v) => shaOfNote(v.note))));
   }
   for (const e of entries) {
     if (!usable.has(e.key)) continue;
-    const note = `commit ${e.sha}`;
+    const note = repo !== undefined && e.key.startsWith("change.") ? `commit ${e.sha} repo ${repo}` : `commit ${e.sha}`;
     const label = `${e.key} ${e.sha.slice(0, 7)}`;
-    if (recorded.get(e.key)?.has(note)) {
+    if (recorded.get(e.key)?.has(e.sha)) {
       result.skipped.push(label);
       continue;
     }
     p3(["observer", "value", "add", e.key, String(e.value), "--at", e.at, ...(e.target ? ["--target", e.target] : []), "--note", note]);
-    recorded.get(e.key)?.add(note);
+    recorded.get(e.key)?.add(e.sha);
     result.added.push(label);
   }
   return result;

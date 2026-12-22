@@ -117,6 +117,19 @@ p3 milestone set 1.1.0 --version 1.2.0             # 版を変える
 
 **できたと分かる目安**: `p3 milestone ls` に新しい版が出て、`p3 request ls --milestone 1.2.0` に元の要望が並ぶ。
 
+### マイルストーンごとのブランチに集めるとき
+
+要望の成果をマイルストーンごとのブランチに集めるなら、その名前の形を決めます。画面では「設定」の「プロジェクトの基本」で同じことができます。
+
+```bash
+p3 config set milestoneBranchPattern=stage/{version}   # {version} は版、{id} はマイルストーンの ID
+p3 config set baseBranch=develop                       # 開発の起点のブランチをそろえるときだけ
+```
+
+`baseBranch` を決めなければ、リポジトリごとのリモートの既定のブランチ（`main` など）が起点になります。`p3 config set baseBranch=` のように値を空にすると外れます。
+
+**できたと分かる目安**: `p3 config` に決めた値が出る。
+
 ## 同時に変えるとき
 
 要望・タスク・設定などは、読んだときの版（`rev` など）を付けて保存すると、間に誰かが変えていれば何も変えずに止まります（`--rev`・`--if-match`）。

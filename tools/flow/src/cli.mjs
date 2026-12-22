@@ -1,4 +1,4 @@
-// p3-flow のコマンド（README.md）。v0 はスキルを置く skill だけ
+// p3-flow のコマンド（README.md）。スキルを置く skill だけで、マージや push をするコマンドは持たない
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,7 @@ export const TARGETS = [
   { agent: "Codex", path: ".agents/skills/p3-flow/SKILL.md" },
 ];
 
-const USAGE = `p3-flow — AI がマージまで進める開発フローのリファレンス実装（v0。README.md）
+const USAGE = `p3-flow — 要望の成果をマイルストーンのブランチに集め、過程を p3 の観測に記録する開発フローのリファレンス実装（v0。p3 が要る。README.md）
 
 使い方: p3-flow skill
 

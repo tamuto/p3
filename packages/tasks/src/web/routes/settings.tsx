@@ -29,8 +29,15 @@ export const Route = createFileRoute("/settings")({
  * プロジェクトの基本のタブで編集して保存する項目。保存はこれだけを送る（マイルストーンはリリースノートの画面、参照先は参照先のタブが
  * 別に保存するので、ここから送ると外での変更を巻き戻す）
  */
-type BasicConfig = Pick<ProjectConfig, "name" | "description" | "preflight" | "branchPattern">;
-const basicOf = (p: ProjectConfig): BasicConfig => ({ name: p.name, description: p.description, preflight: p.preflight, branchPattern: p.branchPattern });
+type BasicConfig = Pick<ProjectConfig, "name" | "description" | "preflight" | "branchPattern" | "baseBranch" | "milestoneBranchPattern">;
+const basicOf = (p: ProjectConfig): BasicConfig => ({
+  name: p.name,
+  description: p.description,
+  preflight: p.preflight,
+  branchPattern: p.branchPattern,
+  baseBranch: p.baseBranch,
+  milestoneBranchPattern: p.milestoneBranchPattern,
+});
 
 /**
  * 設定画面。タブで「個人」（ChatGPT の接続・テーマ）、「プロジェクトの基本」（project.yaml。CLI の p3 config と同じ内容）、
@@ -134,9 +141,17 @@ function SettingsPage() {
         </Section>
 
         <Section title="ブランチ">
-          <Field label="ブランチ名" hint="{id} {slug} を置換する。作業先のリポジトリごとに同じ名前で割り当てる">
-            <input className={`${inputCls} font-mono`} value={draft.branchPattern} onChange={(e) => set("branchPattern", e.target.value)} />
-          </Field>
+          <div className="space-y-3">
+            <Field label="要望ブランチの名前" hint="{id} {slug} を置換する。作業先のリポジトリごとに同じ名前で割り当てる">
+              <input className={`${inputCls} font-mono`} value={draft.branchPattern} onChange={(e) => set("branchPattern", e.target.value)} />
+            </Field>
+            <Field label="基準ブランチ" hint="全部のリポジトリで使う。空欄なら、リポジトリごとのリモートの既定のブランチ">
+              <input className={`${inputCls} font-mono`} value={draft.baseBranch ?? ""} onChange={(e) => set("baseBranch", e.target.value || null)} />
+            </Field>
+            <Field label="マイルストーンブランチの名前" hint="{version}（版）{id}（ID）を置換する。空欄なら決めない">
+              <input className={`${inputCls} font-mono`} value={draft.milestoneBranchPattern ?? ""} onChange={(e) => set("milestoneBranchPattern", e.target.value || null)} />
+            </Field>
+          </div>
         </Section>
 
       </TabPanel>

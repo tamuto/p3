@@ -125,6 +125,9 @@ const projectPatch = z
       }),
     ),
     branchPattern: z.string().includes("{id}"),
+    // 空・null で外す。使える名前かは保存の側（shared/branchRules.ts）
+    baseBranch: z.string().nullable().transform((v) => v?.trim() || null),
+    milestoneBranchPattern: z.string().nullable().transform((v) => v?.trim() || null),
     preflight: z.object({ instructions: z.string().optional() }),
     /** 編集を始めたときのマイルストーンの版（GET /api/project の milestonesVersion）。違えば 409 milestones_conflict */
     milestonesVersion: z.string(),

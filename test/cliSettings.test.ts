@@ -70,6 +70,33 @@ describe("p3 config", () => {
       preflight: { instructions: "個人情報に注意" },
     });
   });
+
+  it("基準ブランチとマイルストーンブランチの形は、無ければ null（既定値なし）。設定・表示・解除でき、使えない値は何も書かない", async () => {
+    const { root } = await initialized();
+    const file = join(root, ".p3", "project.yaml");
+    const cfg = () => p3(root, ["config", "--json"]).json();
+    expect(readFileSync(file, "utf8")).not.toMatch(/baseBranch|milestoneBranchPattern/);
+    expect(cfg()).toMatchObject({ baseBranch: null, milestoneBranchPattern: null, branchPattern: "req/{id}-{slug}" });
+
+    const set = p3(root, ["config", "set", "baseBranch=develop", "milestoneBranchPattern=stage/{version}-{id}"]);
+    expect(set.code, set.err).toBe(0);
+    expect(cfg()).toMatchObject({ baseBranch: "develop", milestoneBranchPattern: "stage/{version}-{id}" });
+    const text = p3(root, ["config"]).out;
+    expect(text).toMatch(/baseBranch +develop/);
+    expect(text).toContain("milestoneBranchPattern  stage/{version}-{id}");
+
+    const before = readFileSync(file, "utf8");
+    for (const [arg, msg] of [["milestoneBranchPattern=stage", "{version} か {id}"], ["milestoneBranchPattern=stage/{version}-{slug}", "{slug} は使えません"], ["baseBranch=a b", "ブランチ名に使えません"], ["branchPattern=feature", "{id}"]]) {
+      const ng = p3(root, ["config", "set", arg]);
+      expect(ng.code, arg).toBe(1);
+      expect(ng.err).toContain(msg);
+    }
+    expect(readFileSync(file, "utf8")).toBe(before);
+
+    expect(p3(root, ["config", "set", "baseBranch=", "milestoneBranchPattern="]).code).toBe(0);
+    expect(cfg()).toMatchObject({ baseBranch: null, milestoneBranchPattern: null });
+    expect(readFileSync(file, "utf8")).not.toMatch(/baseBranch|milestoneBranchPattern/);
+  });
 });
 
 describe("個人設定のプロジェクト（データはリポジトリの外）", () => {

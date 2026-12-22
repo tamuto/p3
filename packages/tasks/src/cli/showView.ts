@@ -6,7 +6,7 @@ import { blockWarnings } from "../shared/taskBlock.ts";
 import { REWORK_CAUSE_LABEL, reworkLine } from "../features/records/shared/reworkHistory.ts";
 import type { P3Context } from "../core/context.ts";
 import { table } from "./format.ts";
-import { taskWork } from "../core/workTargets.ts";
+import { formatIntegration, integrationOf, taskWork } from "../core/workTargets.ts";
 import { requestWorkstreams } from "../shared/workTarget.ts";
 import type { hierarchyView } from "../core/hierarchy.ts";
 
@@ -16,7 +16,7 @@ import type { hierarchyView } from "../core/hierarchy.ts";
  * 短い出力は、AI がタスクを進めるのに要るものだけにする（本文は切り詰めない）:
  *   タスク: id・ref・request・title・status・body・rev・outputs・repoOutputs・依存（relations の depends_on）・受け入れ基準と証拠
  *          + work（作業先とそのブランチ）・dependencies（依存の相手と状態）・acceptance（基準があるときだけ）
- *   要望:   id・title・status・body・rev・workstreams + branches（作業先ごとのブランチ）+
+ *   要望:   id・title・status・body・rev・workstreams + branches（作業先ごとのブランチ）+ integration（基準・マイルストーン・集約ブランチ。通常の --json と同じ）+
  *          タスクの一覧（id・ref・title・status・repo）・issue + 親子（parent・ancestors・children・hierarchyIssues）
  * 省くもの: 日時・areas・labels・変更者・ファイルのパス・依存以外の関係・関係しそう（暗黙の近さ）・影響範囲。
  * JSON の項目名と階層は通常の --json と同じで、項目を省くだけ（短い出力だけの別名は作らない）。
@@ -160,7 +160,7 @@ export function briefRequest(ctx: P3Context, r: Request, issue: string | undefin
   // 確認事項への回答（回答・読めない値があるときだけ）
   const req = requestRequirementView(r, stale);
   const requirement = req.answers.length || req.problems.length ? req : undefined;
-  return { item, branches, tasks, ...(issue ? { issue } : {}), ...(requirement ? { requirement } : {}) };
+  return { item, branches, integration: integrationOf(ctx.ws, r), tasks, ...(issue ? { issue } : {}), ...(requirement ? { requirement } : {}) };
 }
 
 /** 要望の確認事項への回答（p3 clarify・p3 show で使う） */
@@ -196,6 +196,7 @@ export function formatBriefRequest(view: ReturnType<typeof briefRequest> & Parti
     `${item.id}  ${item.title}`,
     `  status  ${item.status}  rev ${item.rev}${branchLine}`,
     ...(branchLine ? [] : names.map((n) => `  branch  ${n}: ${branches[n].branch}`)),
+    ...formatIntegration(view.integration),
     ...(family ? formatFamily(family) : []),
     item.body.trim() ? `\n${item.body.trim()}` : "",
     ...(view.requirement ? ["", ...formatRequirement(view.requirement)] : []),
