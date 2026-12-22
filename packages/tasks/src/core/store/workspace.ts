@@ -4,7 +4,7 @@ import { join } from "node:path";
 import YAML from "yaml";
 import { parseRef, REQUEST_ID, TASK_ID, taskId } from "../../shared/refs.ts";
 import { milestoneGoalProblems, tidyMilestoneGoals } from "../../shared/milestoneGoals.ts";
-import { branchRuleProblems } from "../../shared/branchRules.ts";
+import { branchRuleProblems, milestonePatternOf } from "../../shared/branchRules.ts";
 import { milestoneNameProblems } from "../../shared/milestoneOrder.ts";
 import { qualityPlain, type QualityConfig } from "../../features/quality/shared/quality.ts";
 import type { Milestone, ProjectConfig, ReleaseLocalResult, ReleaseLocalRun, Request, ServerEvent, SummaryMaterial, Task } from "../../shared/types.ts";
@@ -83,7 +83,11 @@ export function stampRequest(prev: Request | undefined, next: Request): Request 
  * 共有（git / ファイル共有）も要望のフォルダ単位で行える。
  */
 /** saveProject の更新（preflight は項目ごと） */
-export type ProjectPatch = Omit<Partial<ProjectConfig>, "preflight"> & { preflight?: Partial<ProjectConfig["preflight"]> };
+export type ProjectPatch = Omit<Partial<ProjectConfig>, "preflight" | "milestoneBranchPattern"> & {
+  preflight?: Partial<ProjectConfig["preflight"]>;
+  /** null・空は既定の形に戻す */
+  milestoneBranchPattern?: string | null;
+};
 
 /** マイルストーンの保存の指定 */
 export interface MilestoneSaveOpts {
@@ -326,7 +330,8 @@ export class Workspace {
     return this.writeProject((cur) => {
       const preflight = patch.preflight ? { ...cur.preflight, ...patch.preflight } : cur.preflight;
       const milestones = patch.milestones ? keepGoals(patch.milestones, cur.milestones) : cur.milestones;
-      return { ...cur, ...patch, milestones, preflight };
+      const milestoneBranchPattern = patch.milestoneBranchPattern === undefined ? cur.milestoneBranchPattern : milestonePatternOf(patch.milestoneBranchPattern);
+      return { ...cur, ...patch, milestones, preflight, milestoneBranchPattern };
       // ブランチの規則は、その項目を保存するときだけ確かめる（直接編集で壊れた値が、ほかの項目の保存を止めないように）
     }, opts, patch.baseBranch !== undefined || patch.milestoneBranchPattern !== undefined);
   }

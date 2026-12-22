@@ -22,7 +22,7 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
   project [ls | add <名前> <フォルダ> | rm <名前>]  個人設定のプロジェクト
   config [set キー=値 ...]      設定の表示・変更（name description branchPattern baseBranch milestoneBranchPattern instructions。キー= で外す）
                                baseBranch  基準ブランチ（全部のリポジトリで使う上書き。無ければリポジトリごとのリモートの既定のブランチ）
-                               milestoneBranchPattern  マイルストーンブランチの形（{version} は版、{id} は ID。無ければ決めない）
+                               milestoneBranchPattern  マイルストーンブランチの形（{version} は版で必須、{id} は ID。無ければ stage/{version}）
   repo [ls | add | set | path | rm]   Preflight が読む参照先（リポジトリ・フォルダ。数と名前は自由）
                                add <名前> [<パス>] [role=… readFirst=true writable=true]  共有の定義を足す
                                set <名前> キー=値 …  共有の定義を変える / path <名前> <パス>  このマシンのパスだけ登録

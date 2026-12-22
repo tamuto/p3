@@ -125,7 +125,7 @@ const projectPatch = z
       }),
     ),
     branchPattern: z.string().includes("{id}"),
-    // 空・null で外す。使える名前かは保存の側（shared/branchRules.ts）
+    // 空・null で外す（形は既定に戻る）。使える名前かは保存の側（shared/branchRules.ts）
     baseBranch: z.string().nullable().transform((v) => v?.trim() || null),
     milestoneBranchPattern: z.string().nullable().transform((v) => v?.trim() || null),
     preflight: z.object({ instructions: z.string().optional() }),

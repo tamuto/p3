@@ -2,6 +2,7 @@ import { readQuality } from "../../features/quality/shared/quality.ts";
 import { keepRawOf, problemKeysOf, readFieldGroups, REQUEST_FIELD_GROUPS, TASK_FIELD_GROUPS } from "./fieldGroups.ts";
 import { repoNameProblem, type CodeMapEntry, type RepoRef } from "../../shared/repos.ts";
 import { isTaskStatus, RELATION_TYPES, REQUEST_STATUSES, type Milestone, type MilestoneGoal, type ProjectConfig, type Relation, type RepoOutput, type Request, type RequestStatus, type Task, type Workstream } from "../../shared/types.ts";
+import { milestonePatternOf } from "../../shared/branchRules.ts";
 
 const str = (v: unknown): string | undefined => (v === undefined || v === null || v === "" ? undefined : String(v));
 const num = (v: unknown): number | undefined => (v === undefined || v === null || v === "" ? undefined : Number(v));
@@ -150,7 +151,7 @@ export function normalizeProject(d: Record<string, unknown>): ProjectConfig {
       : [],
     branchPattern: str(d.branchPattern) ?? "req/{id}-{slug}",
     baseBranch: str(d.baseBranch)?.trim() || null,
-    milestoneBranchPattern: str(d.milestoneBranchPattern)?.trim() || null,
+    milestoneBranchPattern: milestonePatternOf(str(d.milestoneBranchPattern)),
     preflight: { instructions: str(preflight.instructions) ?? "" },
     quality: readQuality(d.quality, normalizeRepos(d.repos).map((r) => r.name)),
   };

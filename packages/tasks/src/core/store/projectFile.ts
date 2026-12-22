@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import YAML from "yaml";
+import { DEFAULT_MILESTONE_BRANCH_PATTERN } from "../../shared/branchRules.ts";
 import type { RepoRef } from "../../shared/repos.ts";
 import type { ProjectConfig } from "../../shared/types.ts";
 import { stampDataFormat } from "@infodb/p3-shared/node/dataFormat.ts";
@@ -32,7 +33,7 @@ function toPlain(cfg: ProjectConfig): Partial<Record<keyof ProjectConfig, unknow
       : undefined,
     branchPattern: cfg.branchPattern,
     baseBranch: cfg.baseBranch ?? undefined,
-    milestoneBranchPattern: cfg.milestoneBranchPattern ?? undefined,
+    milestoneBranchPattern: cfg.milestoneBranchPattern === DEFAULT_MILESTONE_BRANCH_PATTERN ? undefined : cfg.milestoneBranchPattern,
     preflight: cfg.preflight.instructions ? { instructions: cfg.preflight.instructions } : undefined,
   };
 }

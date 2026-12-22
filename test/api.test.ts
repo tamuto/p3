@@ -127,8 +127,15 @@ describe("REST API", () => {
     expect((await call("PUT", "/project", { description: "説明" })).body).toMatchObject({ baseBranch: "develop", milestoneBranchPattern: "stage/{version}", repos: [{ name: "main" }] });
     const badPattern = await call("PUT", "/project", { milestoneBranchPattern: "stage" });
     expect(badPattern.status).toBe(400);
-    expect(badPattern.body.error).toContain("{version} か {id}");
-    expect((await call("PUT", "/project", { baseBranch: "", milestoneBranchPattern: null })).body).toMatchObject({ baseBranch: null, milestoneBranchPattern: null });
+    expect(badPattern.body.error).toContain("{version} を含めて");
+    expect((await call("PUT", "/project", { milestoneBranchPattern: "stage/{id}" })).status).toBe(400);
+    // 空・null は既定の形に戻る。キーを省けば独自の形が残る
+    for (const value of ["", "  ", null]) {
+      expect((await call("PUT", "/project", { milestoneBranchPattern: "release/{version}-{id}" })).body.milestoneBranchPattern).toBe("release/{version}-{id}");
+      expect((await call("PUT", "/project", { description: "説明" })).body.milestoneBranchPattern).toBe("release/{version}-{id}");
+      expect((await call("PUT", "/project", { milestoneBranchPattern: value })).body.milestoneBranchPattern, JSON.stringify(value)).toBe("stage/{version}");
+    }
+    expect((await call("PUT", "/project", { baseBranch: "", milestoneBranchPattern: null })).body).toMatchObject({ baseBranch: null, milestoneBranchPattern: "stage/{version}" });
   });
 
   it("マイルストーン: 重複と使用中の削除を拒み、要望には定義済みのものだけ付けられる", async () => {

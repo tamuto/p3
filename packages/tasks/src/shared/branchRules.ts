@@ -3,8 +3,13 @@ import type { ProjectConfig } from "./types.ts";
 /**
  * ブランチの設定（project.yaml）の規則。CLI・API・画面のどこから保存しても同じものを当てる。
  *   - baseBranch: 基準ブランチの上書き。null なら、リポジトリごとのリモートの既定のブランチ（p3 は git に聞かない）
- *   - milestoneBranchPattern: マイルストーンブランチの名前の形。{version}（版）と {id}（ID）を置き換える。null なら決めない
+ *   - milestoneBranchPattern: マイルストーンブランチの名前の形。{version}（版。必須）と {id}（ID）を置き換える。無い・空なら既定の形
  */
+
+export const DEFAULT_MILESTONE_BRANCH_PATTERN = "stage/{version}";
+
+/** 使う形: 無い・null・空（空白だけ）なら既定の形。読むときと、保存するときの両方で当てる */
+export const milestonePatternOf = (value: string | null | undefined): string => value?.trim() || DEFAULT_MILESTONE_BRANCH_PATTERN;
 
 /** git のブランチ名として使えない理由（git check-ref-format の規則。使えれば undefined） */
 export function branchNameProblem(name: string): string | undefined {
@@ -18,8 +23,8 @@ export const milestoneBranchName = (pattern: string, m: { id: string; version: s
 
 /** マイルストーンブランチの名前の形として使えない理由（使えれば undefined）。保存するときと、project.yaml から読んで使うときの両方で当てる */
 export function milestonePatternProblem(pattern: string): string | undefined {
-  // どちらも無い形は、全部のマイルストーンが同じブランチになる
-  if (!/\{(version|id)\}/.test(pattern)) return "milestoneBranchPattern には {version} か {id} を含めてください";
+  // ブランチ名は人が指す版から作る（ID は p3 の中の識別子）
+  if (!pattern.includes("{version}")) return "milestoneBranchPattern には {version} を含めてください";
   const sample = milestoneBranchName(pattern, { id: "x", version: "x" });
   const rest = /\{[^}]*\}/.exec(sample)?.[0];
   const problem = rest ? `${rest} は使えません（使えるのは {version} と {id}）` : branchNameProblem(sample);
@@ -29,6 +34,6 @@ export function milestonePatternProblem(pattern: string): string | undefined {
 /** 保存できない値 */
 export function branchRuleProblems(p: Pick<ProjectConfig, "baseBranch" | "milestoneBranchPattern">): string[] {
   const base = p.baseBranch === null ? undefined : branchNameProblem(p.baseBranch);
-  const pattern = p.milestoneBranchPattern === null ? undefined : milestonePatternProblem(p.milestoneBranchPattern);
+  const pattern = milestonePatternProblem(p.milestoneBranchPattern);
   return [...(base ? [`baseBranch: ${base}`] : []), ...(pattern ? [pattern] : [])];
 }

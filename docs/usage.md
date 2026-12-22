@@ -121,14 +121,14 @@ p3 milestone set 1.1.0 --version 1.2.0             # 版を変える
 
 ### マイルストーンごとのブランチに集めるとき
 
-要望の成果をマイルストーンごとのブランチに集めるなら、その名前の形を決めます。画面では「設定」の「プロジェクトの基本」で同じことができます。
+要望の成果を集めるマイルストーンごとのブランチの名前は `stage/1.1.0` の形です。変えるときは次のように指定します。画面では「設定」の「プロジェクトの基本」で同じことができます。
 
 ```bash
-p3 config set milestoneBranchPattern=stage/{version}   # {version} は版、{id} はマイルストーンの ID
+p3 config set milestoneBranchPattern=release/{version}  # {version} は版（必ず入れる）、{id} はマイルストーンの ID
 p3 config set baseBranch=develop                       # 開発の起点のブランチをそろえるときだけ
 ```
 
-`baseBranch` を決めなければ、リポジトリごとのリモートの既定のブランチ（`main` など）が起点になります。`p3 config set baseBranch=` のように値を空にすると外れます。形には `{version}` か `{id}` を入れます。
+`baseBranch` を決めなければ、リポジトリごとのリモートの既定のブランチ（`main` など）が起点になります。`p3 config set baseBranch=` のように値を空にすると外れます。`milestoneBranchPattern=` は `stage/{version}` に戻ります。
 
 要望の成果を集めるブランチは `p3 request show <要望ID>` の「集約ブランチ」に出ます（今あるタスクの作業先だけ）。決まらないときは、直すところがそこに出ます。
 

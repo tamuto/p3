@@ -134,12 +134,10 @@ export function integrationOf(ws: Workspace, r: Request): Integration {
   if (!r.milestone) return { baseBranch, milestone: null, milestoneBranch: null, branches: to((w) => w.branch), unassigned };
 
   const m = milestones.find((x) => x.id === r.milestone);
-  const name = m && pattern ? milestoneBranchName(pattern, m) : undefined;
+  const name = m && milestoneBranchName(pattern, m);
   const reason = !m
     ? "要望のマイルストーンが登録にありません（p3 milestone ls で確かめ、p3 request set <要望ID> milestone=<版> で付け直す）"
-    : name === undefined
-      ? "マイルストーンブランチの形が決まっていません（p3 config set milestoneBranchPattern=<形>。{version} は版、{id} は ID）"
-      : (milestonePatternProblem(pattern!) ?? branchNameProblem(name));
+    : (milestonePatternProblem(pattern) ?? branchNameProblem(name!));
   const milestoneBranch = reason ? null : name!;
   return { baseBranch, milestone: { id: r.milestone, version: m?.version ?? null }, milestoneBranch, branches: to(() => milestoneBranch), unassigned, ...(reason ? { reason } : {}) };
 }

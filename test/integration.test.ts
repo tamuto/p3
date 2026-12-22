@@ -39,12 +39,12 @@ describe("集約ブランチ", () => {
     expect(formatIntegration(v).join("\n")).toMatch(/リモートの既定のブランチ[\s\S]*app: req\/a、infra: req\/b/);
   });
 
-  it("マイルストーンがあるのに決まらない（形が無い・登録に無い・ブランチ名に使えない）: null と理由。要望ブランチで代えない", async () => {
+  it("マイルストーンがあるのに決まらない（登録に無い・ブランチ名に使えない）: null と理由。要望ブランチで代えない", async () => {
     const { ctx } = await project();
     const r = await newRequest(ctx, { title: "a", milestone: M.id, workstreams });
     await useBoth(ctx, r.id);
-    expect(integrationOf(ctx.ws, r)).toMatchObject({ milestone: { id: M.id, version: "1.5.0" }, milestoneBranch: null, branches: { app: null, infra: null }, reason: expect.stringContaining("milestoneBranchPattern") });
-    await ctx.ws.saveProject({ milestoneBranchPattern: "stage/{version}" });
+    // 形を設定していなければ stage/{version}
+    expect(integrationOf(ctx.ws, r)).toMatchObject({ milestoneBranch: "stage/1.5.0", branches: { app: "stage/1.5.0", infra: "stage/1.5.0" } });
     const gone = await newRequest(ctx, { title: "b", milestone: "261218-zzzzz", workstreams });
     await useBoth(ctx, gone.id);
     expect(integrationOf(ctx.ws, gone)).toMatchObject({ milestone: { id: "261218-zzzzz", version: null }, milestoneBranch: null, branches: { app: null }, reason: expect.stringContaining("登録にありません") });
@@ -53,13 +53,13 @@ describe("集約ブランチ", () => {
   });
 
   it("project.yaml に直接書いた使えない形: null と理由になり、無関係な設定は保存できる。展開した名前が HEAD でも決めない", async () => {
-    const { root, ctx } = await project({ milestoneBranchPattern: "stage/{version}" });
+    const { root, ctx } = await project({ milestoneBranchPattern: "keep/{version}" });
     const r = await newRequest(ctx, { title: "a", milestone: M.id, workstreams });
     await useBoth(ctx, r.id);
     const file = join(ctx.ws.dataDir, "project.yaml");
     const good = readFileSync(file, "utf8");
-    for (const [pattern, reason] of [["stage/shared", "{version} か {id}"], ["stage/{version}-{slug}", "{slug} は使えません"], ["a b/{id}", "ブランチ名に使えません"]] as const) {
-      writeFileSync(file, good.replace("stage/{version}", pattern));
+    for (const [pattern, reason] of [["stage/shared", "{version} を含めて"], ["stage/{id}", "{version} を含めて"], ["stage/{version}-{slug}", "{slug} は使えません"], ["a b/{version}", "ブランチ名に使えません"]] as const) {
+      writeFileSync(file, good.replace("keep/{version}", pattern));
       expect(readFileSync(file, "utf8")).toContain(pattern);
       const v = p3(root, ["show", r.id, "--json"]).json().integration;
       expect(v, pattern).toMatchObject({ milestoneBranch: null, branches: { app: null, infra: null }, reason: expect.stringContaining(reason) });
@@ -67,7 +67,7 @@ describe("集約ブランチ", () => {
       expect(p3(root, ["config", "set", "description=ほかの設定"]).code).toBe(0);
       expect(readFileSync(file, "utf8")).toContain(pattern);
     }
-    writeFileSync(file, good.replace("stage/{version}", '"{version}"').replace("1.5.0", "HEAD"));
+    writeFileSync(file, good.replace("keep/{version}", '"{version}"').replace("1.5.0", "HEAD"));
     expect(p3(root, ["show", r.id, "--json"]).json().integration).toMatchObject({ milestoneBranch: null, branches: { app: null }, reason: expect.stringContaining("「HEAD」") });
   });
 
