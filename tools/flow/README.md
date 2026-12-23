@@ -8,30 +8,34 @@ AI 駆動開発の開発フローの **リファレンス実装** です。AI �
 
 ## 置く
 
-プロジェクトのルートで:
+プロジェクトのルートで、使う AI を指定して動かします。
 
 ```bash
-pnpx @infodb/p3-flow skill
+pnpx @infodb/p3-flow skill claude   # claude / codex / both
 ```
 
-AI 向けのスキルを2か所に置きます。
-
-| AI | 置く場所 |
+| 指定 | スキルを置く場所 |
 | --- | --- |
-| Claude Code | `.claude/skills/p3-flow/SKILL.md` |
-| Codex | `.agents/skills/p3-flow/SKILL.md` |
+| `claude` | `.claude/skills/p3-flow/SKILL.md` |
+| `codex` | `.agents/skills/p3-flow/SKILL.md` |
+| `both` | 上の両方 |
 
-- 既にファイルがある場所には上書きせず、飛ばしたことを表示します。新しい版にするときは、そのファイルを消してからもう一度動かします
-- 置いたスキルはコミットして、プロジェクトの全員の AI が使えるようにします
-- Node 24 以上が要ります
+どの指定でも、`AGENTS.md` に節「開発フロー（p3-flow）」を置きます。置いたファイルはコミットします。Node 24 以上が要ります。
 
-プロジェクトの `AGENTS.md`（Claude Code なら `CLAUDE.md` でも）に、このフローを使うことと、push の前に通す検証を書きます。
+新しい版にするときは、直した内容が無くなってよいかを確かめてから:
+
+```bash
+pnpx @infodb/p3-flow skill claude --force
+```
+
+push の前に通す検証など、プロジェクトの決まりは、節の外の別の見出しに書きます。
 
 ```markdown
-## 開発フロー
-- ブランチ・コミット・マージ・push は p3-flow のスキルに従う（AI がマイルストーンブランチへマージして push してよい）
+## 検証
 - マージと push の前に `pnpm check` を通す
 ```
+
+以前の版の説明を見て手で書いた節があるときは、新しい節と重ならないように消します（検証の決まりは上のように残します）。
 
 ## 設定する
 
