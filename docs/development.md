@@ -20,6 +20,27 @@ pnpm -s check
 
 **できたと分かる目安**: 最後までエラーなく終わる。
 
+### 時計の巻き戻りを確かめる
+
+作成した順を見るテストを足した・直したときは、時刻が逆向きに進む条件でも通します（OS の時刻は変えません）。
+
+```bash
+NODE_OPTIONS="--import $PWD/test/reverseClock.mjs" pnpm -s test
+pnpm -s build && NODE_OPTIONS="--import $PWD/test/reverseClock.mjs" pnpm -s test:ui
+```
+
+**できたと分かる目安**: 普段と同じく、全部のテストが通る。
+
+### 中断と書き足しの重なりを確かめる
+
+レビューや要約の実行の記録を書く処理を変えたときは、次を通します。
+
+```bash
+pnpm -s vitest run test/milestoneReview -t "中断した後に届いた"
+```
+
+**できたと分かる目安**: 通る。20 秒の時間切れや、状態が `running` のままという失敗なら、中断の記録が消えています。
+
 ## 公開する
 
 版を出すときは、`release/<版>` のブランチで作業します。
