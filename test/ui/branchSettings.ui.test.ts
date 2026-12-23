@@ -2,7 +2,7 @@
 // 使えない形は理由が出て保存されないこと。
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { pageOverflow } from "./layout.ts";
-import { openScenario, until, type Scenario } from "./scenario.ts";
+import { openScenario, reloadData, until, type Scenario } from "./scenario.ts";
 
 describe.skipIf(!inject("chromium").available)("ブランチの設定", () => {
   let s: Scenario;
@@ -59,6 +59,7 @@ describe.skipIf(!inject("chromium").available)("ブランチの設定", () => {
       const branch = async () => (JSON.parse(await env.p3(["request", "show", rid, "--json"])) as { integration: { milestoneBranch: string } }).integration.milestoneBranch;
       expect(await branch()).toBe("release/1.5.0");
       await page.reload();
+      await reloadData(page);
       await until.value(pattern, "release/{version}");
       await base.fill("");
       await pattern.fill("");

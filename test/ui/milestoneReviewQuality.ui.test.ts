@@ -4,7 +4,7 @@
 import type { Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { pageOverflow } from "./layout.ts";
-import { openScenario, until, type Scenario } from "./scenario.ts";
+import { openScenario, reloadData, until, type Scenario } from "./scenario.ts";
 
 describe.skipIf(!inject("chromium").available)("マイルストーンレビューの品質", () => {
   let s: Scenario;
@@ -44,6 +44,7 @@ describe.skipIf(!inject("chromium").available)("マイルストーンレビュ�
     await step("品質基準を変えると、材料が変わったことを出す", async () => {
       await env.p3(["quality", "set", "Q1", "--text", "lint が警告なしで通る"]);
       await page.reload();
+      await reloadData(page);
       await until.visible(panel(page).getByText(/評価の後に材料が変わっています/).first());
     });
 
