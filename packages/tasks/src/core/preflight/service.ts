@@ -37,6 +37,7 @@ import { redact } from "../redact.ts";
 import { renderCarryover, selectCarryover } from "./carryover.ts";
 import type { PreflightEngine, PreflightJob } from "./engine.ts";
 import { LOCAL_OUTPUTS, localInstructions } from "./instructions.ts";
+import { claimRunId } from "../runIds.ts";
 import { LOCAL_INSTRUCTIONS_FILE, LocalResultError, LocalRunError, linkProblems, localNext, waitingMessage, type LocalPrepared } from "../localRun.ts";
 import { renderManuscripts, unrenderedManuscripts, type Renderer } from "./uiRender.ts";
 import { acquireRerenderLock, RerenderBusyError } from "./rerenderLock.ts";
@@ -515,12 +516,31 @@ export class PreflightService {
     return { request, input, parent, kids };
   }
 
+  /**
+   * 新しい run の番号と保存先を確保する。番号が使われていれば作り直し、既にある run のフォルダには触れない
+   * （この後で失敗したときに消すのは、ここで作ったフォルダだけになる）
+   */
+  private async reserveRun(requestId: string): Promise<string> {
+    const stamp = nowIso().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+    for (;;) {
+      const id = `PF-${stamp}-${randomBytes(2).toString("hex")}`;
+      if (!claimRunId(id)) continue;
+      const dir = this.ws.preflight.runDir(requestId, id);
+      await dataFs.mkdir(join(dir, ".."), { recursive: true });
+      try {
+        await dataFs.mkdir(dir);
+        return id;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      }
+    }
+  }
+
   /** run を作る: 前回の結果とメモ・参照先・添付を固定し、要望を評価中にする（エンジンによらず同じ） */
   private async open(fixed: Awaited<ReturnType<PreflightService["fix"]>>, engine: PreflightRun["engine"], actor?: string) {
     const { request, input, parent, kids } = fixed;
     const requestId = request.id;
-    const stamp = nowIso().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
-    const id = `PF-${stamp}-${randomBytes(2).toString("hex")}`;
+    const id = await this.reserveRun(requestId);
     // 前回の結果とその後のメモ。開始の時点で選んで固定する（実行中に足されたメモは次回に回る）
     const carry = await selectCarryover(this.ws, requestId);
     const carryover = renderCarryover(carry);

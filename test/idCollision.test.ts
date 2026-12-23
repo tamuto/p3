@@ -78,3 +78,35 @@ describe("添付の番号が重なる", () => {
     expect((await readdir(ctx.ws.attachments.dir(rid))).sort()).toEqual([a.id, b.id]);
   });
 });
+
+describe("実行の番号が重なる", () => {
+  it("Preflight: 既にある run には触れず、別の番号で始める。添付を固定できなくても既にある run は残る", async () => {
+    const { ctx } = await setup();
+    const rid = (await newRequest(ctx, { title: "評価する要望", status: "draft" })).id;
+    candidates.push("1111");
+    const { run: first } = await ctx.preflight.prepare(rid, { actor });
+    const firstDir = ctx.ws.preflight.runDir(rid, first.id);
+    const before = await readFile(join(firstDir, "run.json"), "utf8");
+    await ctx.preflight.cancelLocal(rid, first.id);
+    const cancelled = await readFile(join(firstDir, "run.json"), "utf8");
+    expect(cancelled).not.toBe(before);
+
+    candidates.push("1111", "2222");
+    const { run: second } = await ctx.preflight.prepare(rid, { actor });
+    expect(second.id).toBe(`PF-${STAMP}-2222`);
+    expect(await readFile(join(firstDir, "run.json"), "utf8")).toBe(cancelled);
+    await ctx.preflight.cancelLocal(rid, second.id);
+
+    // このプロセスが出していない番号（ほかのプロセスが作ったフォルダ）と重ねて、添付の固定を失敗させる
+    const other = ctx.ws.preflight.runDir(rid, `PF-${STAMP}-3333`);
+    await mkdir(other, { recursive: true });
+    await writeFile(join(other, "keep"), "keep");
+    candidates.push("aaaa");
+    const a = await ctx.ws.attachments.add(rid, { data: png(), name: "a.png" }, actor);
+    await writeFile(join(ctx.ws.attachments.dir(rid), a.id, "file.png"), "changed");
+    candidates.push("3333", "4444");
+    await expect(ctx.preflight.prepare(rid, { actor })).rejects.toThrow("添付を固定できません");
+    expect(await readFile(join(other, "keep"), "utf8")).toBe("keep");
+    expect(await readdir(join(firstDir, ".."))).not.toContain(`PF-${STAMP}-4444`);
+  });
+});
