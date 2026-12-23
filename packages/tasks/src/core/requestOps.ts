@@ -225,7 +225,8 @@ export async function updateTask(
     );
   const task = await write().catch(async (e: unknown) => {
     if (e instanceof NoChange && unchanged) return unchanged;
-    await store.discard(rid, tid, checked.map((c) => c.file.id));
+    // 消すのは今回置いたものだけ（確かめたときの ID は、重なって作り直していれば別のファイルのもの）
+    await store.discard(rid, tid, fileOps.flatMap((o) => (o.op === "add" ? [o.file.id] : [])));
     throw e;
   });
   if (files?.rm?.length) await store.discard(rid, tid, files.rm);

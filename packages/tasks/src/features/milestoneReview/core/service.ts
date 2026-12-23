@@ -10,7 +10,7 @@ import type { Workspace } from "../../../core/store/workspace.ts";
 import { milestoneName } from "../../../core/milestones.ts";
 import { extractReviewInput } from "./material.ts";
 import { InvalidReview, parseReview, REVIEW_INPUT_LIMIT, reviewPrompt, type ReviewLocals } from "./review.ts";
-import { checkReviewMilestoneId, newReviewRunId } from "./store.ts";
+import { checkReviewMilestoneId } from "./store.ts";
 
 export { ReviewCancelRefused };
 
@@ -128,8 +128,7 @@ export class MilestoneReviewService {
     const { refs, input, code, readable, locals, instructions, prompt } = await this.fixInput(mid, opts.expectedHash);
     const { name, reviewer } = await pickReviewer(this.reviewers, engine, this.opts.engine);
     if (!reviewer) throw new ReviewRejected("unavailable", `レビューを頼む先（${name}）がありません`);
-    const run: ReviewRun = {
-      id: newReviewRunId(),
+    const draft: Omit<ReviewRun, "id"> = {
       milestone: mid,
       status: "running",
       engine: name,
@@ -139,7 +138,14 @@ export class MilestoneReviewService {
       inputHash: input.hash,
       log: [],
     };
-    await this.runner.begin(mid, () => this.store.create(input, run), this.busy(mid));
+    let run!: ReviewRun;
+    await this.runner.begin(
+      mid,
+      async () => {
+        run = await this.store.createNew(input, (id) => ({ id, ...draft }));
+      },
+      this.busy(mid),
+    );
     this.runner.launch(
       mid,
       run,
@@ -171,21 +177,26 @@ export class MilestoneReviewService {
    */
   async prepare(mid: string, actor?: string): Promise<LocalPrepared<ReviewRun>> {
     const { input, locals } = await this.fixInput(mid);
-    const run: ReviewRun = { id: newReviewRunId(), milestone: mid, status: "running", engine: "local", startedAt: startedNow(), ...(actor ? { startedBy: actor } : {}), inputHash: input.hash, log: [] };
-    const runDir = this.store.runDir(mid, run.id);
-    const resultFile = join(runDir, LOCAL_REVIEW_RESULT);
-    const next = localNext(`p3 milestone review ${this.name(mid)}`, run.id);
-    const p = reviewPrompt(input, { refPath: (c) => locals[c.name] ?? c.name, resultFile });
-    const instructions = join(runDir, LOCAL_INSTRUCTIONS_FILE);
-    run.log.push({ at: new Date().toISOString(), kind: "info", text: `手元のエージェントの結果を待っています（指示: ${LOCAL_INSTRUCTIONS_FILE}。取り込みは ${next.complete}）` });
+    const draft: Omit<ReviewRun, "id"> = { milestone: mid, status: "running", engine: "local", startedAt: startedNow(), ...(actor ? { startedBy: actor } : {}), inputHash: input.hash, log: [] };
+    let prepared!: { run: ReviewRun; runDir: string; resultFile: string; instructions: string; next: ReturnType<typeof localNext> };
     await this.runner.begin(
       mid,
       async () => {
-        await this.store.create(input, run);
+        // 指示に書くパスと取り込みのコマンドは、番号が決まってから組み立てる
+        const run = await this.store.createNew(input, (id) => {
+          const next = localNext(`p3 milestone review ${this.name(mid)}`, id);
+          return { id, ...draft, log: [{ at: new Date().toISOString(), kind: "info", text: `手元のエージェントの結果を待っています（指示: ${LOCAL_INSTRUCTIONS_FILE}。取り込みは ${next.complete}）` }] };
+        });
+        const runDir = this.store.runDir(mid, run.id);
+        const resultFile = join(runDir, LOCAL_REVIEW_RESULT);
+        const instructions = join(runDir, LOCAL_INSTRUCTIONS_FILE);
+        const p = reviewPrompt(input, { refPath: (c) => locals[c.name] ?? c.name, resultFile });
         await writeFileAtomic(instructions, localInstructionsDoc(`P3 のマイルストーンのレビューの指示（${this.name(mid)}）`, `${p.instructions}\n${localWriteScope(runDir, [LOCAL_REVIEW_RESULT], "run.json・input.json")}`, p.prompt));
+        prepared = { run, runDir, resultFile, instructions, next: localNext(`p3 milestone review ${this.name(mid)}`, run.id) };
       },
       this.busy(mid),
     );
+    const { run, runDir, resultFile, instructions, next } = prepared;
     this.emit(run);
     return { run, runDir, instructions, outputs: [resultFile], next };
   }
