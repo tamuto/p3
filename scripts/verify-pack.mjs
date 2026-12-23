@@ -11,10 +11,11 @@
 //      help / observer status と旧 serve --products の使い方の誤り（tasks の登録の前）/ guide / init --agents / init --agents codex と p3 agents / whoami / 既存形式の要望の参照 / request new / Mock の Preflight / メモを足した再評価 / drafts /
 //      serve（HTML・資産・API。通常の serve と --all-projects のどちらも tasks と observer の両方）
 //   4. --docker を付けると、本物の Docker で codex update（未登録・未認証のまま、イメージを作り直して版を読む）と
-//      p3 render（配布物の描画の資材でイメージを作り、日本語の HTML を PNG にする）。DevContainer の中では
-//      --render-dir <Docker のホストから見えるフォルダ> と環境変数 P3_CODEX_PATH_MAP を渡す
+//      p3 render（配布物の描画の資材でイメージを作り、日本語の HTML を PNG にする）。描画の原稿と出力は、このチェックアウトの
+//      dist/ の下に置く（DevContainer の中の一時フォルダは、Docker のホストから見えない）。別の場所にするときは --render-dir。
+//      Docker のホストでのパスを p3 が決められないときは、環境変数 P3_CODEX_PATH_MAP も渡す
 //
-// 依存を使わない（Node だけで動く）。CI には入れない。公開の前に人が実行する（docs/publishing.md）。
+// 依存を使わない（Node だけで動く）。CI には入れない。公開の前は pnpm release:check で実行する（docs/development.md）。
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -303,8 +304,8 @@ try {
       return `${r.version}（前 ${r.previous ?? "なし"}）`;
     });
     await step("p3 render（本物の Docker。配布物の資材だけでイメージを作り、日本語の HTML を PNG にする）", () => {
-      // DevContainer の中では、一時フォルダは Docker のホストから見えない。--render-dir と P3_CODEX_PATH_MAP で渡す
-      const dir = option("render-dir") ? resolve(option("render-dir"), `p3-verify-render-${process.pid}`) : join(work, "render");
+      // 一時フォルダ（work）には置かない: DevContainer の中の一時フォルダは、Docker のホストから見えずマウントできない
+      const dir = resolve(option("render-dir") ?? join(ROOT, "dist"), `p3-verify-render-${process.pid}`);
       mkdirSync(dir, { recursive: true });
       cleanup.push(dir);
       writeFileSync(join(dir, "page.html"), '<!doctype html><html lang="ja"><meta charset="utf-8"><body style="font-family:sans-serif"><h1>要望一覧</h1><p>絞り込み</p></body></html>');

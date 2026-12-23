@@ -1,6 +1,6 @@
 {
   "name": "p3-workspace",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "description": "infodb p3 の開発用のリポジトリ（pnpm workspace）。配布するのは packages/p3（@infodb/p3）",
   "license": "MIT",
@@ -27,6 +27,7 @@
     "check": "pnpm check:browser && pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm test:ui",
     "check:browser": "tsx scripts/check-browser.ts",
     "verify:pack": "node scripts/verify-pack.mjs",
+    "release:check": "pnpm check && pnpm verify:pack --docker",
     "video": "node scripts/video/record.mjs",
     "package": "pnpm build && npm pack ./dist/package"
   },
