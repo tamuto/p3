@@ -152,4 +152,20 @@ describe("スキルの手順", () => {
   it("開発の過程（flow.request）は登録も記録もしない", () => {
     expect(skill).not.toMatch(/flow\.request|開発の過程|observer (key|value) add/);
   });
+
+  /** 見出しで始まる節の本文（次の見出しの前まで。空白はならす） */
+  const section = (/** @type {string} */ heading) => {
+    const rest = skill.slice(skill.indexOf(`\n${heading}`) + 1);
+    const next = rest.slice(1).search(/\n##+ /);
+    return (next < 0 ? rest : rest.slice(0, next + 1)).replace(/\s+/g, "");
+  };
+
+  it.each([
+    ["### 4. 検証する", ["まず原因を確かめる", "今の要望の変更が原因", "直して流し直す。全部通れば、止まらずに先へ進む", "何も直さず回し直すと通る失敗", "回し直して全部通っても先へ進まず、止まる", "集約ブランチへマージする前", "要望ブランチをpushする前"]],
+    ["### 5a.", ["失敗の扱いは4と同じ", "回し直して通ってもpushせず、止まる"]],
+    ["## 衝突したとき", ["解決したら検証を全部通す**（失敗の扱いは4と同じ）"]],
+    ["## 止まるとき", ["最後のタスクに理由を付ける", "失敗したテスト・原因を調べた内容・回し直しの結果"]],
+  ])("検証の失敗: %s に、続行と停止の条件がある", (heading, expected) => {
+    for (const s of expected) expect(section(heading)).toContain(s.replace(/\s+/g, ""));
+  });
 });
