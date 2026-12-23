@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
+import { stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
+import { withFileLock } from "@infodb/p3-shared/node/fileLock.ts";
 import { dataFs } from "@infodb/p3-shared/node/fsutil.ts";
 import { dirs, finishRunFile, readJson, ReviewStoreError, runStamp, updateRunFile, writeJson, type RunEnd, type RunLike, type RunStore } from "./reviewRuns.ts";
 
@@ -135,17 +137,30 @@ export class MilestoneRunFiles<I, R extends RunLike & { milestone: string }, Res
     return { run: r, input, ...(result ? { result } : {}) };
   }
 
+  /**
+   * run.json の「読んで書く」を run ごとに1つずつにする（別のプロセスとも）。重なると、後から書いた古い内容が中断や取消の要求を
+   * 消し、終わった run が実行中に戻る
+   */
+  private async exclusively<T>(mid: string, run: string, fn: () => Promise<T>): Promise<T> {
+    const dir = this.runDir(mid, run);
+    // 無い run には、ロックを置くフォルダを作らずに断る
+    if (!(await stat(join(dir, "run.json")).catch(() => undefined))) await this.readRun(mid, run);
+    return withFileLock(join(dir, "run.lock"), fn, () => new Error(`${mid}/${run} の記録をほかのプロセスが書いています。少し待ってからやり直してください`));
+  }
+
   /** run.json を書き換える。終わった run は finished で断る */
   async updateRunning(mid: string, run: string, fn: (r: R) => R): Promise<R> {
-    return updateRunFile(`${mid}/${run}`, await this.readRun(mid, run), fn, (r) => writeJson(join(this.runDir(mid, run), "run.json"), r));
+    return this.exclusively(mid, run, async () => updateRunFile(`${mid}/${run}`, await this.readRun(mid, run), fn, (r) => writeJson(join(this.runDir(mid, run), "run.json"), r)));
   }
 
   /** 終わりにする。completed は結果を書き終えてから。既に終わっていれば finished で断り、何も書かない */
   async finish(mid: string, run: string, patch: RunEnd<R>, result?: Res): Promise<R> {
     const dir = this.runDir(mid, run);
-    return finishRunFile(`${mid}/${run}`, await this.readRun(mid, run), patch, result, {
-      writeRun: (r) => writeJson(join(dir, "run.json"), r),
-      writeResult: (r) => writeJson(join(dir, this.spec.resultFile), r),
-    });
+    return this.exclusively(mid, run, async () =>
+      finishRunFile(`${mid}/${run}`, await this.readRun(mid, run), patch, result, {
+        writeRun: (r) => writeJson(join(dir, "run.json"), r),
+        writeResult: (r) => writeJson(join(dir, this.spec.resultFile), r),
+      }),
+    );
   }
 }
