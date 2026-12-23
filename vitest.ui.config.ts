@@ -8,6 +8,8 @@ export default defineConfig({
   test: {
     include: ["test/ui/**/*.ui.test.ts"],
     environment: "node",
+    // 作成順を見るテストが、実時計の巻き戻りで失敗しないようにする（CLI とサーバにも渡る）
+    setupFiles: ["test/steadyClock.mjs"],
     // Preflight の run の所有者の識別子（core/preflight/owner.ts）を、ホームの ~/.local/state ではなく一時フォルダに作る
     env: { XDG_STATE_HOME: mkdtempSync(join(tmpdir(), "p3-test-state-")) },
     globalSetup: ["test/ui/globalSetup.ts"],
