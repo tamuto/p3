@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { evidenceFileContent } from "../packages/tasks/src/core/ops.ts";
 import { createTask, updateTask } from "../packages/tasks/src/core/requestOps.ts";
-import { makeProject, newRequest } from "./helpers.ts";
+import { MilestoneReviewStore } from "../packages/tasks/src/features/milestoneReview/core/store.ts";
+import { prepareGeneration, startGeneration } from "../packages/tasks/src/features/releaseNotes/core/service.ts";
+import { makeProject, makeRepo, newRequest, newTask, openTestProject } from "./helpers.ts";
 import { png } from "./imageFixture.ts";
 
 /** 番号（秒 + 乱数4桁）が重なるとき。時刻を止め、乱数の候補をテストが決める */
@@ -108,5 +110,69 @@ describe("実行の番号が重なる", () => {
     await expect(ctx.preflight.prepare(rid, { actor })).rejects.toThrow("添付を固定できません");
     expect(await readFile(join(other, "keep"), "utf8")).toBe("keep");
     expect(await readdir(join(firstDir, ".."))).not.toContain(`PF-${STAMP}-4444`);
+  });
+
+  it("レビューと要約の run: 既にある番号と重ねたら作り直し、以前の記録は変わらない。重複以外の失敗はそのまま伝える", async () => {
+    const { ctx } = await setup();
+    const store = new MilestoneReviewStore(ctx.ws.dataDir);
+    const make = (mid: string) => (id: string) => ({ id, milestone: mid, status: "running", engine: "local", startedAt: new Date().toISOString(), log: [] }) as never;
+    candidates.push("5555");
+    const a = await store.createNew({ n: 1 } as never, make("v1"));
+    const read = () => readFile(join(store.runDir("v1", a.id), "input.json"), "utf8");
+    const before = await read();
+    // 同じマイルストーンの保存先の重複と、別のマイルストーンでの重複（実行の管理は番号がキー）
+    candidates.push("5555", "6666");
+    expect((await store.createNew({ n: 2 } as never, make("v1"))).id).toBe(`MR-${STAMP}-6666`);
+    candidates.push("5555", "7777");
+    expect((await store.createNew({ n: 3 } as never, make("v2"))).id).toBe(`MR-${STAMP}-7777`);
+    expect(await read()).toBe(before);
+    // ほかのプロセスが作ったフォルダ
+    await mkdir(store.runDir("v1", `MR-${STAMP}-8888`), { recursive: true });
+    candidates.push("8888", "9999");
+    expect((await store.createNew({ n: 4 } as never, make("v1"))).id).toBe(`MR-${STAMP}-9999`);
+    // 重複以外（書けない）は作り直さない
+    await writeFile(store.milestoneDir("v3"), "file");
+    await expect(store.createNew({ n: 5 } as never, make("v3"))).rejects.toThrow(/EEXIST|ENOTDIR/);
+  });
+});
+
+describe("要約の生成の番号が重なる", () => {
+  async function milestones() {
+    const repo = await makeRepo({ milestones: [{ id: "v1", version: "v1", title: "一" }, { id: "v2", version: "v2", title: "二" }, { id: "v3", version: "v3", title: "三" }] });
+    const ctx = await openTestProject(repo.dataDir);
+    for (const milestone of ["v1", "v2", "v3"]) {
+      const r = await newRequest(ctx, { title: milestone, status: "done", milestone });
+      await newTask(ctx, r.id, { title: "作業", status: "done", record: `${milestone} を直した` });
+    }
+    return ctx;
+  }
+
+  it("手元の準備: 重なったら作り直し、指示・結果のパス・取り込みのコマンドが確定した番号と一致し、前の記録は変わらない", async () => {
+    const ctx = await milestones();
+    candidates.push("1212");
+    const a = await prepareGeneration(ctx, "v1", actor);
+    const before = await readFile(join(a.runDir, "run.json"), "utf8");
+    candidates.push("1212", "3434");
+    const b = await prepareGeneration(ctx, "v2", actor);
+    expect(b.run.id).toBe(`RG-${STAMP}-3434`);
+    expect(b.runDir.endsWith(b.run.id)).toBe(true);
+    expect(b.outputs[0].startsWith(b.runDir)).toBe(true);
+    expect(b.next.complete).toContain(b.run.id);
+    const instructions = await readFile(b.instructions, "utf8");
+    expect(instructions).toContain(b.outputs[0]);
+    expect(instructions).not.toContain(a.run.id);
+    expect(await readFile(join(a.runDir, "run.json"), "utf8")).toBe(before);
+  });
+
+  it("通常の生成: 持っているジョブと重なったら作り直し、両方の結果を別々に取れる", async () => {
+    const ctx = await milestones();
+    candidates.push("5656", "5656", "7878");
+    const a = await startGeneration(ctx, "v1", actor, "mock");
+    const b = await startGeneration(ctx, "v2", actor, "mock");
+    expect([a.id, b.id]).toEqual([`RG-${STAMP}-5656`, `RG-${STAMP}-7878`]);
+    const [ra, rb] = [await ctx.releaseGenerator.wait(a.id), await ctx.releaseGenerator.wait(b.id)];
+    expect([ra?.milestone, rb?.milestone]).toEqual(["v1", "v2"]);
+    expect(ra?.markdown).toContain("v1");
+    expect(rb?.markdown).toContain("v2");
   });
 });

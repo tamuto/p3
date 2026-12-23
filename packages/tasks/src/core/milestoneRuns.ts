@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { claimRunId } from "./runIds.ts";
 import { stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { withFileLock } from "@infodb/p3-shared/node/fileLock.ts";
@@ -60,6 +61,21 @@ export class MilestoneRunFiles<I, R extends RunLike & { milestone: string }, Res
 
   newRunId(now = new Date()): string {
     return `${this.spec.prefix}-${runStamp(now)}-${randomBytes(2).toString("hex")}`;
+  }
+
+  /** 番号を付けて新しい run を作る。番号が使われていれば作り直し、既にある run には触れない。確定した run を返す */
+  async createNew(input: I, make: (id: string) => R): Promise<R> {
+    for (;;) {
+      const id = this.newRunId();
+      if (!claimRunId(id)) continue;
+      const run = make(id);
+      try {
+        await this.create(input, run);
+        return run;
+      } catch (e) {
+        if (!(e instanceof ReviewStoreError && e.code === "exists")) throw e;
+      }
+    }
   }
 
   private within(...parts: string[]): string {
