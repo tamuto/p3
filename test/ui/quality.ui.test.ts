@@ -4,7 +4,7 @@
 import type { Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { isDark, pageOverflow, reachable } from "./layout.ts";
-import { openScenario, until, type Scenario } from "./scenario.ts";
+import { openScenario, reloadData, until, type Scenario } from "./scenario.ts";
 import type { UiEnv } from "./env.ts";
 
 type Standards = { quality: { state: string; config?: { standards: { id: string; text: string; repos?: string[]; how?: string }[] } } };
@@ -52,6 +52,7 @@ describe.skipIf(!inject("chromium").available)("品質基準の設定", () => {
     await step("再読み込みしても対象と確かめ方が残り、CLI で足した基準と一緒に並ぶ", async () => {
       await env.p3(["quality", "add", "--text", "lint を通す", "--how", "pnpm lint"]);
       await page.reload();
+      await reloadData(page);
       const items = page.getByRole("list", { name: "保存済みの品質基準" }).getByRole("listitem");
       await until.count(items, 2);
       await until.visible(items.nth(0).getByText("対象: app, infra"));

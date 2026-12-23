@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { box, fontProblems, pageOverflow, type Box } from "./layout.ts";
-import { openScenario, until, type Scenario } from "./scenario.ts";
+import { openScenario, reloadData, until, type Scenario } from "./scenario.ts";
 import type { UiEnv } from "./env.ts";
 
 const LONG_VERSION = "2.0.0-very-long-version-name-for-the-overflow-check-of-the-progress-rows";
@@ -205,6 +205,7 @@ describe.skipIf(!inject("chromium").available)("進捗の要望の行のマイ�
     await s.env.p3(["milestone", "set", "1.1.0", "--version", "1.3.0"]);
     await step("再読み込み", async () => {
       await page.goto("/");
+      await reloadData(page);
       await until.text(milestoneOf(page, ids.root), "1.3.0");
       expect(await milestoneOf(page, ids.c5).innerText()).toBe("1.3.0");
     });

@@ -10,6 +10,12 @@ import { makeUiEnv, startServe, type Serve, type UiEnv } from "./env.ts";
 /** UI テストの操作・待ちの上限（固定の sleep はしない） */
 export const UI_TIMEOUT = 15_000;
 
+/**
+ * 画面の「再読み込み」。テストが CLI などで外からデータを変えた後は、これで確かめる（ページを読み直すだけでは、サーバがファイルの監視で
+ * 変更を拾っていないと古いままになる。監視は通知を保証しない）
+ */
+export const reloadData = (page: Page) => page.getByRole("button", { name: "再読み込み", exact: true }).click();
+
 export interface Scenario {
   env: UiEnv;
   serve: Serve;
