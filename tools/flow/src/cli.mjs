@@ -32,7 +32,7 @@ export function sectionText(kinds) {
 `;
 }
 
-const USAGE = `p3-flow — 要望の成果をマイルストーンのブランチに集め、過程を p3 の観測に記録する開発フローのリファレンス実装（v0。p3 が要る。README.md）
+const USAGE = `p3-flow — 要望の成果をマイルストーンのブランチに集め、行数の変化を p3 の観測に記録する開発フローのリファレンス実装（v0。p3 が要る。README.md）
 
 使い方: p3-flow skill claude|codex|both [--force]
 
