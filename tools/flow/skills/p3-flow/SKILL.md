@@ -1,6 +1,6 @@
 ---
 name: p3-flow
-description: 要望の成果をマイルストーンのブランチ（マイルストーンが無ければ要望のブランチ）に集めて push し、開発の過程を p3 の観測に記録する開発フロー（p3-flow）。p3 の要望の作業でブランチを作るとき、タスクをコミットするとき、要望を終えてマージ・push・記録するとき、マージで衝突したとき、push を断られたとき、途中で止まった続きをするときに使う。main などの基準ブランチは更新しない。
+description: 要望の成果をマイルストーンのブランチ（マイルストーンが無ければ要望のブランチ）に集めて push し、行数の変化を p3 の観測に記録する開発フロー（p3-flow）。p3 の要望の作業でブランチを作るとき、タスクをコミットするとき、要望を終えてマージ・push・記録するとき、マージで衝突したとき、push を断られたとき、途中で止まった続きをするときに使う。main などの基準ブランチは更新しない。
 ---
 
 # p3-flow: 要望の成果を集約ブランチに集める
@@ -146,9 +146,8 @@ JS
 
 ### 6. 記録する
 
-push が通ったら、**p3 のデータだけのコミットを積む前に**（HEAD が push した成果のコミットのうちに）、次の2つを順に行う。
-
-**(1) GitStats**（p3 のデータが別の場所にあるなら `--p3 "<p3 の呼び方> --project <名前>"` も付ける）
+push が通ったら、**p3 のデータだけのコミットを積む前に**（HEAD が push した成果のコミットのうちに）、GitStats で行数と変化を記録する
+（p3 のデータが別の場所にあるなら `--p3 "<p3 の呼び方> --project <名前>"` も付ける）。記録するのはこれだけ。
 
 ```bash
 pnpx @infodb/p3-gitstats --record --repo app --since 'HEAD^1'     # マイルストーンあり: マージする前の先頭（マージのコミットの第一親）
@@ -159,42 +158,13 @@ pnpx @infodb/p3-gitstats --record --repo app --since <分岐元>      # マイ�
 - 出力の「注意」も読む。値の形が数値でない項目には、終了コード 0 でも記録されない。記録できていない値があれば、できたことにしない
 - マイルストーンなしで2回目以降の push をしたら、`--since` は前に push した後の記録だけのコミット（無ければ前に push したコミット）にする
 
-**(2) 開発の過程**（項目 `flow.request`。push した成果ごとに1件）
-
-1. `p3 observer list --json` に `flow.request` が無ければ登録する: `p3 observer key add flow.request --name 開発の過程 --type json`。
-   JSON 以外の形で既にあれば、書かずに止めて人に伝える
-2. `p3 observer show flow.request --json` を読み、**同じ要望・同じ参照先・同じ push したコミット** の値があれば足さない。
-   新しい成果を push したのなら、前の値は残して1件足す
-3. 足す（`--milestone` はマイルストーンがあるときだけ）
-
-   ```bash
-   p3 observer value add flow.request - --target 261222-j03n6 --milestone 1.5.0 <<'JSON'
-   {
-     "repo": "app",
-     "milestone": { "id": "261218-8xptx", "version": "1.5.0" },
-     "request": "261222-j03n6",
-     "baseBranch": "main",
-     "integrationBranch": "stage/1.5.0",
-     "requestBranch": "req/261222-j03n6-x",
-     "branchPoint": "<分岐元の完全な SHA>",
-     "tasks": [{ "task": "T001", "commit": "<完全な SHA>" }, { "task": "T002", "commit": "<完全な SHA>" }],
-     "mergeCommit": "<マージのコミットの完全な SHA>",
-     "push": { "branch": "stage/1.5.0", "commit": "<push したコミットの完全な SHA>" }
-   }
-   JSON
-   ```
-
-   - マイルストーンなしなら `milestone` と `mergeCommit` を省く。`integrationBranch` と `push.branch` は要望ブランチになる
-   - `baseBranch` は実際に使った名前（`null` のままにしない）。`tasks` はそのリポジトリを作業先にするタスクだけ
-   - push できた成果だけを記録する。失敗は値にせず、止まっている理由で残す
-
 ### 7. 終える
 
-1. そのリポジトリの最後のタスクを完了にし、push したコミットの URL を `--repo-output <参照先>=<URL>` で足す。**push と2つの記録が全部済むまで完了にしない**
+1. そのリポジトリの最後のタスクを完了にし、push したコミットの URL を `--repo-output <参照先>=<URL>` で足す。**push と GitStats の記録が済むまで完了にしない**
 2. 残りのリポジトリがあれば、同じ流れを回す
 3. 全部のリポジトリで下の「完了の条件」がそろったら、要望を対応済にする（`p3 request set <要望ID> status=resolved`）
 4. p3 のデータが作業しているリポジトリの中で git 管理されているなら、変わった要望のフォルダと観測のファイルを、記録だけのコミットにして集約ブランチへ push する
-   （メッセージに要望 ID を入れない。push の前に「公開するコミットを確かめる」も通す）。この push は成果ではないので、GitStats と `flow.request` は記録しない
+   （メッセージに要望 ID を入れない。push の前に「公開するコミットを確かめる」も通す）。この push は成果ではないので、GitStats は記録しない
 5. 人に伝える: 集約ブランチと push したコミット、記録したもの。基準ブランチへの反映と、要望の完了済は人が行う
 
 要望ブランチは、続きの作業のために残す。
@@ -208,7 +178,7 @@ pnpx @infodb/p3-gitstats --record --repo app --since <分岐元>      # マイ�
 - [ ] 検証が済んでいる（マージしたなら、マージの後も）
 - [ ] マイルストーンありなら、`--no-ff` のマージが済んでいる
 - [ ] 集約ブランチの push が済んでいる
-- [ ] GitStats と `flow.request` が p3 に記録されている
+- [ ] GitStats が p3 に記録されている
 
 ## 衝突したとき
 
@@ -252,13 +222,13 @@ pnpx @infodb/p3-gitstats --record --repo app --since <分岐元>      # マイ�
 ## 止まるとき・続きをするとき
 
 - **止まるとき**: そのリポジトリの最後のタスクに理由を付ける（`p3 block <T> --req <要望ID> --reason "<理由>" --decision "<決めてほしいこと>"`）。
-  push が済んだ後で記録に失敗したときも同じで、タスクを完了にしない。理由に、push したコミットの SHA と、まだ無い記録を書く
-- **続きをするとき**: push 済みのリポジトリのマージ・push はやり直さない。`origin/<集約ブランチ>` にそのコミットがあることを確かめ、足りない記録だけを足す。
+  push が済んだ後で記録に失敗したときも同じで、タスクを完了にしない。理由に、push したコミットの SHA と、GitStats がまだ記録できていないことを書く
+- **続きをするとき**: push 済みのリポジトリのマージ・push はやり直さない。`origin/<集約ブランチ>` にそのコミットがあることを確かめ、足りない記録だけを足す（GitStats の記録）。
   HEAD が先へ進んでいたら、push したコミットの作業ツリーで GitStats を動かす（同じコミットの値は二度入らない）
 
   ```bash
   git worktree add --detach <一時のフォルダ> <push したコミット>     # この中で 6 の GitStats を動かし、終わったら git worktree remove
   ```
 
-  例: `app` は全部済み、`infra` は push まで済んで GitStats だけ失敗したなら、`infra` の GitStats と `flow.request` だけを行い、`infra` の最後のタスクの
+  例: `app` は全部済み、`infra` は push まで済んで GitStats だけ失敗したなら、`infra` の GitStats だけを行い、`infra` の最後のタスクの
   止まっている理由を解除して完了にし、要望を対応済にする。`app` には何もしない

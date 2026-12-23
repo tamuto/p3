@@ -145,13 +145,11 @@ describe("スキルの手順", () => {
     expect(skill).not.toMatch(/git push origin (main|master)\b|git branch -d|push origin --delete|p3-flow (merge|review)|p3flowTarget/);
   });
 
-  it("マイルストーンあり・なしの両方で、push の後に GitStats（--repo つき）と flow.request を記録し、欠けたら未完了にする", () => {
-    for (const s of ["git merge --no-ff -m", "git push -u origin req/", "--record --repo app --since 'HEAD^1'", "--record --repo app --since <分岐元>", "observer value add flow.request -", "1つでも欠けていれば未完了", "足りない記録だけを足す"]) expect(flat).toContain(s);
+  it("マイルストーンあり・なしの両方で、push の後に GitStats（--repo つき）を記録し、欠けたら未完了にする", () => {
+    for (const s of ["git merge --no-ff -m", "git push -u origin req/", "--record --repo app --since 'HEAD^1'", "--record --repo app --since <分岐元>", "GitStats が p3 に記録されている", "1つでも欠けていれば未完了", "足りない記録だけを足す"]) expect(flat).toContain(s);
   });
 
-  it("flow.request の例は JSON として読め、成否の欄が無い", () => {
-    const json = JSON.parse(/<<'JSON'\n([\s\S]*?)\n\s*JSON\n/.exec(skill)?.[1] ?? "");
-    expect(Object.keys(json)).toEqual(["repo", "milestone", "request", "baseBranch", "integrationBranch", "requestBranch", "branchPoint", "tasks", "mergeCommit", "push"]);
-    expect(Object.keys(json.push)).toEqual(["branch", "commit"]);
+  it("開発の過程（flow.request）は登録も記録もしない", () => {
+    expect(skill).not.toMatch(/flow\.request|開発の過程|observer (key|value) add/);
   });
 });
