@@ -1,5 +1,5 @@
 import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { configDefaults, defineConfig } from "vitest/config";
 
@@ -11,7 +11,10 @@ export default defineConfig({
     environment: "node",
     // 作成順を見るテストが、実時計の巻き戻りで失敗しないようにする（子のプロセスにも渡る）
     setupFiles: ["test/steadyClock.mjs"],
-    testTimeout: 20_000,
+    // テストがマシンを占有しないように、並列はコアの半分まで
+    maxWorkers: Math.max(1, Math.floor(availableParallelism() / 2)),
+    // CLI を何度も起こすテストは、ほかの作業と重なると数倍遅くなる
+    testTimeout: 60_000,
     // Preflight の run の所有者の識別子（core/preflight/owner.ts）を、ホームの ~/.local/state ではなく一時フォルダに作る
     // マウントするパスの決め方（hostPaths.ts）を、テストを動かすマシン（DevContainer かどうか）で変えない（子のプロセスにも渡る）。
     // 自分のコンテナのマウントを使うテストは probe を渡す

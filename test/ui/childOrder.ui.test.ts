@@ -4,7 +4,7 @@
 import type { Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { pageOverflow, reachable } from "./layout.ts";
-import { openScenario, until, type Scenario } from "./scenario.ts";
+import { openScenario, reloadData, until, type Scenario } from "./scenario.ts";
 import type { UiEnv } from "./env.ts";
 
 const ids = { parent: "", a: "", b: "", c: "" };
@@ -87,6 +87,7 @@ describe.skipIf(!inject("chromium").available)("子の表示順", () => {
       await s.env.p3(["request", "set", ids.c, "--body", "-"], "後ろの子を更新した");
       await s.env.p3(["new", "作業", "--req", ids.c]);
       await page.reload();
+      await reloadData(page);
       await until.visible(page.getByRole("list", { name: "子の要望（表示順）" }));
       expect(await order(page)).toEqual(["子B", "子A", LONG]);
       const cli = JSON.parse(await s.env.p3(["request", "ls", "--parent", ids.parent, "--json"])) as { id: string }[];
