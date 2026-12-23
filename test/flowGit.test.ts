@@ -5,6 +5,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 // @ts-expect-error -- 道具は JavaScript のまま配り、型の宣言を持たない
 import { requestIdOf } from "../tools/gitstats/src/record.mjs";
@@ -24,7 +25,9 @@ const block = (part: string) => {
 const MERGE = block("git merge --no-ff").replace(/^git push .*\n/m, "");
 const PUSH = /^git push .*$/m.exec(block("git merge --no-ff"))?.[0] ?? "";
 const PUSH_REQ = block("git push -u origin");
-const CHECK = block("--input-type=module");
+const CHECK = block("p3-flow check");
+/** 公開するコマンドの代わりに、ソースの p3-flow を動かす */
+const BIN = fileURLToPath(new URL("../tools/flow/bin/p3-flow.mjs", import.meta.url));
 const RETRY = block("git log --first-parent --format") + block("git reset --keep");
 
 const dirs: string[] = [];
@@ -59,11 +62,11 @@ class Copy {
     this.git("add", "--", path);
     this.git("commit", "-q", "-m", message, "--", path);
   }
-  /** 公開するコミットの確認。引数の行だけを差し替える */
+  /** 公開するコミットの確認。手順の呼び方を、引数を差し替えてソースの p3-flow で動かす */
   check({ branch = STAGE, id = ID, data = ".p3" } = {}) {
-    const line = `  ${STAGE} main ${ID} .p3 <<'JS'`;
-    if (!CHECK.includes(line)) throw new Error("確かめるコマンドの引数の行が SKILL.md の例と違います");
-    return this.sh(CHECK.replace(line, `  ${branch} main ${id} ${data} <<'JS'`));
+    const line = `pnpx @infodb/p3-flow check ${STAGE} main ${ID} .p3`;
+    if (CHECK.trim() !== line) throw new Error("確かめるコマンドが SKILL.md の例と違います");
+    return this.sh(`"${process.execPath}" "${BIN}" check ${branch} main ${id} ${data}\n`);
   }
 }
 
