@@ -129,6 +129,23 @@ describe("p3-flow skill", () => {
     },
   );
 
+  it.each([[["check"]], [["check", "a", "b", "c"]], [["check", "a", "b", "c", "d", "e"]]])("check の引数の過不足 %j は、使い方を出して終了コード 1", (argv) => {
+    const r = run(argv, project());
+    expect(r.code).toBe(1);
+    expect(r.text).toContain("check <集約ブランチ> <基準ブランチ> <要望ID> <データフォルダ>");
+  });
+
+  it("check は git で確かめられなければ終了コード 1", () => {
+    const r = run(["check", "stage/1.5.0", "main", "261222-j03n6", "."], project());
+    expect(r.code).toBe(1);
+    expect(r.text).toContain("確かめられません");
+  });
+
+  it("手順書に確認のプログラムの本文は無く、コマンドで呼ぶ", () => {
+    expect(source).toContain("pnpx @infodb/p3-flow check stage/1.5.0 main 261222-j03n6 .p3");
+    expect(source).not.toMatch(/input-type=module|execFileSync/);
+  });
+
   it("--help は使い方を出して終了コード 0", () => {
     const r = run(["--help"], project());
     expect(r.code).toBe(0);

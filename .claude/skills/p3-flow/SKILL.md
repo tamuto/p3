@@ -9,7 +9,7 @@ description: 要望の成果をマイルストーンのブランチ（マイル�
 
 p3 を使うプロジェクトのための手順。要望・タスク・マイルストーン・観測を p3 から取るので、**p3 が無ければ使えない**（`p3 whoami` が通らなければ止めて人に伝える）。
 p3 の操作（着手・完了・変更の記録・止まっている理由など）は p3 の手順（`p3 guide`）に従い、ここにはブランチ・コミット・マージ・push・記録の決まりだけを書く。
-`p3 <コマンド>` は、そのプロジェクトでの p3 の呼び方に読み替える。p3-flow に、マージや push をするコマンドは無い（git と p3 で行う）。
+`p3 <コマンド>` は、そのプロジェクトでの p3 の呼び方に読み替える。p3-flow に、マージや push をするコマンドは無い（git と p3 で行う。`p3-flow check` は push の前の確認だけをする）。
 
 ## ブランチの役割
 
@@ -115,38 +115,20 @@ git push -u origin req/261222-j03n6-x
 
 これから公開するコミット（リモートの集約ブランチに無いもの。集約ブランチがまだ無ければ、リモートの基準ブランチに無いもの）が、全部この要望のものかを確かめる。
 マイルストーンの付け替えで混ざった別の要望や、手元の集約ブランチだけにあったコミットを、ここで見つける。
-集約ブランチに切り替えた状態で、2行目の4つの値を今回のものにして動かす（集約ブランチ・基準ブランチ・要望 ID・p3 のデータのフォルダ = `p3 whoami --json` の `dataDir`）。
+集約ブランチに切り替えた状態で、4つの値（集約ブランチ・基準ブランチ・要望 ID・p3 のデータのフォルダ = `p3 whoami --json` の `dataDir`）を
+指定して動かす。
 
 ```bash
-node --input-type=module - \
-  stage/1.5.0 main 261222-j03n6 .p3 <<'JS'
-import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
-import { isAbsolute, relative, sep } from "node:path";
-const [branch, base, id, data] = process.argv.slice(2);
-const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 2 ** 28 }).trim();
-git("fetch", "-q", "origin");
-const from = git("ls-remote", "origin", `refs/heads/${branch}`) ? branch : base;
-// 要望 ID の読み方は p3-gitstats と同じ（前後が英小文字・数字でないもの。同じ ID が何度あっても1つ）
-const idsOf = (sha) => [...new Set(git("log", "-1", "--format=%B", sha).match(/(?<![0-9a-z])\d{6}-[a-z0-9]{5}(?![0-9a-z])/g))];
-const dir = relative(realpathSync(git("rev-parse", "--show-toplevel")), realpathSync(data));
-const inData = (path) => dir !== "" && !isAbsolute(dir) && dir.split(sep)[0] !== ".." && path.startsWith(`${dir.split(sep).join("/")}/`);
-const pathsOf = (sha) => git("diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "--no-renames", "-z", sha).split("\0").filter(Boolean);
-const ok = (sha) => {
-  const ids = idsOf(sha);
-  if (ids.length) return ids.length === 1 && ids[0] === id;
-  const paths = pathsOf(sha); // ID が無くてよいのは、p3 のデータだけを変えた記録のコミット
-  return paths.length > 0 && paths.every(inData);
-};
-const list = git("log", "--no-merges", "--format=%H", `refs/remotes/origin/${from}..HEAD`).split("\n").filter(Boolean);
-const bad = list.filter((sha) => !ok(sha));
-const merged = git("log", "-1", "--format=%P").includes(" ");
-if (merged && idsOf("HEAD").join() !== id) bad.push("HEAD");
-for (const sha of bad) console.error(`対象外: ${git("log", "-1", "--format=%h %an %s", sha)}`);
-console.log(`origin/${from}..HEAD のコミット ${list.length} 件、対象外 ${bad.length} 件`);
-process.exitCode = bad.length ? 1 : 0;
-JS
+pnpx @infodb/p3-flow check stage/1.5.0 main 261222-j03n6 .p3
 ```
+
+何を調べるか:
+
+- `origin` を取得して、リモートに集約ブランチがあればそこから、無ければ基準ブランチから `HEAD` までのコミットを並べる
+- 各コミットのメッセージ全体の要望 ID が、この要望の1つだけなら通る。ID の無いコミットは、変えたファイルが全部 p3 のデータのフォルダの
+  中のときだけ通る。`HEAD` がマージなら、そのメッセージの ID もこの要望の1つだけでなければならない
+- 見るのはメッセージの ID と変えたファイルの場所で、変更の中身は見ない
+- 通らないコミットは「対象外」として短い SHA・作者・件名を出す
 
 - **終了コード 0 のときだけ push する**。fetch などの失敗で 0 以外になったときも push しない
 - 「対象外」が出たら push せず、その一覧を人に見せて止める。**自分で取り除いたり、別のブランチへ移したりしない**
