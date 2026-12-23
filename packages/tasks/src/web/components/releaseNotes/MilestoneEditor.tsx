@@ -167,7 +167,7 @@ export function MilestoneEditor({
     const problems = milestoneRequiredProblems(r.m);
     return (
       <li key={key} className="flex flex-wrap items-end gap-2 border-b border-line-soft pb-3">
-        <label className="block">
+        <label className="flex flex-col">
           <span className="text-base">版{requiredMark}</span>
           <input
             ref={r.orig === undefined && key === order[order.length - 1] ? added : undefined}
@@ -180,7 +180,7 @@ export function MilestoneEditor({
             onChange={(e) => update(key, { version: e.target.value })}
           />
         </label>
-        <label className="block min-w-40 flex-1">
+        <label className="flex min-w-40 flex-1 flex-col">
           <span className="text-base">名称{requiredMark}</span>
           <input
             aria-label="名称"
