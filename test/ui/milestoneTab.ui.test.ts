@@ -3,7 +3,7 @@
 // 旧 URL（?m=）と不正な ?tab=、project.yaml に無いノート、目的・予定機能の編集と外の変更での保存の拒否、幅 1280 / 375 での収まりを確かめる。Docker も ChatGPT も使わない。
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { inViewport, pageOverflow } from "./layout.ts";
 import { openScenario, until, type Scenario } from "./scenario.ts";
@@ -35,6 +35,13 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
     if (!(await item.isVisible())) await releasedBox(page).locator("summary").click();
     return item;
   };
+  /** 入力欄のラベル（見出しの文字）が欄の直上にあり、左端がそろうか。欄の上端も返す */
+  const labelAbove = (input: Locator) =>
+    input.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const text = (el as HTMLInputElement).labels![0].firstElementChild!.getBoundingClientRect();
+      return { above: text.bottom <= box.top, left: Math.abs(text.left - box.left) < 1, top: box.top };
+    });
   const reload = (page: Page) => page.getByRole("button", { name: "再読み込み" }).click();
 
   beforeAll(async () => {
@@ -129,6 +136,8 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
       await panel(page).getByRole("button", { name: "保存", exact: true }).click();
       await until.visible(panel(page).getByRole("status").filter({ hasText: "保存しました" }));
       expect((await milestones())[0].done).toBe(true);
+      // 「リリース済み」の欄の行も、ラベルは欄の上
+      expect(await labelAbove((await row(page, "v1")).getByLabel("版", { exact: true }))).toMatchObject({ above: true, left: true });
       expect(await s.env.p3(["release-notes", "export", "v1"])).toBe("## 最初のリリース\n");
       const item = (JSON.parse(await s.env.p3(["request", "show", rid, "--json"])) as { item: { status: string; milestone: string } }).item;
       expect(item).toMatchObject({ status: "draft", milestone: JSON.parse(await s.env.p3(["milestone", "show", "v1", "--json"])).id });
@@ -384,6 +393,19 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
           // 理由の出る行（長い文が折り返す）も含めて測る
           expect(await pageOverflow(page)).toEqual([]);
           const first = panel(page).getByRole("listitem").first();
+          await first.scrollIntoViewIfNeeded();
+          // 必須の欄のラベルは、今ある行でも足した行でも欄の上（横に並ぶ幅では欄の上端もそろう）
+          await panel(page).getByRole("button", { name: "＋ マイルストーンを追加" }).click();
+          await until.count(idInputs(page), 5);
+          for (const item of [first, panel(page).getByRole("listitem").last()]) {
+            const version = await labelAbove(item.getByLabel("版", { exact: true }));
+            const title = await labelAbove(item.getByLabel("名称"));
+            expect([version, title]).toMatchObject([{ above: true, left: true }, { above: true, left: true }]);
+            if (width === 1280) expect(version.top).toBe(title.top);
+          }
+          expect(await pageOverflow(page)).toEqual([]);
+          await panel(page).getByRole("button", { name: "元に戻す" }).click();
+          await until.count(idInputs(page), 4);
           await first.scrollIntoViewIfNeeded();
           for (const [l, what] of [
             [first.getByLabel("版", { exact: true }), "ID"],
