@@ -34,6 +34,45 @@ export function newFileId(prefix: "A" | "E", createdAt: string): string {
   return `${prefix}-${createdAt.replace(/[-:]/g, "").replace("T", "-").slice(0, 15)}-${randomBytes(2).toString("hex")}`;
 }
 
+/**
+ * 原本を1件、<dir>/<ID>/ に置いて、確定した ID を返す（添付と証拠のファイル）。ID は秒と乱数4桁なので重なることがある。使われて
+ * いれば next で作り直し、既にあるものには触れない。書きかけのフォルダ（.tmp-<ID>）を先に自分のものとして作り、全部書いてから
+ * 名前を変える（途中で止まっても一覧に半端なものが出ない）
+ */
+export async function placeOriginal(dir: string, first: string, next: () => string, contents: (id: string) => [name: string, data: string | Buffer][]): Promise<string> {
+  await dataFs.mkdir(dir, { recursive: true });
+  const taken = (e: unknown) => ["EEXIST", "ENOTEMPTY"].includes((e as NodeJS.ErrnoException).code ?? "");
+  for (let id = first; ; id = next()) {
+    const tmp = join(dir, `.tmp-${id}`);
+    try {
+      await dataFs.mkdir(tmp);
+    } catch (e) {
+      if (taken(e)) continue;
+      throw e;
+    }
+    try {
+      const used = await lstat(join(dir, id)).then(
+        () => true,
+        (e: NodeJS.ErrnoException) => {
+          if (e.code === "ENOENT") return false;
+          throw e;
+        },
+      );
+      if (!used) {
+        for (const [name, data] of contents(id)) await dataFs.writeFile(join(tmp, name), data);
+        await dataFs.rename(tmp, join(dir, id));
+        return id;
+      }
+    } catch (e) {
+      if (!taken(e)) {
+        await dataFs.rm(tmp, { recursive: true, force: true });
+        throw e;
+      }
+    }
+    await dataFs.rm(tmp, { recursive: true, force: true });
+  }
+}
+
 /** 断るときに出す、使える種類 */
 const SHORT: Record<FileFormat, string> = { png: "PNG", jpeg: "JPEG", xlsx: "xlsx", text: `テキスト（${FILE_EXTENSIONS.text.join(" / ")}）`, pdf: "PDF" };
 
@@ -157,7 +196,7 @@ export class AttachmentStore {
     const createdAt = nowIso();
     const id = newFileId("A", createdAt);
     const text = (v?: string) => (v?.trim() ? v.trim() : undefined);
-    const a: Attachment = {
+    let a: Attachment = {
       id,
       requestId,
       name,
@@ -170,17 +209,11 @@ export class AttachmentStore {
       createdAt,
       ...(actor ? { createdBy: actor } : {}),
     };
-    // 書きかけのフォルダに全部書いてから名前を変える（途中で止まっても一覧に半端なものが出ない）
-    const tmp = join(this.dir(requestId), `.tmp-${id}`);
-    await dataFs.mkdir(tmp, { recursive: true });
-    try {
-      await dataFs.writeFile(join(tmp, `file.${extOf(a.format)}`), input.data);
-      await dataFs.writeFile(join(tmp, "meta.json"), JSON.stringify(withoutRequest(a), null, 2) + "\n");
-      await dataFs.rename(tmp, join(this.dir(requestId), id));
-    } catch (e) {
-      await dataFs.rm(tmp, { recursive: true, force: true });
-      throw e;
-    }
+    const placed = await placeOriginal(this.dir(requestId), id, () => newFileId("A", createdAt), (next) => [
+      [`file.${extOf(a.format)}`, input.data],
+      ["meta.json", JSON.stringify(withoutRequest({ ...a, id: next }), null, 2) + "\n"],
+    ]);
+    a = { ...a, id: placed };
     return a;
   }
 
