@@ -30,11 +30,10 @@ pnpm -s check
 2. チェックと配布物の確認を通す
 
 ```bash
-pnpm -s check
-node scripts/verify-pack.mjs --docker
+pnpm release:check
 ```
 
-**できたと分かる目安**: どちらも最後まで `ok` で終わる。
+**できたと分かる目安**: 最後の結果が `"ok": true` で終わる。
 
 3. ブランチをマージして、タグを付ける
 
