@@ -9,7 +9,7 @@ import { VIA_LABEL } from "../core/store/locate.ts";
 import { table } from "./format.ts";
 import { cliExit } from "../core/errorOutcome.ts";
 import { config, currentRequest, locateHere, repoCommand, resolveActor } from "../features/settings/cli/projectSettings.ts";
-import { UsageError } from "@infodb/p3-shared/node/usage.ts";
+import { parseRev, UsageError } from "@infodb/p3-shared/node/usage.ts";
 import { appVersion } from "@infodb/p3-shared/node/appInfo.ts";
 import { DATA_FORMAT, readDataFormat, UPDATE_HINT, type DataFormatState } from "@infodb/p3-shared/node/dataFormat.ts";
 import { sortMilestones } from "../shared/milestoneOrder.ts";
@@ -47,7 +47,7 @@ export async function runTasksCommand(r: TasksRun): Promise<number> {
   const ctx = await openProject(target.dataDir, { repos: target.repos, settings, projectName: target.name });
   const actor = resolveActor(o.actor ?? process.env.P3_ACTOR, cwd);
   const current = currentRequest(ctx, o.req ?? o.request ?? process.env.P3_REQUEST, cwd);
-  const expectedRev = o.rev !== undefined ? Number(o.rev) : undefined;
+  const expectedRev = o.rev !== undefined ? parseRev(o.rev) : undefined;
 
   /** 要望の引数（省略時は今の要望） */
   const requestArg = (raw: string | undefined): string => {

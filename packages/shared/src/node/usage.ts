@@ -9,6 +9,13 @@ import { join, resolve } from "node:path";
 /** 使い方の誤り（終了コード 1。メッセージだけを出す） */
 export class UsageError extends Error {}
 
+/** --rev の値（読んだときの版）。1 以上の整数でなければ使い方の誤り（競合と取り違えない） */
+export function parseRev(v: string): number {
+  const n = /^\d+$/.test(v) ? Number(v) : 0;
+  if (n < 1 || !Number.isSafeInteger(n)) throw new UsageError(`--rev は 1 以上の整数（読んだときの版）で指定してください: ${v || "（空）"}`);
+  return n;
+}
+
 /** 入力されたパス。対話式の入力ではシェルが ~ を展開しないので、ここで展開する */
 export const resolvePath = (cwd: string, p: string) => resolve(cwd, p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
 

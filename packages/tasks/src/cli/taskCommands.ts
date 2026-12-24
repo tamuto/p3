@@ -26,6 +26,12 @@ const RECORD_REQUIRED =
   "AI が完了にするときは --record で変更の記録を残してください（何を変えたか・なぜ・入れた決まり・やめたもの。Markdown。- で標準入力）\n" +
   "  例: p3 move T003 done --output <成果物（変えたファイルや説明。URL は後から足せます）> --record - < record.md";
 
+/** AI が完了にするときは、保存した後に変更の記録が残ること（--record "" で前の記録を消しながらは通さない） */
+function checkDoneRecord(actor: string, patch: Partial<Task>, cur: Task) {
+  const record = "record" in patch ? patch.record : cur.record;
+  if (patch.status === "done" && actor.startsWith("ai:") && !record) throw new UsageError(RECORD_REQUIRED);
+}
+
 export async function taskCommand(cmd: string, env: CommandEnv): Promise<number | undefined> {
   const { ctx, out, args, o, actor, current, expectedRev, requestArg, taskArg, split, cwd } = env;
   switch (cmd) {
@@ -127,7 +133,7 @@ export async function taskCommand(cmd: string, env: CommandEnv): Promise<number 
       if (o.body !== undefined) patch.body = readBody(o.body);
       if (o.record !== undefined) patch.record = readBody(o.record).trim() || undefined;
       const { col, tid } = split(ref);
-      if (patch.status === "done" && actor.startsWith("ai:") && !patch.record && !col.require(tid).record) throw new UsageError(RECORD_REQUIRED);
+      checkDoneRecord(actor, patch, col.require(tid));
       if (o["repo-output"]?.length) {
         const add = o["repo-output"].map((x) => parseRepoOutput(ctx.ws, x));
         patch.repoOutputs = addRepoOutputs(patch.repoOutputs ?? col.require(tid).repoOutputs ?? [], add);
@@ -157,7 +163,7 @@ export async function taskCommand(cmd: string, env: CommandEnv): Promise<number 
       const patch: Partial<Task> = { status };
       if (o.record !== undefined) patch.record = readBody(o.record).trim() || undefined;
       // AI が完了にするときは変更の記録を残す（後の Preflight・タスク解析・リリースノートが読む）
-      if (status === "done" && actor.startsWith("ai:") && !patch.record && !cur.record) throw new UsageError(RECORD_REQUIRED);
+      checkDoneRecord(actor, patch, cur);
       if (o.output?.length) patch.outputs = [...new Set([...cur.outputs, ...o.output])];
       // リポジトリごとの成果物（最後のタスクに、関係するリポジトリの PR を全部残せる）
       if (o["repo-output"]?.length) patch.repoOutputs = addRepoOutputs(cur.repoOutputs ?? [], o["repo-output"].map((x) => parseRepoOutput(ctx.ws, x)));

@@ -131,11 +131,12 @@ export function checkRepeatedRepo(cmd: string, o: { repos?: string[] }) {
   }
 }
 
-/** `--body "- 箇条書き"` のように値が - で始まっても受け取れるよう、`--body=...` の形にまとめる */
+/** `--body "- 箇条書き"` のように値が - で始まっても受け取れるよう、`--body=...` の形にまとめる。区切りの -- から後は触らない */
 function joinValues(argv: string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < argv.length; i++) {
-    const name = /^--([a-z]+)$/.exec(argv[i])?.[1];
+    if (argv[i] === "--") return [...out, ...argv.slice(i)];
+    const name = /^--([a-z][a-z-]*)$/.exec(argv[i])?.[1];
     const opt = name ? (OPTIONS as Record<string, { type: string }>)[name] : undefined;
     if (name === "agents") {
       // 値は省ける（both）。次がオプション（- で始まる）か無ければ値なし。値は確かめる側（init）で断る
