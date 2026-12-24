@@ -23,7 +23,7 @@ import { Family } from "../../../components/request/Family.tsx";
 import { BodyEditor } from "../../../components/request/BodyEditor.tsx";
 import { useRequestDrafts } from "../../../lib/requestDrafts.ts";
 import { latestOnly, STALE } from "../../../lib/latest.ts";
-import { createPulsePoller, latestNotice, shownRunChanged, withLog } from "../../../lib/preflightWatch.ts";
+import { latestNotice, pollWhileVisible, shownRunChanged, withLog } from "../../../lib/preflightWatch.ts";
 import { PreflightNotice } from "../../../components/request/PreflightNotice.tsx";
 import { DirectTaskLink } from "../../../components/request/DirectTaskLink.tsx";
 
@@ -114,14 +114,14 @@ function RequestPanel({
   const [latest, setLatest] = useState<RunPulse | null>(null);
   const [pulseError, setPulseError] = useState<string | null>(null);
   const knownAtOpen = useRef(new Set<string>([...runs.map((r) => r.id), ...(request.lastPreflight ? [request.lastPreflight] : [])]));
-  const poller = useRef<ReturnType<typeof createPulsePoller> | null>(null);
+  const poller = useRef<ReturnType<typeof pollWhileVisible> | null>(null);
   const dataRef = useRef(data);
   dataRef.current = data;
   useEffect(() => {
     const fetchPulse = latestOnly();
     let lastLatest: string | null | undefined;
     let lastVersion: { id: string; version?: string } | undefined;
-    const p = createPulsePoller({
+    const p = pollWhileVisible({
       check: async () => {
         const shown = runIdRef.current;
         try {
@@ -147,12 +147,7 @@ function RequestPanel({
       },
     });
     poller.current = p;
-    const onVisibility = () => (document.hidden ? p.pause() : p.resume());
-    if (document.hidden) p.pause();
-    document.addEventListener("visibilitychange", onVisibility);
-    p.start();
     return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
       p.stop();
       fetchPulse.cancel();
       poller.current = null;

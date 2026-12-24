@@ -15,6 +15,7 @@ import { useAppData } from "../../../web/lib/appData.tsx";
 import { fmtTime } from "../../../web/lib/format.ts";
 import { latestOnly, STALE } from "../../../web/lib/latest.ts";
 import { useServerEvents } from "../../../web/lib/live.ts";
+import { pollWhileVisible } from "../../../web/lib/preflightWatch.ts";
 import { Heading, Empty, Alert, Badge, Button, cx, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
@@ -75,27 +76,49 @@ export function MilestoneReviewPanel({
   const shownId = run ?? lastDone?.run.id;
   const running = newest?.run.status === "running" ? newest : undefined;
 
-  // 出す run の詳細（材料・結果）を読む。実行中の run は状態が変わるたびに読み直す
-  const want = [shownId, running?.run.id].filter((x): x is string => !!x);
-  const wantKey = `${want.join(",")}:${newest?.run.status ?? ""}:${tick}`;
-  useEffect(() => {
-    for (const id of want) {
-      void api
-        .review(milestone, id)
-        .then((d) => setDetails((cur) => ({ ...cur, [id]: d })))
-        .catch((e: Error) => setDetails((cur) => ({ ...cur, [id]: { error: e.message } })));
+  // 出す run の詳細（材料・結果）を読む。取得は run ごとに最後に始めたものだけを使い、出さなくなった run の応答は捨てる
+  const fetches = useRef(new Map<string, ReturnType<typeof latestOnly>>());
+  const stopDetail = (id: string) => fetches.current.get(id)?.cancel();
+  /** poll: 進み具合の読み直し（失敗しても、前に読めた内容を残す） */
+  const loadDetail = async (id: string, poll = false) => {
+    const fetch = fetches.current.get(id) ?? latestOnly();
+    fetches.current.set(id, fetch);
+    try {
+      const d = await fetch.run(() => api.review(milestone, id));
+      if (d === STALE) return;
+      setDetails((cur) => ({ ...cur, [id]: d }));
+      return d;
+    } catch (e) {
+      setDetails((cur) => (poll && cur[id] ? cur : { ...cur, [id]: { error: (e as Error).message } }));
     }
-    // want は wantKey にまとめている
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [milestone, wantKey]);
-  // 実行中は進み具合（ログ）を読み直す
+  };
+  // 実行中でない run は、選んだとき・状態が変わったときに1回
+  const runningId = running?.run.id;
+  // 実行中かは一覧で決まるので、一覧が届くまで待つ
+  const still = !items || shownId === runningId ? undefined : shownId;
   useEffect(() => {
-    if (!running) return;
-    const t = setInterval(() => {
-      void api.review(milestone, running.run.id).then((d) => setDetails((cur) => ({ ...cur, [running.run.id]: d })), () => undefined);
-    }, 1500);
-    return () => clearInterval(t);
-  }, [milestone, running]);
+    if (!still) return;
+    void loadDetail(still);
+    return () => stopDetail(still);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [milestone, still, newest?.run.status, tick]);
+  // 実行中の run は、見えている間だけ進み具合（ログ）を読み直す。最初の1回も一巡に含める（表示中と同じ run でも二重に取らない）
+  useEffect(() => {
+    if (!runningId) return;
+    const p = pollWhileVisible({
+      intervalMs: 1500,
+      check: async () => {
+        const d = await loadDetail(runningId, true);
+        // 終わりの知らせを受け取れていなければ、一覧を読み直して実行中の表示を終える
+        if (d && "run" in d && d.run.status !== "running") await load();
+      },
+    });
+    return () => {
+      p.stop();
+      stopDetail(runningId);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [milestone, runningId, tick]);
 
   if (!items)
     return loadError ? (

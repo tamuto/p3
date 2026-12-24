@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RunPulse } from "../packages/tasks/src/shared/types.ts";
-import { createPulsePoller, latestNotice, PULSE_INTERVAL_MS, runStateLabel, shownRunChanged, withLog } from "../packages/tasks/src/web/lib/preflightWatch.ts";
+import { createPulsePoller, latestNotice, pollWhileVisible, PULSE_INTERVAL_MS, runStateLabel, shownRunChanged, withLog } from "../packages/tasks/src/web/lib/preflightWatch.ts";
 
 /** 1回ずつ手で終わらせられる確かめ */
 function setup() {
@@ -140,4 +140,36 @@ it("ログの行は、同じ run を表示しているときだけ足す（切�
   expect(withLog(a, { runId: "PF-B", entry: line("b1") })).toBe(a);
   expect(withLog(a, { runId: "PF-A", entry: line("a2") })?.log.map((l) => l.text)).toEqual(["a1", "a2"]);
   expect(withLog(undefined, { runId: "PF-A", entry: line("a2") })).toBeUndefined();
+});
+
+it("見えている間だけ確かめ続ける。隠れている間は止まり、見えたら次の周期を待たずに確かめ、止めたら続かない", async () => {
+  vi.useFakeTimers();
+  try {
+    const doc = Object.assign(new EventTarget(), { hidden: true });
+    const show = (visible: boolean) => {
+      doc.hidden = !visible;
+      doc.dispatchEvent(new Event("visibilitychange"));
+    };
+    const check = vi.fn(async () => {});
+    const p = pollWhileVisible({ check, intervalMs: 1500 }, doc);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(check).toHaveBeenCalledTimes(0); // 隠れたまま開いた
+    show(true);
+    expect(check).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(check).toHaveBeenCalledTimes(3);
+    show(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(check).toHaveBeenCalledTimes(3);
+    show(true);
+    expect(check).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(0);
+    p.stop();
+    show(false);
+    show(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(check).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.useRealTimers();
+  }
 });
