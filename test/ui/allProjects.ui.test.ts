@@ -131,6 +131,27 @@ describe.skipIf(!inject("chromium").available)("プロジェクトを跨ぐ serv
       await switcher.selectOption("uitest");
       await until.visible(dialog);
     });
+    await step("確かめが開いている間は選ぶ欄に触れず、続けてキーを押しても、もう一度開こうとしない", async () => {
+      await dialog.getByRole("button", { name: "このプロジェクトに残る" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      await page.evaluate(() => {
+        const w = window as unknown as { opens: string[] };
+        w.opens = [];
+        const d = document.querySelector<HTMLDialogElement>('dialog[aria-labelledby="switch-title"]')!;
+        const show = d.showModal.bind(d);
+        d.showModal = () => {
+          w.opens.push(d.open ? "開いている" : "閉じている");
+          show();
+        };
+      });
+      await switcher.focus();
+      await Promise.all(["u", "s", "u"].map((k) => page.keyboard.press(k)));
+      await until.visible(dialog);
+      await switcher.evaluate((e: HTMLSelectElement) => e.focus());
+      expect(await switcher.evaluate((e) => e === document.activeElement)).toBe(false);
+      expect(await page.evaluate(() => (window as unknown as { opens: string[] }).opens)).toEqual(["閉じている"]);
+      expect(await page.locator("dialog[open]").count()).toBe(1);
+    });
     await step("「このプロジェクトに残る」で入力が残り、選択も戻る", async () => {
       await dialog.getByRole("button", { name: "このプロジェクトに残る" }).click();
       await dialog.waitFor({ state: "hidden" });
@@ -144,6 +165,34 @@ describe.skipIf(!inject("chromium").available)("プロジェクトを跨ぐ serv
       await until.url(page, /\/projects\/uitest\/$/);
       const titles = JSON.parse(execFileSync("node", [P3_BIN, "progress", "--project", "second", "--json"], { cwd: s.env.repo, env: s.env.env, encoding: "utf8" })) as { request: { title: string } }[];
       expect(titles.map((r) => r.request.title)).not.toContain("書きかけ");
+    });
+  });
+
+  it("画面を描く途中で例外が起きたら理由と再読み込みを出し、直ったあとに押すと同じプロジェクトの同じ URL が開く", async () => {
+    const { page, step } = s;
+    const failed = page.getByRole("alert").filter({ hasText: "画面を表示できませんでした" });
+    const reload = page.getByRole("button", { name: "ページを再読み込み" });
+    const keys = "**/api/projects/second/observer/keys*";
+    await step("観測の一覧が想定外の形で返ると、理由と操作が出る", async () => {
+      await page.route(keys, (r) => r.fulfill({ contentType: "application/json", body: '{"keys":[],"unreadable":[],"milestoneChoices":null}' }));
+      await page.goto("/projects/second/observer?m=none");
+      await until.visible(failed);
+      expect(await failed.innerText()).toMatch(/null/);
+    });
+    await step("直らないうちは、押しても同じ案内が出る", async () => {
+      await reload.click();
+      await until.visible(failed);
+    });
+    await step("直ったあとに押すと、元の画面が開く", async () => {
+      await page.unroute(keys);
+      await reload.click();
+      await until.visible(page.getByRole("heading", { name: "観測", level: 1 }));
+      expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe("/projects/second/observer?m=none");
+    });
+    await step("無いページの案内は変わらない", async () => {
+      await page.goto("/projects/second/nothing-here");
+      await until.visible(page.getByText("ページが見つかりません"));
+      expect(await failed.count()).toBe(0);
     });
   });
 
