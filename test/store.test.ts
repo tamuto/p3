@@ -54,6 +54,22 @@ describe("frontmatter", () => {
   it("frontmatter が無ければ全体を本文とみなす", () => {
     expect(parseFrontmatter("ただの文章")).toEqual({ data: {}, body: "ただの文章" });
   });
+
+  it("「キー: 値」の対応でなければ断る。空・null は空とみなし、知らないキーと入れ子は残す", async () => {
+    for (const root of ["- a\n- b", "42", "ただの文", "true", "!!set {a, b}"]) expect(() => parseFrontmatter(`---\n${root}\n---\n本文`), root).toThrow("「キー: 値」の対応");
+    for (const root of ["", "# コメントだけ", "null", "~"]) expect(parseFrontmatter(`---\n${root}\n---\n\n本文`), root).toEqual({ data: {}, body: "本文" });
+    expect(parseFrontmatter("---\nfuture: { k: [1, [2]] }\nlist:\n  - a\n---\n\n\n本文\n---\n")).toEqual({ data: { future: { k: [1, [2]] }, list: ["a"] }, body: "\n本文\n---\n" });
+    expect(parseFrontmatter("本文\n---\n- a\n---\n")).toEqual({ data: {}, body: "本文\n---\n- a\n---\n" });
+
+    const { ctx } = await makeProject();
+    const req = await newRequest(ctx, { title: "a", status: "draft" });
+    const col = ctx.ws.tasksOf(req.id);
+    await newTask(ctx, req.id, { title: "b" });
+    await writeFile(col.path("T001"), "---\n- title\n---\n本文");
+    await col.load();
+    expect(col.list()).toEqual([]);
+    expect(ctx.ws.errors()).toEqual({ [`requests/${req.id}/tasks/T001.md`]: expect.stringContaining("「キー: 値」の対応") });
+  });
 });
 
 describe("normalize", () => {

@@ -445,12 +445,14 @@ export class Workspace {
       // 要望の作成・削除（git pull でフォルダごと増減することもある）
       const known = !!this.requests.get(rid);
       await this.requests.reload(rid);
-      if (!known && this.requests.get(rid)) await this.tasksOf(rid).load();
+      if (!this.requests.get(rid)) this.taskCollections.delete(rid);
+      else if (!known) await this.tasksOf(rid).load();
       this.emit({ type: "changed", kind: "request", request: rid });
     } else if (kind === "tasks" && file?.endsWith(".md")) {
       const id = file.slice(0, -3);
       if (!TASK_ID.test(id)) return;
-      await this.tasksOf(rid).reload(id);
+      // 要望が無い（消えた・まだ届いていない）なら読まない。要望が読めたときに全部読む
+      if (this.requests.get(rid)) await this.tasksOf(rid).reload(id);
       this.emit({ type: "changed", kind: "task", request: rid, ref: `${rid}/${id}` });
     } else if (kind === "preflight") {
       this.emit({ type: "changed", kind: "preflight", request: rid });
