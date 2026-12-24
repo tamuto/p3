@@ -5,7 +5,7 @@ import { FILE_FORMATS, formatBytes, relationRole, type ArchivedTask, type Eviden
 import { safeFileName } from "../core/store/attachments.ts";
 import { normalizeTaskId } from "../shared/refs.ts";
 import { getArchivedTask, listArchivedTasks } from "../core/store/archivedTasks.ts";
-import { evidenceFileContent, listTasks, resolve, resolveRef, resolveRequestId } from "../core/ops.ts";
+import { evidenceFileContent, listTasks, resolve, resolveRef, resolveRequestId, search } from "../core/ops.ts";
 import { archiveTask, createTask, updateTask } from "../core/requestOps.ts";
 import { table } from "./format.ts";
 import { taskRepo } from "../shared/workTarget.ts";
@@ -71,7 +71,16 @@ export async function taskCommand(cmd: string, env: CommandEnv): Promise<number 
       return out.result({ item, file, dependencies, dependents, acceptance }, () => formatEntity(ctx, item, file));
     }
 
-    case "find":
+    case "find": {
+      const r = search(ctx, args.join(" "), { current, all: o.all });
+      return out.result(r, () => {
+        if (!r.total) return "見つかりません";
+        const rows = table(r.candidates.map((c) => [c.ref, c.status, c.title, c.reasons.join(" / ")]));
+        const rest = r.total > r.candidates.length ? `\n${r.total} 件のうち ${r.candidates.length} 件を出しています（全部出すなら --all）` : "";
+        return rows + rest;
+      });
+    }
+
     case "resolve": {
       const r = resolve(ctx, args.join(" "), current);
       return out.result(r, () => table(r.candidates.map((c) => [c.ref, c.score.toFixed(2), c.title, c.reasons.join(" / ")])) || "見つかりません");

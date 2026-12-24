@@ -55,12 +55,33 @@ describe("作業の手順の決まり（guide の原本 src/cli/guide.md）", ()
   it("要望の登録: 先に調べ、決まらないことはユーザーに聞いて決めてから書き、判断を Preflight や後の工程に任せない", () => {
     for (const text of procedures) {
       const section = text.slice(text.indexOf("## 要望を登録する"), text.indexOf("\n## ", text.indexOf("## 要望を登録する") + 1));
-      expect(section).toMatch(/登録する前に、関係するコード・文書・既存の要望（`list`・`show`）を調べる/);
+      expect(section).toMatch(/登録する前に、関係するコード・文書・既存の要望（`request ls`・`request show`）を調べる/);
+      // 要望の一覧は request ls（list はタスクの一覧で、要望を指定しないと止まる）
+      expect(section).not.toMatch(/`list`|`show`/);
+      expect(section).toMatch(/`find <語句>` も引き、\n\s*前に決めたこと・やめたこと・見送ったもの（`rejected`）を確かめる/);
       expect(section).toMatch(/チャットでユーザーに聞き、決めてから書く。決めきれないことが\n\s*残るあいだは登録しない/);
       expect(section).toMatch(/判断を Preflight や後の工程に任せる書き方は\n\s*しない/);
       for (const w of ["「Preflight で決める」", "「Preflight に任せる」", "「実装時に判断する」", "「要検討」", "「TBD」"]) expect(section).toContain(w);
       expect(section).toContain('--body "<背景・決めたこと・直す場所・完了条件>"');
       expect(section).not.toContain("やりたいこと");
+    }
+  });
+
+  it("要望の登録: 切り方（修正と整理を分ける）と、不具合の確かさの書き方を示す", () => {
+    for (const text of procedures) {
+      const section = text.slice(text.indexOf("## 要望を登録する"), text.indexOf("\n## ", text.indexOf("## 要望を登録する") + 1));
+      expect(section).toContain("不具合の修正と構造の整理（分割・共通化）は別の要望にする");
+      expect(section).toMatch(/先に直すものが埋もれるなら分け、めったに起きないものは\n\s*そう書くか載せない/);
+      expect(section).toContain("整理の要望には、対象と、どこまでやれば終わりかを書く");
+      expect(section).toContain("「再現した」（実行したことと結果も）「コードで確かめた」「未確認」のどれかを付け");
+      expect(section).toMatch(/影響が大きいものは\n\s*再現するか確かめてから書く/);
+      expect(section).toContain("不具合を未確認と書いて残すのはよい（2 の、決めきれていない仕様とは別）");
+    }
+  });
+
+  it("最初に whoami でプロジェクトの説明と方針を読み、食い違いは人に伝える", () => {
+    for (const text of procedures) {
+      expect(text).toMatch(/`description`（プロジェクトの説明）と `instructions`（方針）も、作業の前に読んで従う。方針がこの手順や AGENTS.md と食い違うときは人に伝える/);
     }
   });
 
