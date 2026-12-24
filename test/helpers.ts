@@ -4,6 +4,7 @@ import { mkdtempSync, realpathSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { made } from "./tempDirs.ts";
 import type { Connection } from "@infodb/chatgpt-plan";
 import { type ProjectConfig, type Request, type Task } from "../packages/tasks/src/shared/types.ts";
 import type { P3Context } from "../packages/tasks/src/core/context.ts";
@@ -18,9 +19,12 @@ import { MockSummarizer } from "../packages/tasks/src/features/releaseNotes/core
 import { MilestoneReviewService } from "../packages/tasks/src/features/milestoneReview/core/service.ts";
 import { MockReviewer } from "../packages/tasks/src/features/milestoneReview/core/mockReviewer.ts";
 
+/** 一時のフォルダ。そのファイルのテストが全部終わったら消える（test/tempDirs.ts） */
 export function tempDir(prefix = "p3-test-"): string {
   // macOS などで /tmp がシンボリックリンクでも、git の返すパスと比べられるよう実体にする
-  return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  made.add(dir);
+  return dir;
 }
 
 export function git(cwd: string, ...args: string[]): string {
