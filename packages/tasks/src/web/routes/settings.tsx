@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { DEFAULT_MILESTONE_BRANCH_PATTERN } from "../../shared/branchRules.ts";
 import type { ProjectConfig } from "../../shared/types.ts";
 import { ChatGptPanel } from "../components/ChatGptPanel.tsx";
@@ -58,8 +58,9 @@ function SettingsPage() {
   const [base, setBase] = useState<BasicConfig>(() => basicOf(ctx.info.project));
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // 外部（CLI・エディタ）で変わったら、編集中でなければ取り込む。編集中は入力を残して知らせる
-  useEffect(() => {
+  // 外部（CLI・エディタ）で変わったら、編集中でなければ取り込む。編集中は入力を残して知らせる。
+  // 画面の更新と同時に写す（useEffect だと、更新の後に写すまでの間の入力を上書きする）
+  useLayoutEffect(() => {
     if (dirty) return;
     setDraft(basicOf(ctx.info.project));
     setBase(basicOf(ctx.info.project));
