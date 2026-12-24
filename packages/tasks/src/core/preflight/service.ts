@@ -64,7 +64,7 @@ const failing = (name: PreflightEngine["name"], message: string): PreflightEngin
 /** 前の run の終わりを、まだ記録できない（recordUnrecorded） */
 class UnrecordedError extends Error {}
 
-/** 同じ要望の Preflight が実行中（エンジンを使えないのとは別） */
+/** 同じ要望の Preflight が実行中か、ほかの操作（取り込み・採用・タスク化）の途中（エンジンを使えないのとは別） */
 export class PreflightBusyError extends Error {}
 
 /** タスク化した後の要望なので始めない（409 code: preflight_closed。shared/preflightClosed.ts） */
@@ -114,8 +114,8 @@ export { RerenderBusyError };
 export class PreflightService {
   private active = new Map<string, { run: PreflightRun; abort: AbortController; done: Promise<void> }>();
 
-  /** 始めている途中（run を登録する前）の要望。最初の待ちより前に取り、登録し終えるか失敗したら外す（同じ要望を二重に始めない） */
-  private starting = new Set<string>();
+  /** 開始（run を登録するまで）・準備・取り込み・子の採用・タスク化の途中の要望。最初の待ちより前に取り、終わるか失敗したら外す（reserving） */
+  private reserved = new Set<string>();
 
   /**
    * 実行は終わったが、終わりを記録できなかった run（ID → 要望と理由。error は、始める前に失敗していたときの run の理由）。このプロセスは生きているので、プロセスの判定では回復できない。
@@ -209,14 +209,16 @@ export class PreflightService {
     return this.reserving(requestId, () => this.startReserved(requestId, opts));
   }
 
-  /** 要望ごとに1つだけ始める。ほかの start / prepare が始めている途中なら、待たずに PreflightBusyError */
-  private async reserving<T>(requestId: string, begin: () => Promise<T>): Promise<T> {
-    if (this.starting.has(requestId)) throw new PreflightBusyError(`${requestId} の preflight を始めているところです`);
-    this.starting.add(requestId);
+  /** 要望ごとに1つだけ進める（二重に始めない・取り込まない・作らない）。ほかの操作の途中なら、待たずに PreflightBusyError */
+  private async reserving<T>(requestId: string, work: () => Promise<T>): Promise<T> {
+    if (this.reserved.has(requestId)) {
+      throw new PreflightBusyError(`${requestId} の preflight のほかの操作（開始・取り込み・採用・タスク化）の途中です。終わってからもう一度実行してください`);
+    }
+    this.reserved.add(requestId);
     try {
-      return await begin();
+      return await work();
     } finally {
-      this.starting.delete(requestId);
+      this.reserved.delete(requestId);
     }
   }
 
@@ -297,6 +299,10 @@ export class PreflightService {
    */
   async complete(requestId: string, runId: string): Promise<{ run: PreflightRun; already: boolean }> {
     this.requireId(requestId);
+    return this.reserving(requestId, () => this.completeReserved(requestId, runId));
+  }
+
+  private async completeReserved(requestId: string, runId: string): Promise<{ run: PreflightRun; already: boolean }> {
     const run = await this.localRun(requestId, runId);
     if (run.status === "completed") return { run, already: true };
     if (run.status !== "running") {
@@ -1212,6 +1218,10 @@ export class PreflightService {
    */
   async adopt(requestId: string, runId: string, actor = "preflight", opts: { version?: string } = {}): Promise<AdoptionResult> {
     this.requireId(requestId);
+    return this.reserving(requestId, () => this.adoptReserved(requestId, runId, actor, opts));
+  }
+
+  private async adoptReserved(requestId: string, runId: string, actor: string, opts: { version?: string }): Promise<AdoptionResult> {
     const run = await this.ws.preflight.get(requestId, runId);
     if (!run || run.status !== "completed") throw new Error("完了した preflight のみ採用できます");
     if (!run.children) throw new Error(`${runId} は子の案の run ではありません（タスク案は p3 accept でタスク化します）`);
@@ -1315,6 +1325,10 @@ export class PreflightService {
    */
   async materialize(requestId: string, runId: string, actor = "preflight"): Promise<MaterializeResult> {
     this.requireId(requestId);
+    return this.reserving(requestId, () => this.materializeReserved(requestId, runId, actor));
+  }
+
+  private async materializeReserved(requestId: string, runId: string, actor: string): Promise<MaterializeResult> {
     const run = await this.ws.preflight.get(requestId, runId);
     if (!run || run.status !== "completed") throw new Error("完了した preflight のみタスク化できます");
     if (run.children) throw new Error(`${runId} は子の要望の案の run です（タスクではなく子を作ります。p3 accept で採用します）`);
