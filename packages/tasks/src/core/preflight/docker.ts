@@ -71,24 +71,30 @@ export function dockerExec(docker: string, args: string[], o: DockerExecOptions)
       if (stdout.length < max) stdout += d.toString();
     });
     child.stderr.on("data", (d: Buffer) => {
-      if (stderr.length < max) stderr += d.toString();
+      // 失敗の理由は最後に出るので、上限を超えたら末尾を残す
+      stderr = (stderr + d.toString()).slice(-max);
     });
+    /** もう終わった（シグナルで終わると exitCode は null のまま。close は出力を出し切ってから来る） */
+    const ended = () => child.exitCode !== null || child.signalCode !== null;
+    let force: NodeJS.Timeout | undefined;
     let stopped: DockerAbortError | undefined;
     const stop = (reason: "timeout" | "aborted") => {
-      if (stopped || child.exitCode !== null) return;
+      if (stopped || ended()) return;
       stopped = new DockerAbortError(
         o.stage,
         reason,
         reason === "timeout" ? `${o.stage}が ${Math.round(o.timeoutMs / 1000)} 秒で終わらないので止めました` : `${o.stage}を中止しました`,
       );
       child.kill("SIGTERM");
-      setTimeout(() => child.exitCode === null && child.kill("SIGKILL"), 2_000).unref();
+      force = setTimeout(() => !ended() && child.kill("SIGKILL"), 2_000);
+      force.unref();
     };
     const timer = setTimeout(() => stop("timeout"), o.timeoutMs);
     const onAbort = () => stop("aborted");
     o.signal?.addEventListener("abort", onAbort, { once: true });
     const done = () => {
       clearTimeout(timer);
+      clearTimeout(force);
       o.signal?.removeEventListener("abort", onAbort);
     };
     child.once("error", (e) => {
