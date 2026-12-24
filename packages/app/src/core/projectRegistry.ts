@@ -69,6 +69,17 @@ export interface RegistryOptions {
   open?: typeof openProject;
 }
 
+const STOPPING = "serve を止めています";
+
+/** 失敗してもほかを止めない処理（同期の例外も拒否もログに出すだけ） */
+async function attempt(what: string, fn: () => unknown): Promise<void> {
+  try {
+    await fn();
+  } catch (e) {
+    console.error(`[projects] ${what}: ${(e as Error).message}`);
+  }
+}
+
 export class ProjectRegistry {
   private entries = new Map<string, Entry>();
   private invalid: InvalidProjectEntry[] = [];
@@ -107,53 +118,65 @@ export class ProjectRegistry {
 
   /** 登録した名前の文脈（必要なら開く）。generation を渡したら、今の登録世代と同じときだけ */
   async open(name: string, generation?: string): Promise<P3Context> {
-    if (this.closed) throw new RegistryError("unavailable", "serve を止めています");
+    if (this.closed) throw new RegistryError("unavailable", STOPPING);
     const e = PROJECT_NAME.test(name) ? this.entries.get(name) : undefined;
     if (!e) throw new RegistryError("unknown", `プロジェクト「${name}」は個人設定に登録されていません（p3 project ls で確かめ、画面の一覧を読み直してください）`);
     if (generation !== undefined && generation !== e.generation) {
       throw new RegistryError("changed", `プロジェクト「${name}」の登録が変わりました（外した・付け直した・データのフォルダを変えた）。一覧を読み直して選び直してください（入力は送っていません）`);
     }
     if (e.duplicate) throw new RegistryError("duplicate", e.duplicate);
-    if (!e.ctx) {
-      e.ctx = (this.opts.open ?? openProject)(e.dir, { repos: e.repos, settings: this.opts.settings, projectName: e.name, chatgpt: this.opts.chatgpt });
-      e.ctx.then(
-        (ctx) => {
-          e.error = undefined;
-          ctx.ws.watch();
-          void ctx.preflight.recover().catch((err: Error) => console.error(`[preflight] ${name}: 残った run を確かめられません: ${err.message}`));
-          // 開いている間に登録から外れた・変わった: 新しい要求には使わせず閉じる
-          if (this.entries.get(name) !== e || this.closed) this.retire(ctx);
-        },
-        (err: Error) => {
-          // 覚えずに次の open でやり直す（フォルダを戻した・共有ドライブをつないだら使える）
-          if (this.entries.get(name) === e) {
-            e.ctx = undefined;
-            e.error = err.message;
-          }
-        },
-      );
-    }
+    const opening = (e.ctx ??= this.start(e));
+    const current = e.generation;
+    let ctx: P3Context;
     try {
-      const ctx = await e.ctx;
-      if (this.entries.get(name) !== e) throw new RegistryError("changed", `プロジェクト「${name}」の登録が変わりました。一覧を読み直して選び直してください`);
-      return ctx;
+      ctx = await opening;
     } catch (err) {
-      if (err instanceof RegistryError) throw err;
       throw new RegistryError("unavailable", `プロジェクト「${name}」を開けません: ${(err as Error).message}`);
     }
+    // 開いている間に止めた・登録が変わったものは渡さない（閉じるのは、変えた側の retire）
+    if (this.closed) throw new RegistryError("unavailable", STOPPING);
+    if (this.entries.get(name) === e && e.duplicate) throw new RegistryError("duplicate", e.duplicate);
+    if (this.entries.get(name) !== e || e.ctx !== opening || e.generation !== current) {
+      throw new RegistryError("changed", `プロジェクト「${name}」の登録が変わりました。一覧を読み直して選び直してください`);
+    }
+    return ctx;
   }
 
-  /** 開いている文脈（変更の知らせを全部へ流すため） */
-  async openContexts(): Promise<P3Context[]> {
-    const opened = await Promise.allSettled([...this.entries.values()].flatMap((e) => (e.ctx ? [e.ctx] : [])));
-    return opened.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  /** 開き始める。監視と、落ちたプロセスが残した run の回復は、開き終えたときも登録に使われているときだけ始める */
+  private start(e: Entry): Promise<P3Context> {
+    const inUse = () => !this.closed && this.entries.get(e.name) === e && e.ctx === opening;
+    const opening = (async () => {
+      try {
+        const open = this.opts.open ?? openProject;
+        const ctx = await new Promise<P3Context>((done) => done(open(e.dir, { repos: e.repos, settings: this.opts.settings, projectName: e.name, chatgpt: this.opts.chatgpt })));
+        if (!inUse()) return ctx;
+        e.error = undefined;
+        ctx.ws.watch();
+        void attempt(`${e.name}: 残った Preflight を確かめられません`, () => ctx.preflight.recover());
+        return ctx;
+      } catch (err) {
+        // 覚えずに次の open でやり直す（フォルダを戻した・共有ドライブをつないだら使える）
+        if (inUse()) {
+          e.ctx = undefined;
+          e.error = (err as Error).message;
+        }
+        throw err;
+      }
+    })();
+    return opening;
   }
 
   /** プロジェクトに属さない変更（一覧・テーマ・ChatGPT の接続）を知らせる。開いている全プロジェクトの画面にも流す */
   notify(kind: "projects" | "user" | "chatgpt") {
-    for (const l of this.listeners) l(kind);
+    for (const l of this.listeners) void attempt("変更を知らせられません", () => l(kind));
     if (kind === "projects") return;
-    void this.openContexts().then((all) => all.forEach((ctx) => ctx.ws.emit({ type: "changed", kind })));
+    // 開き終わらないプロジェクトがあっても、ほかへは届ける
+    for (const e of this.entries.values()) {
+      void e.ctx?.then(
+        (ctx) => attempt(`${e.name}: 変更を知らせられません`, () => ctx.ws.emit({ type: "changed", kind })),
+        () => undefined,
+      );
+    }
   }
 
   on(listener: (kind: "projects" | "user" | "chatgpt") => void): () => void {
@@ -167,18 +190,21 @@ export class ProjectRegistry {
    */
   async close(opts: { timeoutMs?: number } = {}): Promise<{ pending: number }> {
     this.closed = true;
-    const all = await this.openContexts();
-    for (const e of this.entries.values()) e.ctx = undefined;
-    const settle = Promise.all([
-      ...all.map(async (ctx) => {
-        await Promise.all([ctx.preflight.settle({ cancel: true }), ctx.releaseGenerator.settle({ cancel: true }), ctx.milestoneReview.settle({ cancel: true })]);
-        ctx.ws.close();
-      }),
-      ...this.retiring,
-    ]).then(() => false);
-    const timedOut = await Promise.race([settle, new Promise<boolean>((r) => setTimeout(() => r(true), opts.timeoutMs ?? 10_000).unref())]);
-    for (const ctx of all) ctx.ws.close();
-    return { pending: timedOut ? all.reduce((n, c) => n + c.preflight.running() + c.releaseGenerator.running() + c.milestoneReview.running(), 0) : 0 };
+    const all: P3Context[] = [];
+    for (const e of this.entries.values()) {
+      if (!e.ctx) continue;
+      void e.ctx.then((ctx) => all.push(ctx), () => undefined);
+      this.retire(e, { cancel: true });
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = await Promise.race([
+      Promise.all(this.retiring).then(() => false),
+      new Promise<boolean>((r) => (timer = setTimeout(() => r(true), opts.timeoutMs ?? 10_000).unref())),
+    ]);
+    clearTimeout(timer);
+    if (!timedOut) return { pending: 0 };
+    for (const ctx of all) await attempt("監視を外せません", () => ctx.ws.close());
+    return { pending: all.reduce((n, c) => n + c.preflight.running() + c.releaseGenerator.running() + c.milestoneReview.running(), 0) };
   }
 
   private async load(): Promise<ProjectListing> {
@@ -223,13 +249,25 @@ export class ProjectRegistry {
   /** 登録から外す。新しい要求には使わせず、実行中の処理が終わってから閉じる */
   private drop(name: string, e: Entry) {
     this.entries.delete(name);
-    void e.ctx?.then((ctx) => this.retire(ctx), () => undefined);
+    this.retire(e);
   }
 
-  private retire(ctx: P3Context) {
-    const p = Promise.all([ctx.preflight.settle(), ctx.releaseGenerator.settle(), ctx.milestoneReview.settle()]).then(() => ctx.ws.close());
+  /** 登録から文脈を外し（開いている途中でも）、実行中の処理が終わってから閉じる。1つの失敗でほかを止めない */
+  private retire(e: Entry, opts?: { cancel: boolean }) {
+    const opening = e.ctx;
+    if (!opening) return;
+    e.ctx = undefined;
+    const p = opening
+      .then(
+        async (ctx) => {
+          const jobs = [ctx.preflight, ctx.releaseGenerator, ctx.milestoneReview];
+          await Promise.all(jobs.map((job) => attempt(`${e.name}: 実行中の処理の終わりを確かめられません`, () => job.settle(opts))));
+          await attempt(`${e.name}: 監視を外せません`, () => ctx.ws.close());
+        },
+        () => undefined, // 開けなかった
+      )
+      .finally(() => this.retiring.delete(p));
     this.retiring.add(p);
-    void p.finally(() => this.retiring.delete(p));
   }
 
   /** 同じ実体のフォルダを指す登録は、どれも開かない（どれを使うかは人が個人設定で決める） */
@@ -249,11 +287,7 @@ export class ProjectRegistry {
             : undefined;
         // 重なりを外して開けるようになったら、別の登録として世代を変える
         if (was && !e.duplicate) e.generation = this.nextGeneration(e.dir);
-        if (!was && e.duplicate && e.ctx) {
-          const ctx = e.ctx;
-          e.ctx = undefined;
-          void ctx.then((c) => this.retire(c), () => undefined);
-        }
+        if (e.duplicate) this.retire(e);
       }
     }
   }
