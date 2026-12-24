@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../../lib/api.ts";
 import { type AppCtx } from "../../lib/appCtx.ts";
+import { editParent, parentMoved, settleParent, type ParentDraft } from "../../lib/parentDraft.ts";
 import { parentChoices } from "../../lib/progressTree.ts";
 import { type RequestData } from "../../lib/requestData.tsx";
 import { RequestStatusBadge } from "../RequestStatus.tsx";
@@ -22,13 +23,20 @@ export function Family({ ctx, data }: { ctx: AppCtx; data: RequestData }) {
     ctx.requests.map((p) => p.request),
     request.id,
   );
-  // 親の選択は保存するまで下書き（失敗したら入力を残す）
-  const [parent, setParent] = useState(request.parent ?? "");
+  // 親の選択は保存するまで下書き（失敗しても、外で親が変わっても、選んだまま残す）
+  const current = request.parent ?? "";
+  const [draft, setDraft] = useState<ParentDraft | null>(null);
+  const parent = draft ? draft.value : current;
+  /** 今の親が一覧に無い（アーカイブ・読めない）・選んだ親が一覧から消えたときも、選択肢に出す */
+  const unlisted = [...new Set([current, parent])].filter((id) => id && !choices.some((c) => c.id === id));
+  const nameOf = (id: string) => (id ? `${choices.find((c) => c.id === id)?.title ?? "一覧にありません"}（${id}）` : "（なし）");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  useEffect(() => setParent(request.parent ?? ""), [request.parent]);
-  const dirty = parent !== (request.parent ?? "");
+  if (settleParent(draft, current) !== draft) {
+    setDraft(null);
+    setError(null);
+  }
 
   async function save() {
     if (data.gone) return setError("この要望は見つからないので保存しません");
@@ -64,10 +72,13 @@ export function Family({ ctx, data }: { ctx: AppCtx; data: RequestData }) {
       <div className="space-y-4 rounded-lg bg-surface p-4 ring-1 ring-line">
         <div className="flex flex-wrap items-end gap-3">
           <Field label="親の要望" hint="子にしても、期限・マイルストーン・タグは作るときに写すだけで、その後は別々に変えます">
-            <select className={`${inputCls} !w-auto max-w-full min-w-0 sm:min-w-80`} value={parent} disabled={saving || data.gone} onChange={(e) => setParent(e.target.value)}>
+            <select className={`${inputCls} !w-auto max-w-full min-w-0 sm:min-w-80`} value={parent} disabled={saving || data.gone} onChange={(e) => setDraft(editParent(draft, current, e.target.value))}>
               <option value="">（なし）</option>
-              {/* 今の親が一覧に無い（アーカイブ・読めない）ときも選んだままにする */}
-              {request.parent && !choices.some((c) => c.id === request.parent) && <option value={request.parent}>{request.parent}（一覧にありません）</option>}
+              {unlisted.map((id) => (
+                <option key={id} value={id}>
+                  {id}（一覧にありません）
+                </option>
+              ))}
               {choices.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.title}（{c.id}）
@@ -75,17 +86,22 @@ export function Family({ ctx, data }: { ctx: AppCtx; data: RequestData }) {
               ))}
             </select>
           </Field>
-          {dirty && (
+          {draft && (
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" disabled={saving} onClick={() => void save()}>
                 {saving ? "保存中…" : parent ? "親を保存" : "親を外す"}
               </Button>
-              <Button disabled={saving} onClick={() => (setParent(request.parent ?? ""), setError(null))}>
+              <Button disabled={saving} onClick={() => (setDraft(null), setError(null))}>
                 取消
               </Button>
             </div>
           )}
         </div>
+        {parentMoved(draft, current) && !saving && (
+          <Alert tone="warn" live="status">
+            選んでいる間に、親が他で変わりました。今の親: {nameOf(current)}。選んだ親は残してあります。保存すると選んだ方に変わり、取消で今の親に戻ります
+          </Alert>
+        )}
         {error && <Alert>{error}</Alert>}
         {note && <Alert tone="warn" live="status">{note}</Alert>}
         {issues.map((i) => (

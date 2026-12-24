@@ -4,9 +4,10 @@
 // 単独の要望は今までどおり。375 / 1280 の幅で長い題と祖先の列があっても横にはみ出さない。
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Route } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { pageOverflow } from "./layout.ts";
-import { failOnce, openScenario, until, type Scenario } from "./scenario.ts";
+import { failOnce, openScenario, reloadData, until, type Scenario } from "./scenario.ts";
 import type { UiEnv } from "./env.ts";
 
 const ids = { parent: "", child: "", grand: "", single: "", solo: "", a: "", b: "" };
@@ -121,6 +122,82 @@ describe.skipIf(!inject("chromium").available)("親子の要望の画面", () =>
       await page.goto(`/requests/${ids.solo}`);
       await until.visible(family.getByText(/親も子もありません/));
       expect(await page.getByRole("navigation", { name: "親の要望" }).count()).toBe(0);
+    });
+  });
+
+  it("親を選んでいる間に外で親が変わっても選択が残り、変わったことと今の親が分かる。保存・取消・同じ親になると知らせが消える", async () => {
+    const { page, step, env } = s;
+    const id = (JSON.parse(await env.p3(["request", "new", "親を選ぶ要望", "--parent", ids.child, "--tag", "親を選ぶ", "--json"])) as { id: string }).id;
+    const outside = async (value: string, wait = true) => {
+      await env.p3(["request", "set", id, `parent=${value}`]);
+      if (wait) await reloadData(page);
+    };
+    const family = page.locator("section").filter({ has: page.getByRole("heading", { name: "親子" }) });
+    const select = family.getByLabel("親の要望");
+    const warning = family.getByText(/選んでいる間に、親が他で変わりました/);
+    const undo = family.getByRole("button", { name: "取消" });
+    await s.pickUp();
+    await step("選んでいなければ、外の付け替えと解除が知らせなしで出る", async () => {
+      await page.goto(`/requests/${id}`);
+      await until.value(select, ids.child);
+      await outside(ids.single);
+      await until.value(select, ids.single);
+      await outside("");
+      await until.value(select, "");
+      expect(await warning.count()).toBe(0);
+    });
+    await step("別の親を選んでいる間に変わると、選択が残って今の親が分かる。取消で今の親に戻る", async () => {
+      await select.selectOption(ids.solo);
+      await env.p3(["request", "set", id, "--body", "-"], "本文だけ変えた\n");
+      await reloadData(page);
+      await until.visible(page.getByText("本文だけ変えた"));
+      expect(await warning.count()).toBe(0);
+      await outside(ids.single);
+      await until.text(warning, new RegExp(`今の親: 単独の要望（${ids.single}）`));
+      await until.value(select, ids.solo);
+      await undo.click();
+      await until.value(select, ids.single);
+      await until.count(warning, 0);
+      await until.count(undo, 0);
+    });
+    await step("「（なし）」を選んでいても残り、保存すると外れる", async () => {
+      await select.selectOption("");
+      await outside(ids.child);
+      await until.visible(warning);
+      await until.value(select, "");
+      await family.getByRole("button", { name: "親を外す" }).click();
+      await until.count(undo, 0);
+      await until.count(warning, 0);
+      await until.value(select, "");
+    });
+    await step("版の競合の後の取り直しで親が変わっても選択が残り、もう一度保存すると通る", async () => {
+      await select.selectOption(ids.solo);
+      const url = `**/api/requests/${id}`;
+      const conflict = async (r: Route) => {
+        if (r.request().method() !== "PATCH") return r.fallback();
+        await page.unroute(url, conflict);
+        await outside(ids.single, false);
+        await s.pickUp();
+        return r.continue();
+      };
+      await page.route(url, conflict);
+      await family.getByRole("button", { name: "親を保存" }).click();
+      await until.visible(family.getByRole("alert").filter({ hasText: "競合" }));
+      await until.visible(warning);
+      await until.value(select, ids.solo);
+      await family.getByRole("button", { name: "親を保存" }).click();
+      await until.count(undo, 0);
+      await until.count(warning, 0);
+      await until.count(family.getByRole("alert").filter({ hasText: "競合" }), 0);
+      await until.value(select, ids.solo);
+    });
+    await step("外で同じ親になると、未保存の表示も知らせも消える", async () => {
+      await select.selectOption(ids.single);
+      await until.visible(undo);
+      await outside(ids.single);
+      await until.count(undo, 0);
+      expect(await warning.count()).toBe(0);
+      await until.value(select, ids.single);
     });
   });
 
