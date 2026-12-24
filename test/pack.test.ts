@@ -67,6 +67,7 @@ describe("npm pack の中身だけで動く", () => {
     const out = execFileSync("npm", ["pack", join(built, "package"), "--json", "--ignore-scripts", "--pack-destination", work], { cwd: built, encoding: "utf8", env: CLEAN });
     const tgz = join(work, JSON.parse(out)[0].filename);
     execFileSync("tar", ["xzf", tgz, "-C", work], { env: CLEAN });
+    const generated = readFileSync(join(built, "package", "package.json"), "utf8");
     // ここからは展開したものだけを使う（ビルドの出力が無くても動く）
     rmSync(built, { recursive: true, force: true });
     const pkg = join(work, "package");
@@ -91,10 +92,14 @@ describe("npm pack の中身だけで動く", () => {
     // 実行時の import に workspace のパッケージ名が残らない（同梱した先への相対パスに書き換わる）
     const leftover = files.filter((f) => f.endsWith(".js") && /from\s*["']@infodb\/p3-|import\(\s*["']@infodb\/p3-/.test(readFileSync(join(pkg, f), "utf8")));
     expect(leftover).toEqual([]);
-    // 公開する manifest は開発だけの項目（workspace の参照・scripts）を持たない
-    const manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
-    expect([manifest.devDependencies, manifest.scripts]).toEqual([undefined, undefined]);
-    expect(JSON.stringify(manifest)).not.toMatch(/workspace:|link:|file:|@infodb\/p3-/);
+    // 公開する manifest は、入口の manifest から開発だけの項目（private・scripts・workspace の参照）だけを外したもの
+    const { private: guard, scripts: _scripts, devDependencies: _dev, ...entry } = JSON.parse(readFileSync(join(ROOT, "packages", "p3", "package.json"), "utf8"));
+    expect(guard).toBe(true);
+    expect(entry).toMatchObject({ name: "@infodb/p3", bin: { p3: "bin/p3.mjs" }, publishConfig: { access: "public" } });
+    for (const f of [generated, readFileSync(join(pkg, "package.json"), "utf8")]) {
+      expect(JSON.parse(f)).toEqual(entry);
+      expect(f).not.toMatch(/workspace:|link:|file:|@infodb\/p3-/);
+    }
     symlinkSync(join(ROOT, "packages", "p3", "node_modules"), join(pkg, "node_modules"));
 
     const repo = temp("p3-pack-repo-");

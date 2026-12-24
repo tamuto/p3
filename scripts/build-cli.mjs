@@ -9,8 +9,8 @@
 //      guide.md）は同じ場所に写す。入口の lib/cli は src/cli と同じ深さなので、import.meta.url からの相対の参照
 //      （../../package.json・../../dist/web・skills）はそのまま効く。tasks の資材はそのファイルと同じフォルダだけを参照する
 //   3. 公開する中身を dist/package に組み立てる: packages/p3 の bin・lib・dist/web と、リポジトリのルートの skills・docs・README.md・LICENSE。
-//      manifest は packages/p3/package.json から開発だけの項目（devDependencies の workspace の参照・scripts）を外したもの
-//      （npm pack ./dist/package・npm publish ./dist/package で出す。docs/publishing.md）
+//      manifest は packages/p3/package.json から開発だけの項目（private・devDependencies の workspace の参照・scripts）を外したもの
+//      （npm pack ./dist/package・npm publish ./dist/package で出す。packages/p3 は private なので、組み立てずに直接は公開できない。docs/publishing.md）
 // --out <フォルダ> を付けると、1〜3 の出力（build-src・lib・package）を全部その下に作り、リポジトリの中には書かない（test/pack.test.ts が一時のフォルダで使う）
 // 開発（このリポジトリの pnpm p3・テスト）はソースのまま動かす（packages/p3/bin/p3.mjs が src/cli/main.ts の有無で決める）
 import { execFileSync } from "node:child_process";
@@ -104,7 +104,7 @@ if (!web && process.argv.includes("--require-web")) throw new Error("画面の�
 rmSync(pack, { recursive: true, force: true });
 mkdirSync(pack, { recursive: true });
 const manifest = JSON.parse(readFileSync(join(entry, "package.json"), "utf8"));
-const { devDependencies: _dev, scripts: _scripts, ...published } = manifest;
+const { private: _private, devDependencies: _dev, scripts: _scripts, ...published } = manifest;
 writeFileSync(join(pack, "package.json"), `${JSON.stringify(published, null, 2)}\n`);
 cpSync(out, join(pack, "lib"), { recursive: true });
 for (const p of ["bin", ...(web ? ["dist/web"] : [])]) cpSync(join(entry, p), join(pack, p), { recursive: true });
