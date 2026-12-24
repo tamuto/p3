@@ -1,11 +1,13 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { localToday } from "../../shared/dates.ts";
+import { REQUEST_ID, TASK_ID } from "../../shared/refs.ts";
 import type { RequestProgress, TaskMark } from "../../shared/types.ts";
 import { Hint, Picker } from "../components/Hint.tsx";
 import { BlockedMark, DoingMark, DoneMark, Flag, TodoMark } from "../components/Marks.tsx";
 import { TagFilter } from "../components/TagFilter.tsx";
 import { RequestStatusBadge } from "../components/RequestStatus.tsx";
+import { DrawerFrame } from "../components/DrawerFrame.tsx";
 import { TaskDrawer } from "../components/TaskDrawer.tsx";
 import { Heading, Badge, Button, buttonCls, cx, Empty, IconButton, PlainButton, Segmented } from "@infodb/p3-shared/web/ui.tsx";
 import { useAppCtx } from "../lib/appCtx.ts";
@@ -334,9 +336,16 @@ function ProgressPage() {
 
 /** 進捗の画面に重ねるタスク詳細（その要望のデータを読んで、要望の画面と同じドロワーを出す） */
 function ProgressTaskDrawer({ ctx, taskRef, onClose }: { ctx: ReturnType<typeof useAppCtx>; taskRef: string; onClose: () => void }) {
-  const [requestId, taskId] = taskRef.split("/");
+  const frame = (content: ReactNode) => (
+    <DrawerFrame title={<span id="task-drawer-title" className="min-w-0 font-mono text-base break-all text-fg-4">{taskRef}</span>} onClose={onClose}>
+      {content}
+    </DrawerFrame>
+  );
+  // URL から来るので、要望 ID とタスク ID の形のときだけ取りにいく
+  const [requestId, taskId, ...rest] = taskRef.split("/");
+  if (rest.length || !REQUEST_ID.test(requestId) || !TASK_ID.test(taskId ?? "")) return frame(<Empty className="m-5">タスクの指定が正しくありません（<code>要望ID/T001</code> の形）</Empty>);
   return (
-    <RequestDataProvider requestId={requestId} fallback={null}>
+    <RequestDataProvider key={requestId} requestId={requestId} frame={frame} fallback={<Empty className="m-5">要望 {requestId} は見つかりません</Empty>}>
       <DrawerFor ctx={ctx} taskId={taskId} onClose={onClose} />
     </RequestDataProvider>
   );
