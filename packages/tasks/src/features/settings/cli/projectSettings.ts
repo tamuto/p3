@@ -4,7 +4,7 @@ import { REQUEST_ID } from "../../../shared/refs.ts";
 import type { P3Context } from "../../../core/context.ts";
 import { resolveRequestId } from "../../../core/ops.ts";
 import { repoNameProblem } from "../../../shared/repos.ts";
-import { addRepo, checkFolder, RepoAdminError, removeRepo, setLocalRepoPath, updateRepo, type RepoPatch } from "../core/repoAdmin.ts";
+import { addRepo, RepoAdminError, removeRepo, setLocalRepoPath, updateRepo, type RepoPatch } from "../core/repoAdmin.ts";
 import { requestWorkstreams } from "../../../shared/workTarget.ts";
 import type { ProjectPatch, Workspace } from "../../../core/store/workspace.ts";
 import { sortMilestones } from "../../../shared/milestoneOrder.ts";
@@ -90,7 +90,7 @@ export async function config(ws: Workspace, args: string[]): Promise<{ data: unk
     const patch: ProjectPatch = {};
     for (const pair of args.slice(1)) {
       const eq = pair.indexOf("=");
-      const key = pair.slice(0, eq) as (typeof CONFIG_KEYS)[number];
+      const key = (eq < 0 ? pair : pair.slice(0, eq)) as (typeof CONFIG_KEYS)[number];
       const value = pair.slice(eq + 1).trim();
       if ((key as string) === "preflight.runner") {
         throw new UsageError("preflight.runner（Preflight の担当）はなくなりました。Codex にサインインしたマシンでは p3 preflight で、そうでなければ手元の AI エージェントに頼んで評価します（p3 whoami の Preflight の行）");
@@ -198,9 +198,7 @@ export async function repoCommand(
     const patch = pairs(maybePath ? rest.slice(1) : rest);
     if (shared()) throw new UsageError(`「${name}」は既にあります。変えるときは p3 repo set ${name} キー=値、このマシンのパスは p3 repo path ${name} <パス>`);
     const path = maybePath ? folder(maybePath) : undefined;
-    if (path) await run(async () => checkFolder(path));
-    const entry = await run(() => addRepo(ws, name, patch));
-    if (path) await run(() => setLocalRepoPath(ws, projectName, name, path));
+    const entry = await run(() => addRepo(ws, name, patch, path ? { projectName, path } : undefined));
     return {
       data: { ...entry, local: path ?? null },
       text: `参照先を足しました: ${name}${entry.role ? `（${entry.role}）` : ""}${path ? ` → ${path}` : `（このマシンのパスは未登録: p3 repo path ${name} <パス>）`}`,

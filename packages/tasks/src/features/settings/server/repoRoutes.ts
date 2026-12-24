@@ -2,7 +2,7 @@ import { jsonBody } from "../../../server/api/failure.ts";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { P3Context } from "../../../core/context.ts";
-import { addRepo, checkFolder, removeRepo, setLocalRepoPath, updateRepo } from "../core/repoAdmin.ts";
+import { addRepo, removeRepo, setLocalRepoPath, updateRepo } from "../core/repoAdmin.ts";
 import { localOnly } from "../../../server/api/local.ts";
 
 const mapEntry = z.object({ path: z.string(), role: z.string(), entry: z.string().optional() });
@@ -42,11 +42,7 @@ export function repoRoutes(ctx: P3Context) {
       if (why) return c.json({ error: why }, 403);
     }
     const { name, path, ...patch } = b;
-    // パスを先に確かめる（共有の定義だけ書いて失敗しないように）
-    if (path) checkFolder(path);
-    const entry = await addRepo(ws, name, patch);
-    if (path) await setLocalRepoPath(ws, ctx.projectName, name, path);
-    return c.json(entry, 201);
+    return c.json(await addRepo(ws, name, patch, path ? { projectName: ctx.projectName, path } : undefined), 201);
   });
   app.patch("/:name", async (c) => {
     return c.json(await updateRepo(ws, c.req.param("name"), repoPatch.parse(await jsonBody(c))));
