@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { apiRoutes } from "../packages/tasks/src/server/api/routes.ts";
@@ -385,5 +385,55 @@ describe("監視による1件の取り込み", () => {
     hold.open();
     await late;
     expect(col.list().map((x) => x.title)).toEqual(["外で変えた", "画面で変えた"]);
+  });
+
+  it("要望が消えた知らせで、そのタスクと読み込みのエラーを捨てる。ほかの要望は残し、作り直せば新しいタスクだけが読める", async () => {
+    const { ctx, rid, dataDir, cli, events } = await setup();
+    const changed = (rel: string) => (ctx.ws as unknown as { onFileChanged(rel: string): Promise<void> }).onFileChanged(rel);
+    const other = await newRequest(ctx, { title: "残る要望", status: "draft" });
+    await newTask(ctx, other.id, { title: "残るタスク" });
+    const broken = "---\ntitle: [壊れた\n---\n";
+    const breakTask = async (id: string) => {
+      await writeFile(taskFile(dataDir, id, "T002"), broken);
+      await changed(`requests/${id}/tasks/T002.md`);
+    };
+    await breakTask(other.id);
+    const folder = join(dataDir, "requests", rid);
+    const request = await readFile(join(folder, "request.md"), "utf8");
+    for (const [rel, remove] of [
+      [`requests/${rid}`, () => rm(folder, { recursive: true })],
+      // request.md だけが先に消えた知らせ（タスクのファイルはまだある）
+      [`requests/${rid}/request.md`, () => rm(join(folder, "request.md"))],
+    ] as const) {
+      await breakTask(rid);
+      expect(ctx.ws.task(`${rid}/T001`)).toBeDefined();
+      expect(Object.keys(ctx.ws.errors())).toHaveLength(2);
+      let seen: unknown;
+      const off = ctx.ws.on(() => (seen = ctx.ws.task(`${rid}/T001`)));
+      await remove();
+      await changed(rel);
+      off();
+      expect(seen).toBeUndefined();
+      const gone = () => {
+        expect(ctx.ws.task(`${rid}/T001`)).toBeUndefined();
+        expect(Object.keys(ctx.ws.errors())).toEqual([`requests/${other.id}/tasks/T002.md`]);
+        expect(ctx.ws.task(`${other.id}/T001`)!.title).toBe("残るタスク");
+      };
+      gone();
+      // 遅れて届いたタスクの知らせでも戻らない
+      await changed(`requests/${rid}/tasks/T001.md`);
+      await changed(`requests/${rid}/tasks/T002.md`);
+      gone();
+      // 同じ ID で作り直す（タスクの知らせが要望より先に届いてもよい）
+      await rm(folder, { recursive: true, force: true });
+      await mkdir(join(folder, "tasks"), { recursive: true });
+      await writeFile(taskFile(dataDir, rid, "T001"), "---\ntitle: 新しいタスク\nstatus: todo\n---\n");
+      await changed(`requests/${rid}/tasks/T001.md`);
+      await writeFile(join(folder, "request.md"), request);
+      await changed(`requests/${rid}/request.md`);
+      expect(ctx.ws.tasksOf(rid).list().map((x) => x.title)).toEqual(["新しいタスク"]);
+      expect(events.at(-1)).toMatchObject({ kind: "request", request: rid });
+    }
+    expect((await cli()).tasksOf(rid).list()).toHaveLength(1);
   });
 });
