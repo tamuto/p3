@@ -16,6 +16,19 @@ export const UI_TIMEOUT = 15_000;
  */
 export const reloadData = (page: Page) => page.getByRole("button", { name: "再読み込み", exact: true }).click();
 
+/**
+ * 決めた操作（method）を1回だけ失敗させる。同じ URL のほかの要求は通し、回数に数えない（route の times: 1 は、通した要求も数えるので、
+ * 画面の取り直しが先に来ると使い切る）
+ */
+export async function failOnce(page: Page, url: string, method: "POST" | "PATCH", response: { contentType?: string; body: string }) {
+  let failed = false;
+  await page.route(url, (route) => {
+    if (failed || route.request().method() !== method) return route.fallback();
+    failed = true;
+    return route.fulfill({ status: 500, ...response });
+  });
+}
+
 export interface Scenario {
   env: UiEnv;
   serve: Serve;

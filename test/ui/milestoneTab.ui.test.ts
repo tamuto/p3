@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { inViewport, pageOverflow } from "./layout.ts";
-import { openScenario, until, type Scenario } from "./scenario.ts";
+import { openScenario, UI_TIMEOUT, until, type Scenario } from "./scenario.ts";
 
 interface Ms {
   id: string;
@@ -369,7 +369,8 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
       await page.goto("/release-notes?tab=milestones");
       await reload(page);
       await until.visible(panel(page).getByText(/project\.yaml に無いマイルストーンのノート: 未登録のマイルストーン/));
-      expect(await shownIds(page)).not.toContain("v5");
+      // お知らせ（ノートの一覧）と行（プロジェクトの設定）は別々に届くので、行も待つ
+      await expect.poll(() => shownIds(page), { timeout: UI_TIMEOUT }).not.toContain("v5");
       expect(await page.getByText(id).count()).toBe(0);
     });
     await step("ノートのタブ（一覧から開ける。改版の前の版 v5 では開かない）", async () => {
