@@ -145,6 +145,7 @@ describe.skipIf(!inject("chromium").available)("マイルストーンの並び�
     const { page, step } = s;
     // 今: v1.0・v0.11・v0.10・v0.9。created は v0.9 に入っている
     await s.env.p3(["milestone", "set", "v0.9", "--done"]);
+    await s.pickUp();
     const meta = page.locator("label").filter({ has: page.getByText("マイルストーン", { exact: true }) }).locator("select");
     await step("新しい要望には未リリースだけ", async () => {
       await page.goto("/requests/new");
@@ -165,6 +166,7 @@ describe.skipIf(!inject("chromium").available)("マイルストーンの並び�
     });
     await step("全部リリース済みなら「（なし）」だけ", async () => {
       for (const id of ["v1.0", "v0.11", "v0.10"]) await s.env.p3(["milestone", "set", id, "--done"]);
+      await s.pickUp();
       await page.goto("/requests/new");
       const select = page.getByLabel("マイルストーン（任意）");
       await until.count(select.locator("option"), 1);

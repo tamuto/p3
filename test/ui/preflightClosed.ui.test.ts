@@ -16,6 +16,7 @@ describe.skipIf(!inject("chromium").available)("タスク化した後の要望�
     const rid = JSON.parse(await env.p3(["request", "new", "一覧を速くする", "--body", "- 一覧\n- 検索", "--json"])).id as string;
     await env.p3(["preflight", rid, "--engine", "mock"]);
     await env.p3(["accept", rid]);
+    await s.pickUp();
     await step("概要に Preflight の実行・再評価・メモの再実行が無く、理由と新しい要望の導線が出る", async () => {
       await page.goto(`/requests/${rid}`);
       await until.visible(page.getByText(/進行中の要望は、タスク化した後なので再評価しません。変えたいことは新しい要望を登録してください/));

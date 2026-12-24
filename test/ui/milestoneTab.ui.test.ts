@@ -120,6 +120,7 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
   it("リリース済みの付け外しは保存で反映し、ノートの本文・要望を変えない。ノートの保存はリリース済みを変えない。タブを往復しても両方の入力が残る", async () => {
     const { page, step } = s;
     const rid = (JSON.parse(await s.env.p3(["request", "new", "検索", "--milestone", "v1", "--json"])) as { id: string }).id;
+    await s.pickUp();
     const body = page.locator("#rn-body");
     await step("ノートを書いて保存する", async () => {
       await page.goto("/release-notes?tab=notes&m=v1");
@@ -265,6 +266,7 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
     await s.env.p3(["milestone", "add", "v0", "--title", "ノートだけ"]);
     await s.env.p3(["release-notes", "save", "v0", "--body", "ノートだけのマイルストーン"]);
     const rid = (JSON.parse(await s.env.p3(["request", "new", "通知", "--milestone", "v2", "--json"])) as { id: string }).id;
+    await s.pickUp();
     await step("要望・ノートのある行は削除できず、理由が出る。版は書き換えられる", async () => {
       await page.goto("/release-notes?tab=milestones");
       await until.count(idInputs(page), 4);
