@@ -37,7 +37,13 @@ export function observerRoutes(opts: { products?: readonly string[]; target?: Me
   const store = new MetricStore(opts.target.dataDir);
   const actorOf = (c: Context) => c.req.header("x-p3-actor") ?? "human:web";
   const body = async (c: Context): Promise<Record<string, unknown>> => {
-    const b: unknown = await c.req.json().catch(() => undefined);
+    const text = await c.req.text();
+    let b: unknown;
+    try {
+      b = text.trim() ? JSON.parse(text) : undefined;
+    } catch {
+      throw new MetricError("invalid", "本文を JSON として読めません");
+    }
     return typeof b === "object" && b !== null && !Array.isArray(b) ? (b as Record<string, unknown>) : {};
   };
   const names = opts.target.milestones;

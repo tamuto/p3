@@ -54,8 +54,9 @@ describe("REST API", () => {
     expect(started.body.notes).toHaveLength(2);
     // 実行中にもう一度: 始められないが、メモは保存済みで ID が返る
     const busy = await call("POST", `/requests/${rid}/preflight`, { engine: "mock", note: "追加" });
-    expect(busy.status).toBe(400);
-    expect(busy.body).toMatchObject({ error: expect.stringContaining("実行中"), note: { body: "追加" } });
+    expect(busy.status).toBe(409);
+    expect(busy.body).toMatchObject({ error: expect.stringContaining("実行中"), code: "preflight_busy", note: { id: expect.stringMatching(/^N-/), body: "追加" } });
+    expect(await call("POST", `/requests/${rid}/preflight`, { engine: "mock" })).toMatchObject({ status: 409, body: { code: "preflight_busy" } });
     await ctx.preflight.wait(rid, started.body.id);
     const listed = (await call("GET", `/requests/${rid}/notes`)).body;
     expect(listed.previous).toBe(started.body.id);

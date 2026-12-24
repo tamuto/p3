@@ -1,5 +1,5 @@
+import { failed, optionalJsonBody } from "../../../server/api/failure.ts";
 import { milestoneRecordId } from "../../../core/milestones.ts";
-import { apiError } from "../../../core/errorOutcome.ts";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { P3Context } from "../../../core/context.ts";
@@ -27,13 +27,7 @@ export function milestoneReviewRoutes(ctx: P3Context) {
   const svc = () => ctx.milestoneReview;
 
   // エラーの状態と code は core/errorOutcome.ts の表
-  app.onError((err, c) => {
-    if (err instanceof z.ZodError) return c.json({ error: "invalid input", issues: err.issues }, 400);
-    const r = apiError(err);
-    if (r) return c.json(r.body, r.status);
-    console.error(err);
-    return c.json({ error: err.message }, 400);
-  });
+  app.onError(failed);
 
   app.get("/milestone-reviews", async (c) => c.json({ milestones: await ctx.ws.milestoneReviews.milestones() }));
   app.get("/milestones/:mid/review-preview", async (c) => {
@@ -58,12 +52,12 @@ export function milestoneReviewRoutes(ctx: P3Context) {
   });
   app.get("/milestones/:mid/reviews", async (c) => c.json({ items: await svc().list(mid(c)) }));
   app.post("/milestones/:mid/reviews", async (c) => {
-    const { engine, expectedHash } = z.object({ engine: z.enum(["codex", "mock"]).optional(), expectedHash: z.string().optional() }).parse(await c.req.json().catch(() => ({})));
+    const { engine, expectedHash } = z.object({ engine: z.enum(["codex", "mock"]).optional(), expectedHash: z.string().optional() }).parse(await optionalJsonBody(c));
     return c.json(await svc().start(mid(c), actorOf(c), engine, { expectedHash }), 202);
   });
   app.get("/milestones/:mid/reviews/:run", async (c) => c.json(await svc().get(mid(c), c.req.param("run"))));
   app.post("/milestones/:mid/reviews/:run/cancel", async (c) => {
-    const { acknowledgeStopped } = z.object({ acknowledgeStopped: z.boolean().optional() }).parse(await c.req.json().catch(() => ({})));
+    const { acknowledgeStopped } = z.object({ acknowledgeStopped: z.boolean().optional() }).parse(await optionalJsonBody(c));
     return c.json(await svc().cancel(mid(c), c.req.param("run"), actorOf(c), { acknowledgeStopped }));
   });
 

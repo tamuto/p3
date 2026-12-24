@@ -1,3 +1,4 @@
+import { InputError } from "../inputError.ts";
 import { access, readFile, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseFrontmatter, stringifyFrontmatter } from "./frontmatter.ts";
@@ -299,7 +300,7 @@ export class MarkdownCollection<T extends Entity> {
     const { from, to, also = [] } = this.layout.archive(id);
     const exists = (p: string) => access(p).then(() => true, () => false);
     // 既にアーカイブに同じ ID があれば上書きしない（rename は黙って置き換えるので先に確かめる）
-    for (const t of [to, ...also.map((a) => a.to)]) if (await exists(t)) throw new Error(`${id} は既にアーカイブにあります（${t}）。上書きしません`);
+    for (const t of [to, ...also.map((a) => a.to)]) if (await exists(t)) throw new InputError(`${id} は既にアーカイブにあります（${t}）。上書きしません`);
     await dataFs.mkdir(dirname(to), { recursive: true });
     await dataFs.rename(from, to);
     // 一緒に移すもの。移せなければエンティティも戻して投げる（通常の側に原本だけを残さない）。途中で止まったときは、

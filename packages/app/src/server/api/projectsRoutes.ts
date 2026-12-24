@@ -6,6 +6,7 @@ import { PROJECT_NAME } from "@infodb/p3-tasks/core/userConfig.ts";
 import { chatgptRoutes } from "@infodb/p3-tasks/server/api/chatgptRoutes.ts";
 import { apiRoutes, eventStream } from "@infodb/p3-tasks/server/api/routes.ts";
 import { userThemeRoutes, userThemeScriptRoute } from "@infodb/p3-tasks/features/settings/server/userThemeRoutes.ts";
+import { failed } from "@infodb/p3-tasks/server/api/failure.ts";
 import { AI_MANIFEST } from "@infodb/p3-tasks/server/api/manifest.ts";
 import type { Product } from "../../core/products.ts";
 import { observerRoutes } from "@infodb/p3-observer/server/api/routes.ts";
@@ -31,12 +32,14 @@ export function projectsRoutes(registry: ProjectRegistry, opts: { products?: rea
   // /api/mode で返すこの serve の製品（observer の API は startServer が付ける。この部品だけを使うときは tasks だけ）
   const products = opts.products ?? ["tasks"];
   const app = new Hono();
+  app.onError(failed);
   /** 文脈ごとの API（文脈を閉じたら消える） */
   const routes = new WeakMap<P3Context, Hono>();
   const routesOf = (ctx: P3Context) => {
     let r = routes.get(ctx);
     if (!r) {
       r = new Hono();
+      r.onError(failed);
       if (products.includes("observer")) r.route("/observer", observerRoutes({ products, target: { dataDir: ctx.ws.dataDir, milestones: milestoneNames(ctx.ws) } }));
       r.route("/", apiRoutes(ctx, { notify: (kind) => registry.notify(kind) }));
       // 無い API は 404 の JSON（画面の index.html に流さない）
