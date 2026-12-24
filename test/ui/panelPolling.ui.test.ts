@@ -105,4 +105,63 @@ describe.skipIf(!inject("chromium").available)("定期の取得と応答の順�
       expect(calls).toHaveLength(before);
     });
   });
+
+  it("生成: 開始の応答が終わりより後に届いても結果が残る。取消は1件だけ送り、失敗は知らせてやり直せる", async () => {
+    const { step } = s;
+    const page = await s.open({ width: 1280 });
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const body = page.locator("#rn-body");
+    const take = page.getByRole("button", { name: "生成の結果を編集欄へ反映" });
+    let first!: { id: string; startedAt: string; status: string };
+    await step("開始の応答を止めている間に終わる", async () => {
+      await page.goto("/release-notes?tab=notes&m=v1");
+      await body.fill("手で書いた本文");
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      await page.route("**/api/release-notes/v1/generate", async (r) => {
+        const res = await r.fetch();
+        first = (await res.json()) as typeof first;
+        await gate;
+        await json(r, { ...first, status: "running", items: undefined, markdown: undefined });
+      });
+      await page.getByRole("button", { name: "機能の要約を生成" }).click();
+      await until.visible(take);
+      release();
+      await until.visible(page.getByRole("button", { name: "生成し直す" }));
+      await until.enabled(page.getByRole("button", { name: "生成し直す" }));
+      expect(await page.getByText("生成しています…", { exact: false }).count()).toBe(0);
+      await until.value(body, "手で書いた本文");
+      await page.unroute("**/api/release-notes/v1/generate");
+    });
+    await step("取消の連打は1件だけ送り、失敗したら知らせてもう一度押せる", async () => {
+      const running = { ...first, id: `${first.id}-2`, startedAt: "2099-01-01T00:00:00.000Z", status: "running" };
+      let state = running;
+      const held: Route[] = [];
+      let sent = 0;
+      await page.route("**/api/release-notes/v1/generate", (r) => json(r, running));
+      await page.route(`**/api/release-generations/${running.id}`, (r) => json(r, state));
+      await page.route(`**/api/release-generations/${running.id}/cancel`, (r) => void (sent++, held.push(r)));
+      await page.getByRole("button", { name: "生成し直す" }).click();
+      const cancel = page.getByRole("button", { name: "生成を取り消す" });
+      await cancel.click();
+      await until.disabled(cancel);
+      await cancel.click({ force: true });
+      await cancel.click({ force: true });
+      expect(sent).toBe(1);
+      await json(held.shift()!, { error: "届きません" }, 500);
+      await until.visible(page.getByText("取り消せませんでした: 届きません"));
+      // 受け付けられなかった（もう終わっていた）なら、取り消したと言わず、終わった状態にする
+      await cancel.click();
+      state = { ...first, id: running.id, startedAt: running.startedAt, status: "completed" };
+      await expect.poll(() => held.length, { timeout: 15_000 }).toBe(1);
+      await json(held.shift()!, { cancelled: false });
+      await until.visible(page.getByText(/取り消しませんでした。生成はもう終わっています/));
+      await until.visible(page.getByRole("button", { name: "生成し直す" }));
+      expect(await page.getByText("取り消しました。", { exact: true }).count()).toBe(0);
+      expect(sent).toBe(2);
+      await until.value(body, "手で書いた本文");
+      expect(errors).toEqual([]);
+    });
+  });
 });
