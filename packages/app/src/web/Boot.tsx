@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { p3Fetch } from "@infodb/p3-shared/web/version.ts";
 import { App } from "./App.tsx";
+import { shareUntilFailure } from "./lib/shareUntilFailure.ts";
 import { ProjectChooser, type ProjectListing } from "./components/ProjectChooser.tsx";
 import { fixScope, listRequested, projectFromPath, projectPath } from "@infodb/p3-tasks/web/lib/scope.ts";
 import { fixObserverScope } from "@infodb/p3-observer/web/lib/scope.ts";
@@ -58,13 +59,26 @@ async function boot(): Promise<BootState> {
   return { kind: "app" };
 }
 
+/** 対象はページで一度だけ決める。取得に失敗したときだけ、やり直せる */
+const bootOnce = shareUntilFailure(boot);
+
 export function Boot() {
   const [state, setState] = useState<BootState>({ kind: "loading" });
-  const start = useCallback(() => {
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    bootOnce().then(
+      (s) => live && setState(s),
+      (e: Error) => live && setState({ kind: "error", message: e.message }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [attempt]);
+  const retry = () => {
     setState({ kind: "loading" });
-    boot().then(setState, (e: Error) => setState({ kind: "error", message: e.message }));
-  }, []);
-  useEffect(start, [start]);
+    setAttempt((n) => n + 1);
+  };
 
   if (state.kind === "app") return <App />;
   if (state.kind === "chooser") return <ProjectChooser initial={state.listing} requested={state.requested} problem={state.problem} />;
@@ -72,7 +86,7 @@ export function Boot() {
     return (
       <div className="space-y-2 p-8">
         <Alert>画面を開けませんでした: {state.message}</Alert>
-        <Button variant="link" onClick={start}>
+        <Button variant="link" onClick={retry}>
           もう一度読み込む
         </Button>
       </div>
