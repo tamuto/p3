@@ -141,4 +141,135 @@ describe.skipIf(!inject("chromium").available)("設定の保存と読み直し",
       await until.value(name, "外の名前");
     });
   });
+
+  it("参照先: 共有の定義とパスを別々に守り、連打で二重に送らず、失敗は残り、取得のエラーは取れたら消える", async () => {
+    const { page, step, env } = s;
+    const card = (name: string) => page.locator("li").filter({ has: page.getByText(`/workspace/${name}`, { exact: true }) });
+    const role = (name: string) => card(name).getByLabel("役割", { exact: true }).first();
+    const path = (name: string) => card(name).getByLabel(/^このマシンのパス/);
+    const button = (name: string, label: string) => card(name).getByRole("button", { name: label, exact: true });
+    const list = async () => JSON.parse(await env.p3(["repo", "ls", "--json"])) as unknown;
+    const mark = page.getByRole("tab", { name: /^参照先/ });
+    /** 別の画面で docs のパスを変える（個人設定はサーバが覚えているので、CLI で変えても動いているサーバには出ない） */
+    const other = await s.open({ width: 1280 });
+    const otherScreen = async (to: string) => {
+      await other.goto("/settings?tab=repos");
+      const li = other.locator("li").filter({ has: other.getByText("/workspace/docs", { exact: true }) });
+      await li.getByLabel(/^このマシンのパス/).fill(to);
+      const done = other.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith("/repos/docs/path"));
+      await li.getByRole("button", { name: "登録", exact: true }).click();
+      expect((await done).status()).toBe(200);
+    };
+    page.on("dialog", (d) => void d.accept());
+    await page.goto("/settings?tab=repos");
+    await until.value(role("docs"), "文書");
+    const clean = await mark.innerText();
+    const [d1, d2, d3] = ["docs", "docs2", "docs3"].map((d) => join(env.root, d));
+
+    await step("パスの編集中に外で役割とパスが変わる: 書きかけのパスは残り、役割は最新", async () => {
+      await path("docs").fill(`${d2}-書きかけ`);
+      // パスを先に変える（新しい役割が出たら、変わったパスも届いている）
+      await otherScreen(d3);
+      await env.p3(["repo", "set", "docs", "role=外で変えた役割"]);
+      await reloadData(page);
+      await until.value(role("docs"), "外で変えた役割");
+      await until.value(path("docs"), `${d2}-書きかけ`);
+      expect(await mark.innerText()).not.toBe(clean);
+    });
+    await step("役割の編集中は役割が残り、編集していないパスは最新", async () => {
+      await path("docs").fill(d3);
+      await role("docs").fill("書きかけの役割");
+      await env.p3(["repo", "set", "docs", "role=もう一度外で"]);
+      await otherScreen(d1);
+      await reloadData(page);
+      await until.value(path("docs"), d1);
+      await until.value(role("docs"), "書きかけの役割");
+    });
+    await step("別のカードの保存の連打は1件で、ほかのカードの入力は残る。前後の空白は整えて保存され、印が残らない", async () => {
+      const patch = await hold(page, /\/api\/repos\/infra$/, "PATCH");
+      await role("infra").fill("  基盤の定義  ");
+      await button("infra", "保存").click();
+      const r = await patch.take();
+      await button("infra", "保存").click(force).catch(() => undefined);
+      expect(patch.sent()).toBe(1);
+      await r.continue();
+      await patch.end();
+      await until.enabled(button("infra", "消す…"));
+      await until.count(card("infra").getByText("未保存の変更があります"), 0);
+      await until.value(role("docs"), "書きかけの役割");
+      await button("docs", "保存").click();
+      await expect.poll(() => mark.innerText()).toBe(clean);
+    });
+    await step("パスの登録・外すの連打は1件。登録した値になり、外すと空になる", async () => {
+      const put = await hold(page, /\/api\/repos\/docs\/path$/, "PUT");
+      await path("docs").fill(` ${d2} `);
+      await button("docs", "登録").click();
+      const r = await put.take();
+      await button("docs", "登録").click(force).catch(() => undefined);
+      expect(put.sent()).toBe(1);
+      await r.continue();
+      await put.end();
+      await until.value(path("docs"), d2);
+      await expect.poll(() => mark.innerText()).toBe(clean);
+      const del = await hold(page, /\/api\/repos\/docs\/path$/, "DELETE");
+      await path("docs").fill(`${d2}/x`);
+      await button("docs", "外す").click();
+      const x = await del.take();
+      await button("docs", "外す").click(force).catch(() => undefined);
+      expect(del.sent()).toBe(1);
+      await x.continue();
+      await del.end();
+      await until.value(path("docs"), "");
+      await until.count(button("docs", "外す"), 0);
+    });
+    await step("取得のエラーは取れたら消え、操作の失敗は残ってやり直せる", async () => {
+      const patch = await hold(page, /\/api\/repos\/infra$/, "PATCH");
+      await role("infra").fill("変えたい役割");
+      await button("infra", "保存").click();
+      await json(await patch.take(), { error: "書けません" }, 500);
+      await patch.end();
+      await until.visible(card("infra").getByText("書けません"));
+      const fail = (r: Route) => json(r, { error: "読めません" }, 500);
+      await page.route(/\/api\/repos$/, fail);
+      await reloadData(page);
+      await until.visible(page.getByText("参照先を読み込めませんでした: 読めません"));
+      await page.unroute(/\/api\/repos$/, fail);
+      await reloadData(page);
+      await until.count(page.getByText("参照先を読み込めませんでした: 読めません"), 0);
+      await until.visible(card("infra").getByText("書けません"));
+      await until.value(role("infra"), "変えたい役割");
+      await button("infra", "保存").click();
+      await until.count(card("infra").getByText("書けません"), 0);
+      await until.count(card("infra").getByText("未保存の変更があります"), 0);
+    });
+    await step("足す・消すの連打は1件。足せたら入力が空になる", async () => {
+      const add = page.locator("fieldset").filter({ hasText: "参照先を足す" });
+      const post = await hold(page, /\/api\/repos$/, "POST");
+      await add.getByLabel(/^名前/).fill("lib");
+      await add.getByLabel("役割").fill("ライブラリ");
+      const put = add.getByRole("button", { name: "足す", exact: true });
+      await put.click();
+      const r = await post.take();
+      await put.click(force).catch(() => undefined);
+      expect(post.sent()).toBe(1);
+      await json(r, { error: "足せません" }, 500);
+      await post.end();
+      await until.visible(add.getByText("足せません"));
+      await until.value(add.getByLabel(/^名前/), "lib");
+      await put.click();
+      await until.visible(card("lib"));
+      await until.value(add.getByLabel(/^名前/), "");
+      await until.value(add.getByLabel("役割"), "");
+      const del = await hold(page, /\/api\/repos\/lib$/, "DELETE");
+      await button("lib", "消す…").click();
+      await button("lib", "消す").click();
+      const x = await del.take();
+      await button("lib", "消す").click(force).catch(() => undefined);
+      expect(del.sent()).toBe(1);
+      await x.continue();
+      await del.end();
+      await until.count(card("lib"), 0);
+      expect(JSON.stringify(await list())).not.toContain('"lib"');
+    });
+  });
 });
