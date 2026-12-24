@@ -16,6 +16,8 @@ export const DOCKER_LIMITS = {
   versionMs: 60_000,
   /** イメージのビルド（Codex を入れ直す） */
   buildMs: 10 * 60_000,
+  /** コンテナを止める（docker kill）。返らなければ消すほうへ進む */
+  killMs: 5_000,
   /** コンテナを消す（docker rm -f） */
   removeMs: 10_000,
   /** 中止を頼んでも app-server が応答しないとき、打ち切るまで待つ時間 */
@@ -128,7 +130,7 @@ export function withContainerName(command: string[], name: string, labels: Recor
 export type RemoveResult = { state: "removed" } | { state: "gone" } | { state: "failed"; reason: string };
 
 /**
- * 名前で指したコンテナを消す（docker rm -f）。もう無ければ gone（--rm で消えた・起動の前に止めた）。
+ * 名前で指したコンテナを消す（docker rm -f）。もう無い・消えるところなら gone（--rm で消えた・起動の前に止めた）。
  * 消せない・時間切れは failed（残っているかもしれない。消えたとは断定しない）
  */
 export async function removeContainer(docker: string, name: string, timeoutMs = DOCKER_LIMITS.removeMs): Promise<RemoveResult> {
@@ -136,7 +138,7 @@ export async function removeContainer(docker: string, name: string, timeoutMs = 
     await dockerExec(docker, ["rm", "-f", name], { stage: `コンテナ ${name} の削除`, timeoutMs });
     return { state: "removed" };
   } catch (e) {
-    if (e instanceof DockerCommandError && /no such container/i.test(e.stderr)) return { state: "gone" };
+    if (e instanceof DockerCommandError && /no such container|removal of container .* is already in progress/i.test(e.stderr)) return { state: "gone" };
     return { state: "failed", reason: e instanceof Error ? e.message : String(e) };
   }
 }

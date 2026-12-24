@@ -99,7 +99,7 @@ export async function renderManuscripts(runDir: string, opts: RenderOptions & { 
     try {
       // 個人設定（パスの対応）を読めないときは、空の対応で描かずに理由を残す
       if (opts.settingsError) throw new RenderError(`個人設定を読めないので描画しません（Docker は起動していません）: ${opts.settingsError}`, "paths");
-      const results = await (opts.render ?? renderHtml)(jobs, uiDir, uiDir, opts);
+      const results = await (opts.render ?? renderHtml)(jobs, uiDir, uiDir, { ...opts, onCleanup: (text) => opts.log({ kind: "error", text }) });
       for (const r of results) {
         const item = byId.get(r.id)!;
         if (r.ok) {

@@ -1,6 +1,7 @@
 import { readFile, writeFile, mkdir, symlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { PreflightEngine } from "../packages/tasks/src/core/preflight/engine.ts";
 import { MockEngine } from "../packages/tasks/src/core/preflight/mockEngine.ts";
@@ -9,6 +10,8 @@ import { RERENDER_LOCK_FILE } from "../packages/tasks/src/core/preflight/rerende
 import { currentOwner } from "../packages/tasks/src/core/preflight/owner.ts";
 import { renderManuscripts, type Renderer } from "../packages/tasks/src/core/preflight/uiRender.ts";
 import { apiRoutes } from "../packages/tasks/src/server/api/routes.ts";
+import { renderHtml } from "../packages/tasks/src/core/preflight/render.ts";
+import { devcontainer } from "./devcontainerProbe.ts";
 import { makeRepo, newRequest, openTestProject, tempDir } from "./helpers.ts";
 import { png } from "./imageFixture.ts";
 
@@ -51,11 +54,11 @@ function fakeRender(calls: string[][], ok: (id: string) => boolean = () => true)
   };
 }
 
-async function setup(items: Record<string, unknown>[], opts: { ok?: (id: string) => boolean; extra?: (runDir: string) => Promise<void>; verdict?: string } = {}) {
+async function setup(items: Record<string, unknown>[], opts: { ok?: (id: string) => boolean; extra?: (runDir: string) => Promise<void>; verdict?: string; pathMap?: [string, string][]; render?: Renderer } = {}) {
   const { dataDir } = await makeRepo();
   const ctx = await openTestProject(dataDir);
   const calls: string[][] = [];
-  const service = new PreflightService(ctx.ws, { mock: engineWith(items, opts.extra, opts.verdict) }, "mock", { pathMap: async () => [], render: fakeRender(calls, opts.ok) });
+  const service = new PreflightService(ctx.ws, { mock: engineWith(items, opts.extra, opts.verdict) }, "mock", { pathMap: async () => opts.pathMap ?? [], render: opts.render ?? fakeRender(calls, opts.ok) });
   const req = await newRequest(ctx, { title: "一覧画面に絞り込みを足す", status: "draft", body: `- 絞り込み欄\n- 結果の表\n\n${"一覧画面の上に、状態で絞り込む欄を置く。".repeat(4)}` });
   const run = (await service.wait(req.id, (await service.start(req.id)).id))!;
   const runDir = ctx.ws.preflight.runDir(req.id, run.id);
@@ -140,6 +143,27 @@ describe("画面イメージの描き直し", () => {
     const { tasks } = await service.materialize(req.id, run.id, "human:a");
     expect(tasks.some((t) => t.title === "直した題")).toBe(true);
     expect((await service.rerenderState(req.id, (await service.get(req.id, run.id))!)).ok).toBe(false);
+  });
+
+  it("描画のコンテナを起こせない理由を、このマシンとホストのパスを伏せて残す（手で書いた対応でも、自動で求めた対応でも）", async () => {
+    const dir = tempDir();
+    const docker = join(dir, "docker");
+    await writeFile(docker, `#!/bin/sh\nFAKE_DOCKER_MODE=fail,rmfail exec "${process.execPath}" "${fileURLToPath(new URL("./fixtures/fake-render-docker.mjs", import.meta.url))}" "$@"\n`, { mode: 0o755 });
+    for (const how of ["manual", "auto"]) {
+      const { service, req, runDir } = await setup([failed("U1")], {
+        pathMap: how === "manual" ? [["/", "/HOST/"]] : [],
+        render: (jobs, work, out, o) => renderHtml(jobs, work, out, { ...o, docker, ...(how === "auto" ? { hostProbe: devcontainer({ [dirname(work)]: `/HOST${dirname(work)}` }) } : {}) }),
+      });
+      const { run } = await service.rerenderUi(req.id, undefined);
+      const saved = [await readFile(join(runDir, "run.json"), "utf8"), await readFile(join(runDir, "ui", "index.json"), "utf8")];
+      expect(run.ui!.problems.join("\n")).toMatch(/原稿のフォルダをマウントできません（.*bind source path does not exist: <描画の原稿>/);
+      expect(saved[0]).toContain("を消せませんでした");
+      for (const text of saved) {
+        expect(text, how).toContain("bind source path does not exist");
+        expect(text, how).not.toContain("/HOST");
+        expect(text, how).not.toContain(runDir);
+      }
+    }
   });
 
   it("最新でない run・評価のファイルが読めない run は断り、何も変えない", async () => {

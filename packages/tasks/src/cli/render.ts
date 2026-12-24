@@ -37,6 +37,7 @@ export async function renderCommand(
     const [r] = await renderHtml([{ id: "page", html, width }], dirname(out), join(dirname(out), `.p3-render-out-${process.pid}`), {
       pathMap: settings.codex.pathMap,
       onProgress: progress,
+      onCleanup: progress,
     }).then(async (rs) => {
       // 一時の出力から、指定の名前に移す
       const tmp = join(dirname(out), `.p3-render-out-${process.pid}`);

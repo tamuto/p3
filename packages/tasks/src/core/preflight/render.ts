@@ -1,12 +1,12 @@
-import { spawn, execFile } from "node:child_process";
+import { execFile } from "node:child_process";
 import { dataFs } from "@infodb/p3-shared/node/fsutil.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { mapPath, pathMapHowTo } from "./diagnose.ts";
-import { DockerAbortError } from "./docker.ts";
+import { hidePaths, lastLine as errorLine, mapPath, pathMapHowTo, type PathMapping } from "./diagnose.ts";
+import { CONTAINER_LABEL, containerName, DOCKER_LIMITS, DockerAbortError, DockerCommandError, dockerExec, removeContainer, removeLog } from "./docker.ts";
 import { PATHS_CHECK, resolveHostPaths, unresolvedMessage, type HostPathProbe } from "./hostPaths.ts";
 
 const exec = promisify(execFile);
@@ -127,6 +127,8 @@ export interface RenderOptions {
   hostProbe?: HostPathProbe;
   signal?: AbortSignal;
   onProgress?: (text: string) => void;
+  /** 片付け（コンテナ・一時のフォルダ）で残したものを知らせる */
+  onCleanup?: (text: string) => void;
 }
 
 /** Docker が使えるか（使えなければ RenderError） */
@@ -156,8 +158,13 @@ export async function ensureRenderImage(opts: RenderOptions & { force?: boolean 
   }
   opts.onProgress?.(`描画のイメージ ${image} を作ります（初回は数分かかります）`);
   // ビルドのコンテキストは docker の CLI が送るので、パスの対応は要らない
-  const out = await runProcess(docker, ["build", ...(opts.force ? ["--pull", "--no-cache"] : []), "-t", image, RENDER_IMAGE_DIR], { timeoutMs: 20 * 60_000, signal: opts.signal });
-  if (out.code !== 0) throw new RenderError(`描画のイメージを作れません: ${lastLine(out.stderr)}`, "image");
+  try {
+    await dockerExec(docker, ["build", ...(opts.force ? ["--pull", "--no-cache"] : []), "-t", image, RENDER_IMAGE_DIR], { stage: "描画のイメージのビルド", timeoutMs: 20 * 60_000, signal: opts.signal });
+  } catch (e) {
+    if (e instanceof DockerAbortError && e.reason === "aborted") throw new RenderError("描画を取り消しました", "cancel");
+    const reason = e instanceof DockerCommandError ? lastLine(e.stderr) : (e as Error).message;
+    throw new RenderError(`描画のイメージを作れません: ${hidePaths(reason, [mapping("イメージの資材", RENDER_IMAGE_DIR)])}`, "image");
+  }
   return { image, built: true };
 }
 
@@ -191,6 +198,8 @@ export function renderArgs(p: { image: string; name: string; hostIn: string; hos
     "--rm",
     "--name",
     p.name,
+    "--label",
+    `${CONTAINER_LABEL}=render`,
     "--network",
     "none",
     "--read-only",
@@ -222,7 +231,8 @@ export function renderArgs(p: { image: string; name: string; hostIn: string; hos
 
 /**
  * 原稿を PNG にする。workDir（このマシンのパス。Docker デーモンから見えるところ）の下に一時のフォルダを作り、
- * 終わったら（失敗・時間切れ・取消でも）コンテナを止めて消す。できた PNG は outDir に <id>.png で置く。
+ * 終わったら（失敗・時間切れ・取消でも）コンテナを止めて消す。消せなかったものは onCleanup で知らせ、描画の結果・エラーは変えない。
+ * エラーの文は共有の記録（run.json・ui/index.json）に残るので、このマシン・ホストのパスは名前に置き換える。できた PNG は outDir に <id>.png で置く。
  * 原稿に問題があるものは描画せずに結果に理由を返す
  */
 export async function renderHtml(jobs: RenderJob[], workDir: string, outDir: string, opts: RenderOptions = {}): Promise<RenderResult[]> {
@@ -242,7 +252,10 @@ export async function renderHtml(jobs: RenderJob[], workDir: string, outDir: str
   if (ok.length) {
     const { image } = await ensureRenderImage({ ...opts, docker });
     const tmp = join(workDir, `.render-${randomBytes(4).toString("hex")}`);
-    const name = `p3-render-${randomBytes(4).toString("hex")}`;
+    const name = containerName("render");
+    // 伏せるパス: 作業先と、手で書いた対応の両側（実際にマウントする in / out は、決まったところで足す）
+    const known = [mapping("作業先", workDir), mapping("出力先", outDir), ...(opts.pathMap ?? []).map(([local, host]) => mapping("codex.pathMap の対応", local, host))];
+    let started = false;
     try {
       await dataFs.mkdir(join(tmp, "in"), { recursive: true });
       await dataFs.mkdir(join(tmp, "out"), { recursive: true });
@@ -266,14 +279,22 @@ export async function renderHtml(jobs: RenderJob[], workDir: string, outDir: str
         throw new RenderError(unresolvedMessage("描画", items), "paths");
       }
       const [hostIn, hostOut] = paths.paths.map((p) => (p.ok ? p.host : ""));
+      known.push(mapping("描画の原稿", join(tmp, "in"), hostIn), mapping("描画の出力", join(tmp, "out"), hostOut));
+      // 自動で求めたホスト側の作業先（in の2つ上。ルートなら伏せない）
+      known.push(mapping("作業先", workDir, dirname(dirname(hostIn))));
       const args = renderArgs({ image, name, hostIn, hostOut });
       opts.onProgress?.(`${ok.length} 枚を描画します`);
       const timeoutMs = RENDER_LIMITS.baseTimeoutMs + ok.length * RENDER_LIMITS.perPageTimeoutMs;
-      const out = await runProcess(docker, args, { timeoutMs, signal: opts.signal, onStop: () => exec(docker, ["kill", name]).catch(() => {}) });
-      if (out.stopped === "cancel") throw new RenderError("描画を取り消しました", "cancel");
-      if (out.stopped === "timeout") throw new RenderError(`描画が ${Math.round(timeoutMs / 1000)} 秒で終わりませんでした`, "timeout");
-      if (out.code !== 0) throw new RenderError(diagnoseRender(out.stderr, opts.pathMap ?? [], workDir), "run");
-      const reported = parseReport(out.stdout);
+      started = true;
+      const { stdout } = await dockerExec(docker, args, { stage: "描画", timeoutMs, signal: opts.signal }).catch(async (e: unknown) => {
+        if (e instanceof DockerCommandError) throw new RenderError(diagnoseRender(hidePaths(e.stderr, known), opts.pathMap ?? [], workDir), "run");
+        if (!(e instanceof DockerAbortError)) throw e;
+        // CLI を止めてもコンテナは動き続けることがある。止める指示が返らなくても、期限が来たら削除（finally）へ進む
+        await dockerExec(docker, ["kill", name], { stage: `コンテナ ${name} の停止`, timeoutMs: DOCKER_LIMITS.killMs }).catch(() => undefined);
+        if (e.reason === "aborted") throw new RenderError("描画を取り消しました", "cancel");
+        throw new RenderError(`描画が ${Math.round(timeoutMs / 1000)} 秒で終わりませんでした`, "timeout");
+      });
+      const reported = parseReport(hidePaths(stdout, known));
       await dataFs.mkdir(outDir, { recursive: true });
       for (const j of ok) {
         const r = reported.find((x) => x.id === j.id);
@@ -285,8 +306,14 @@ export async function renderHtml(jobs: RenderJob[], workDir: string, outDir: str
         await dataFs.copyFile(join(tmp, "out", `${j.id}.png`), file);
         results.set(j.id, { id: j.id, ok: true, file, clipped: !!r.clipped, blocked: r.blocked ?? [] });
       }
+    } catch (e) {
+      if (e instanceof RenderError) throw e;
+      throw new RenderError(`描画できません: ${hidePaths((e as Error).message, known)}`, "run");
     } finally {
-      await dataFs.rm(tmp, { recursive: true, force: true });
+      // 起動を試みたコンテナだけを、名前で消す（正常に終わったときは --rm の削除と重なるので、消せたことは知らせない）
+      const removed = started ? await removeContainer(docker, name) : undefined;
+      if (removed?.state === "failed") opts.onCleanup?.(hidePaths(removeLog(name, removed)!, known));
+      await dataFs.rm(tmp, { recursive: true, force: true }).catch((e: Error) => opts.onCleanup?.(`描画の一時フォルダを消せませんでした: ${hidePaths(e.message, known)}`));
     }
   }
   return jobs.map((j) => results.get(j.id)!);
@@ -302,7 +329,13 @@ function parseReport(stdout: string): { id: string; ok: boolean; error?: string;
   }
 }
 
-const lastLine = (s: string) => s.trim().split("\n").filter(Boolean).pop() ?? "（出力なし）";
+const lastLine = (s: string) => errorLine(s) ?? "（出力なし）";
+
+/** 伏せるパス（hidePaths に渡す形。末尾の / は除く） */
+function mapping(label: string, local: string, host = local): PathMapping {
+  const trim = (p: string) => p.replace(/(?<=.)\/+$/, "");
+  return { label, local: trim(local), host: trim(host), container: "" };
+}
 
 /** docker run の失敗の説明（よくある原因には次にすることを添える） */
 export function diagnoseRender(stderr: string, pathMap: readonly [string, string][], workDir?: string): string {
@@ -318,42 +351,3 @@ export function diagnoseRender(stderr: string, pathMap: readonly [string, string
   if (/Unable to find image|pull access denied/i.test(stderr)) return `描画のイメージがありません（${last}）。p3 render --update で作り直してください`;
   return `描画に失敗しました: ${last}`;
 }
-
-interface ProcessResult {
-  code: number | null;
-  stdout: string;
-  stderr: string;
-  stopped?: "timeout" | "cancel";
-}
-
-/** 子プロセスを動かす。時間切れ・取消のときは onStop（コンテナを止める）を呼んでからプロセスを終わらせる */
-function runProcess(cmd: string, args: string[], o: { timeoutMs: number; signal?: AbortSignal; onStop?: () => Promise<unknown> }): Promise<ProcessResult> {
-  return new Promise((resolve) => {
-    let stdout = "";
-    let stderr = "";
-    let stopped: ProcessResult["stopped"];
-    const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
-    child.stdout.on("data", (d) => (stdout = (stdout + d).slice(-1_000_000)));
-    child.stderr.on("data", (d) => (stderr = (stderr + d).slice(-100_000)));
-    const stop = (why: NonNullable<ProcessResult["stopped"]>) => {
-      if (stopped) return;
-      stopped = why;
-      void (o.onStop?.() ?? Promise.resolve()).finally(() => child.kill("SIGKILL"));
-    };
-    const timer = setTimeout(() => stop("timeout"), o.timeoutMs);
-    const onAbort = () => stop("cancel");
-    if (o.signal?.aborted) onAbort();
-    o.signal?.addEventListener("abort", onAbort, { once: true });
-    const done = (code: number | null) => {
-      clearTimeout(timer);
-      o.signal?.removeEventListener("abort", onAbort);
-      resolve({ code, stdout, stderr, stopped });
-    };
-    child.on("error", (e) => {
-      stderr += String(e.message);
-      done(-1);
-    });
-    child.on("close", done);
-  });
-}
-
