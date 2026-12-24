@@ -109,7 +109,8 @@ describe("p3 serve の案内", () => {
     expect(denied.err).toContain("--port");
     for (const r of [used, denied]) {
       expect(r.err).not.toMatch(/^\s+at /m);
-      expect(r.err.trim().split("\n")).toHaveLength(1);
+      // 画面をまだビルドしていないと、そのフォルダが無い知らせが別に出る（pnpm check は単体テストの後にビルドする）
+      expect(r.err.trim().split("\n").filter((l) => !l.startsWith("serveStatic: "))).toHaveLength(1);
       expect(r.out).not.toContain("listen ");
     }
   });
