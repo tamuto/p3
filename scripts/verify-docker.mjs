@@ -22,6 +22,8 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mapHostPath } from "./hostPathMap.mjs";
+import { createSteps } from "./verifySteps.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const args = process.argv.slice(2);
@@ -32,24 +34,9 @@ const option = (name) => {
 };
 
 const image = option("image") ?? "infodb-p3:verify";
-const base = option("work") ? resolve(option("work")) : tmpdir();
-mkdirSync(base, { recursive: true });
-const work = mkdtempSync(join(base, "p3-verify-docker-"));
 const tag = `p3-verify-${process.pid}`;
 const containers = [];
-const results = [];
-const step = async (name, f) => {
-  process.stderr.write(`… ${name}\n`);
-  try {
-    const detail = await f();
-    results.push({ name, ok: true, detail });
-    process.stderr.write(`✓ ${name}${detail ? `  ${detail}` : ""}\n`);
-  } catch (e) {
-    results.push({ name, ok: false, detail: e.message });
-    process.stderr.write(`✗ ${name}\n  ${e.message.split("\n").join("\n  ")}\n`);
-    throw e;
-  }
-};
+const { results, step, fail, ok } = createSteps();
 const check = (cond, message) => {
   if (!cond) throw new Error(message);
 };
@@ -57,22 +44,17 @@ const sh = (cmd, argv, opts = {}) => execFileSync(cmd, argv, { encoding: "utf8",
 const docker = (...argv) => sh("docker", argv).trim();
 
 /** このマシンのパス → Docker のホストのパス（P3_CODEX_PATH_MAP の a=b,c=d。無ければそのまま） */
-const hostPath = (p) => {
-  for (const pair of (process.env.P3_CODEX_PATH_MAP ?? "").split(",").map((x) => x.trim()).filter(Boolean)) {
-    const [from, to] = pair.split("=");
-    if (p === from || p.startsWith(`${from}/`)) return to + p.slice(from.length);
-  }
-  return p;
-};
+const hostPath = (p) => mapHostPath(p, process.env.P3_CODEX_PATH_MAP) ?? p;
 
 // 個人設定とプロジェクト（このマシンの p3 で作る。パスはコンテナの中でも同じ）
-const config = join(work, "config");
-const localEnv = {
+let work = "";
+let config = "";
+const localEnv = () => ({
   ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("P3_") && !k.startsWith("npm_"))),
   XDG_CONFIG_HOME: config,
   P3_ACTOR: "human:verify",
-};
-const p3 = (cwd, ...argv) => sh(process.execPath, [join(ROOT, "packages", "p3", "bin", "p3.mjs"), ...argv], { cwd, env: localEnv });
+});
+const p3 = (cwd, ...argv) => sh(process.execPath, [join(ROOT, "packages", "p3", "bin", "p3.mjs"), ...argv], { cwd, env: localEnv() });
 const repoOf = (n) => join(work, n);
 const dataOf = (n) => join(repoOf(n), ".p3");
 
@@ -106,13 +88,14 @@ const waitReady = async (path = "/mode") => {
   throw new Error(`30 秒で起動しませんでした:\n${docker("logs", "--tail", "30", containers.at(-1))}`);
 };
 /** --network-of auto: このマシンが動いているコンテナ（mountinfo の /docker/containers/<id>） */
-const networkOf = (() => {
+const resolveNetwork = () => {
   const v = option("network-of");
   if (v !== "auto") return v;
   const id = /\/docker\/containers\/([0-9a-f]{64})/.exec(readFileSync("/proc/self/mountinfo", "utf8"))?.[1];
   if (!id) throw new Error("--network-of auto: このマシンはコンテナの中ではないようです（--network-of を外すか、コンテナを指定してください）");
   return id;
-})();
+};
+let networkOf;
 const run = (name, extra = [], cmd = []) => {
   containers.push(name);
   const net = networkOf ? ["--network", `container:${networkOf}`, "-e", `P3_PORT=${port}`] : ["-p", `127.0.0.1:${port}:4310`];
@@ -122,6 +105,12 @@ const run = (name, extra = [], cmd = []) => {
 };
 
 try {
+  const base = option("work") ? resolve(option("work")) : tmpdir();
+  mkdirSync(base, { recursive: true });
+  work = mkdtempSync(join(base, "p3-verify-docker-"));
+  config = join(work, "config");
+  networkOf = resolveNetwork();
+
   if (!flag("no-build")) {
     await step(`docker build（${image}）`, () => {
       const version = JSON.parse(readFileSync(join(ROOT, "packages", "p3", "package.json"), "utf8")).version;
@@ -285,8 +274,8 @@ try {
     check(r.stderr.includes("--products は使えなくなりました") && r.stderr.includes("常に tasks と observer の両方を起動します"), `案内が出ていません: ${r.stderr}`);
     return "終了コード 1";
   });
-} catch {
-  // 失敗は step が記録した
+} catch (e) {
+  fail("段の外の準備（ポート・ネットワーク・フォルダ）", e);
 } finally {
   for (const c of containers) {
     try {
@@ -295,9 +284,12 @@ try {
       // 既に無い
     }
   }
-  if (!flag("keep")) rmSync(work, { recursive: true, force: true });
+  try {
+    if (work && !flag("keep")) rmSync(work, { recursive: true, force: true });
+  } catch (e) {
+    fail(`後片付け（${work}）`, e);
+  }
 }
 
-const ok = results.every((r) => r.ok);
-console.log(JSON.stringify({ ok, image, work: flag("keep") ? work : undefined, results, notVerified: ["本物の Codex（Docker のソケット・pathMap・ChatGPT の接続）での Preflight・画面資料の描画・要約の生成"] }, null, 2));
-process.exit(ok ? 0 : 1);
+console.log(JSON.stringify({ ok: ok(), image, work: flag("keep") && work ? work : undefined, results, notVerified: ["本物の Codex（Docker のソケット・pathMap・ChatGPT の接続）での Preflight・画面資料の描画・要約の生成"] }, null, 2));
+process.exit(ok() ? 0 : 1);
