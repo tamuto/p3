@@ -59,7 +59,7 @@ export async function makeUiEnv(project = "uitest"): Promise<UiEnv> {
   return { root, home, repo, env, p3, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 
-/** 空いているポート（実行ごと。CLI はポート 0 を受け付けないので、ここで選んで渡す） */
+/** 空いているポート（実行ごと。CLI はポート 0 を受け付けないので、ここで選んで渡す）。乱数で選ぶと、使用中のポートや fetch が断るポートに当たる */
 export function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const srv = createServer();

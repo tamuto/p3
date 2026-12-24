@@ -16,6 +16,7 @@ import { GENERATION_HEADER, projectsRoutes } from "../packages/app/src/server/ap
 import { singleProjectApp, startServer } from "../packages/app/src/server/server.ts";
 import type { ServerEvent } from "../packages/tasks/src/shared/types.ts";
 import { makeRepo, newRequest, newTask, openTestProject, tempDir, writeTestProject } from "./helpers.ts";
+import { freePort } from "./ui/env.ts";
 
 /** 外から開け閉めできる Preflight のエンジン（開くまで待つ。取り消せる） */
 class GateEngine implements PreflightEngine {
@@ -422,22 +423,41 @@ describe("本物の待ち受け（--all-projects）", () => {
     await writeTestProject(dataDir, { repos: [] });
     const prev = process.env.XDG_CONFIG_HOME;
     process.env.XDG_CONFIG_HOME = join(root, "cfg");
+    let server: Awaited<ReturnType<typeof startServer>> | undefined;
     await mkdir(join(root, "cfg", "infodb-p3"), { recursive: true });
     await writeFile(join(root, "cfg", "infodb-p3", "config.yaml"), `projects:\n  alpha:\n    dir: ${dataDir}\n`);
     try {
-      const port = 4300 + Math.floor(Math.random() * 500);
-      const server = await startServer({ allProjects: true, port, host: "127.0.0.1", settings: resolveMachineSettings({ settings: {} }, {}) });
+      const port = await freePort();
+      server = await startServer({ allProjects: true, port, host: "127.0.0.1", settings: resolveMachineSettings({ settings: {} }, {}) });
       const base = `http://127.0.0.1:${port}/api`;
       const top = await (await fetch(`${base}/chatgpt`)).json();
       expect(top).toMatchObject({ connected: false, engine: null });
       const inProject = await (await fetch(`${base}/projects/alpha/chatgpt`)).json();
       expect(inProject.engine).toMatchObject({ name: "codex" });
       expect(await server.close({ timeoutMs: 1000 })).toEqual({ pending: 0 });
+      server = undefined;
       await expect(fetch(`${base}/mode`)).rejects.toThrow("fetch failed");
     } finally {
+      await server?.close({ timeoutMs: 1000 });
       process.env.XDG_CONFIG_HOME = prev;
     }
   });
+});
+
+it("空きポートを取って起こせば、複数のサーバを同時に動かしてもそれぞれに繋がり、止めた後に待ち受けが残らない", async () => {
+  const servers: { port: number; server: Awaited<ReturnType<typeof startServer>> }[] = [];
+  const status = (port: number) => fetch(`http://127.0.0.1:${port}/api/requests`).then((r) => r.status);
+  try {
+    for (let i = 0; i < 4; i++) {
+      const { dataDir } = await makeRepo();
+      const port = await freePort();
+      servers.push({ port, server: await startServer({ dataDir, port, host: "127.0.0.1", settings: resolveMachineSettings({ settings: {} }, {}) }) });
+    }
+    expect(await Promise.all(servers.map((s) => status(s.port)))).toEqual(servers.map(() => 200));
+  } finally {
+    await Promise.all(servers.map((s) => s.server.close({ timeoutMs: 1000 })));
+  }
+  for (const s of servers) await expect(status(s.port)).rejects.toThrow("fetch failed");
 });
 
 describe("p3 serve --all-projects の引数", () => {
