@@ -61,6 +61,9 @@ const failing = (name: PreflightEngine["name"], message: string): PreflightEngin
   run: async () => Promise.reject(new Error(message)),
 });
 
+/** 前の run の終わりを、まだ記録できない（recordUnrecorded） */
+class UnrecordedError extends Error {}
+
 /** 同じ要望の Preflight が実行中（エンジンを使えないのとは別） */
 export class PreflightBusyError extends Error {}
 
@@ -110,6 +113,15 @@ export { RerenderBusyError };
 
 export class PreflightService {
   private active = new Map<string, { run: PreflightRun; abort: AbortController; done: Promise<void> }>();
+
+  /** 始めている途中（run を登録する前）の要望。最初の待ちより前に取り、登録し終えるか失敗したら外す（同じ要望を二重に始めない） */
+  private starting = new Set<string>();
+
+  /**
+   * 実行は終わったが、終わりを記録できなかった run（ID → 要望と理由）。このプロセスは生きているので、プロセスの判定では回復できない。
+   * 次の開始・中断・回復のときに記録し直し、できたら外す（recoverRequest）
+   */
+  private unrecorded = new Map<string, { requestId: string; reason: string }>();
 
   /** 最後に分かった既定のエンジン */
   private lastDefault: PreflightEngine["name"];
@@ -194,6 +206,21 @@ export class PreflightService {
 
   async start(requestId: string, opts: { engine?: PreflightEngine["name"]; actor?: string } = {}): Promise<PreflightRun> {
     this.requireId(requestId);
+    return this.reserving(requestId, () => this.startReserved(requestId, opts));
+  }
+
+  /** 要望ごとに1つだけ始める。ほかの start / prepare が始めている途中なら、待たずに PreflightBusyError */
+  private async reserving<T>(requestId: string, begin: () => Promise<T>): Promise<T> {
+    if (this.starting.has(requestId)) throw new PreflightBusyError(`${requestId} の preflight を始めているところです`);
+    this.starting.add(requestId);
+    try {
+      return await begin();
+    } finally {
+      this.starting.delete(requestId);
+    }
+  }
+
+  private async startReserved(requestId: string, opts: { engine?: PreflightEngine["name"]; actor?: string }): Promise<PreflightRun> {
     const fixed = await this.fix(requestId);
     // 既定のエンジンは始めるたびに個人設定から決める。読めなければ、この run を設定のエラーとして失敗にする
     // （古い設定や Mock に落とさない。serve とほかの操作は続ける）
@@ -237,6 +264,10 @@ export class PreflightService {
    */
   async prepare(requestId: string, opts: { actor?: string } = {}): Promise<LocalPrepared<PreflightRun>> {
     this.requireId(requestId);
+    return this.reserving(requestId, () => this.prepareReserved(requestId, opts));
+  }
+
+  private async prepareReserved(requestId: string, opts: { actor?: string }): Promise<LocalPrepared<PreflightRun>> {
     const opened = await this.open(await this.fix(requestId), "local", opts.actor);
     const { run, runDir } = opened;
     run.local = { before: opened.before };
@@ -290,6 +321,7 @@ export class PreflightService {
    * run を中断する（p3 preflight --cancel --run・画面の「中止」）。最新でなくてもよい。成果物・ログ・履歴は消さない。
    *   - local: 評価を待つのをやめる（cancelLocal）
    *   - このプロセスで実行中: 止めて、終わるまで少し待つ
+   *   - 終わりを記録できなかった run: 記録し直す。まだ記録できなければ、理由を付けて断る
    *   - 実行していたプロセスが終わっていると確かめられる: その場で中断にする（T001 の回復と同じ）
    *   - ほかのプロセスで動いている: 中断を頼む（cancel-request.json。そのプロセスが見て止める）。止まるまで少し待ち、
    *     止まらなければ requested（中断を頼んだ。まだ running）。acknowledgeStopped は断る（動いているので）
@@ -304,6 +336,8 @@ export class PreflightService {
   ): Promise<{ state: "cancelled" | "requested" | "already"; run: PreflightRun; message: string; acknowledgeable?: boolean }> {
     if (!/^PF-[\w-]+$/.test(runId)) throw new NotFoundError(`run の ID の形ではありません: ${runId}`);
     this.ws.requests.require(requestId);
+    const recorded = await this.recordAgain(requestId, runId);
+    if (recorded) return recorded;
     const found = await this.ws.preflight.get(requestId, runId);
     if (!found) throw new NotFoundError(`${requestId} に ${runId} はありません`);
     if (found.engine === "local") {
@@ -329,6 +363,8 @@ export class PreflightService {
       if (opts.acknowledgeStopped) throw new CancelRefusedError("alive", `${runId} はこの serve で実行中です（--acknowledge-stopped は使えません。そのまま中止できます）`);
       mine.abort.abort();
       await Promise.race([mine.done, new Promise((r) => setTimeout(r, waitMs))]);
+      const again = await this.recordAgain(requestId, runId);
+      if (again) return again;
       const now = await settled();
       return now ? { state: "cancelled", run: now, message: `${runId} を中止しました` } : { state: "requested", run: (await this.ws.preflight.get(requestId, runId)) ?? found, message: `${runId} を止めています（まだ終わっていません）` };
     }
@@ -372,6 +408,23 @@ export class PreflightService {
     };
   }
 
+  /**
+   * 中断を頼まれた run が、終わりを記録できなかった run なら記録し直す。running だったものを失敗にしたら、その結果を返す。
+   * 対象でない・要望の状態だけを直した（run は前から終わっている）なら undefined（呼び出し元が今の記録から決める）
+   */
+  private async recordAgain(requestId: string, runId: string) {
+    if (this.unrecorded.get(runId)?.requestId !== requestId) return undefined;
+    let done: string[];
+    try {
+      await this.ws.requests.reload(requestId);
+      done = await this.recoverRequest(requestId);
+    } catch (e) {
+      throw new CancelRefusedError("unrecorded", (e as Error).message);
+    }
+    const run = done.includes(runId) ? await this.ws.preflight.get(requestId, runId) : undefined;
+    return run && { state: "cancelled" as const, run, message: `${runId} を失敗として記録しました（${run.error}）` };
+  }
+
   /** 手元のエージェントの評価を待つ run をやめる（取り込まない。成果物のファイルは残す）。取り消し済みなら何もしない */
   async cancelLocal(requestId: string, runId: string): Promise<{ run: PreflightRun; already: boolean }> {
     this.requireId(requestId);
@@ -413,7 +466,12 @@ export class PreflightService {
    */
   private async busy(requestId: string): Promise<string | undefined> {
     if ([...this.active.values()].some((a) => a.run.requestId === requestId)) return `${requestId} の preflight は実行中です`;
-    await this.recoverRequest(requestId);
+    try {
+      await this.recoverRequest(requestId);
+    } catch (e) {
+      if (e instanceof UnrecordedError) return e.message;
+      throw e;
+    }
     const last = this.ws.requests.get(requestId)?.lastPreflight;
     if (!last) return undefined;
     const run = await this.ws.preflight.get(requestId, last);
@@ -431,10 +489,11 @@ export class PreflightService {
 
   /**
    * 実行していたプロセスが終わっていると確かめられる、running のまま残った run（codex / mock。最新でなくても）を中断（failed）にする。
-   * 手元のエージェントの run（local）・このプロセスで実行中の run・確かめられない run は変えない。中断にした run の ID
+   * 手元のエージェントの run（local）・このプロセスで実行中の run・確かめられない run は変えない。中断にした run の ID。
+   * 先に、このプロセスで終わりを記録できなかった run を記録し直す（まだできなければ UnrecordedError）
    */
   private async recoverRequest(requestId: string): Promise<string[]> {
-    const done: string[] = [];
+    const done = await this.recordUnrecorded(requestId);
     for (const run of await this.ws.preflight.list(requestId)) {
       if (run.status !== "running" || run.engine === "local" || this.active.has(run.id)) continue;
       const owner = ownerState(run.owner, this.probe);
@@ -446,6 +505,36 @@ export class PreflightService {
       this.log(run, { kind: "error", text: run.error });
       await this.finalize(run, run.before);
       done.push(run.id);
+    }
+    return done;
+  }
+
+  /**
+   * 終わりを記録できなかった run（unrecorded）を記録し直す。running のままなら失敗にし、run の記録は済んでいれば、その結果に沿って
+   * 要望の状態だけを直す（確定した結果は変えない）。失敗にした run の ID。まだ記録できなければ、対象を残して UnrecordedError
+   */
+  private async recordUnrecorded(requestId: string): Promise<string[]> {
+    const done: string[] = [];
+    for (const [runId, u] of this.unrecorded) {
+      if (u.requestId !== requestId) continue;
+      try {
+        const run = await this.ws.preflight.get(requestId, runId);
+        if (!run && existsSync(this.ws.preflight.runDir(requestId, runId))) throw new Error("run.json を読めません");
+        if (run?.status === "running") {
+          run.status = "failed";
+          run.error = `評価の結果を記録できませんでした（${u.reason}）`;
+          run.ui = withCurrent({ status: "missing", reason: "評価の結果を記録できなかったので、画面資料を取り込んでいません", targets: [], items: [], problems: [] }, run);
+          this.log(run, { kind: "error", text: run.error });
+          await this.finalize(run, run.before);
+          done.push(runId);
+        } else if (run) {
+          await this.settleRequest(run, run.before);
+          this.ws.emit({ type: "changed", kind: "request", request: requestId });
+        }
+        this.unrecorded.delete(runId);
+      } catch (e) {
+        throw new UnrecordedError(`${requestId} の preflight ${runId} の終わりをまだ記録できません: ${redact((e as Error).message)}。原因を除いてから、もう一度実行してください`);
+      }
     }
     return done;
   }
@@ -465,7 +554,7 @@ export class PreflightService {
         // 先に、候補（running の codex / mock で、終わっていると確かめられる）があるかだけを見る
         const runs = await this.ws.preflight.list(req.id);
         const candidates = runs.filter((r) => r.status === "running" && r.engine !== "local" && !this.active.has(r.id) && ownerState(r.owner, this.probe).state === "dead");
-        if (!candidates.length) continue;
+        if (!candidates.length && ![...this.unrecorded.values()].some((u) => u.requestId === req.id)) continue;
         await this.ws.requests.reload(req.id);
         recovered.push(...(await this.recoverRequest(req.id)).map((id) => `${req.id}/${id}`));
       } catch (e) {
@@ -474,7 +563,7 @@ export class PreflightService {
         log(m);
       }
     }
-    for (const r of recovered) log(`[preflight] ${this.ws.dataDir}: 実行していたプロセスが終わっていた run を中断にしました: ${r}`);
+    for (const r of recovered) log(`[preflight] ${this.ws.dataDir}: 終わりが記録されずに残っていた run を中断にしました: ${r}`);
     return { recovered, errors };
   }
 
@@ -692,19 +781,21 @@ export class PreflightService {
     }
   }
 
-  /** 実行の終わり（execute）。終わった状態を上書きしない */
+  /**
+   * 実行の終わり（execute）。終わった状態を上書きしない。記録できなくても例外にせず（受け取る人がいないので serve ごと落ちる）、
+   * 実行中の一覧から外して、次の開始・中断・回復で記録し直せるように覚えておく
+   */
   private async finish(run: PreflightRun, before: Request["status"] | undefined) {
     try {
       await this.finalize(run, before);
     } catch (e) {
       if (!this.active.has(run.id)) return; // 終えた後に失敗した
-      // 実行中に別の p3 がデータの形を上げた: 結果を書かずに残す（新しい p3 が回復する。serve は止めない）
-      if (e instanceof DataFormatNewerError) {
-        this.active.delete(run.id);
-        console.error(`[preflight] ${run.requestId}/${run.id}: 結果を記録できません: ${e.message}`);
-        return;
-      }
-      throw e;
+      // 別の p3 がデータの形を上げたときも同じ（書き込みは dataFs が断るので、新しい p3 が回復する）
+      const reason = redact((e as Error).message);
+      this.unrecorded.set(run.id, { requestId: run.requestId, reason });
+      this.active.delete(run.id);
+      console.error(`[preflight] ${run.requestId}/${run.id}: 結果を記録できません: ${reason}`);
+      this.ws.emit({ type: "changed", kind: "preflight", request: run.requestId });
     }
   }
 
@@ -747,6 +838,15 @@ export class PreflightService {
     }
     run.finishedAt = nowIso();
     await this.ws.preflight.save(run);
+    await this.settleRequest(run, before);
+    // 保存が終わってから実行中の一覧から外す（先に外すと wait() が保存前のファイルを読む）
+    this.active.delete(run.id);
+    this.ws.emit({ type: "preflight-status", runId: run.id, status: run.status });
+    this.ws.emit({ type: "changed", kind: "request", request: run.requestId });
+  }
+
+  /** 終わった run に合わせて、評価中にした要望のステータスを動かす（最新の run で、まだ評価中のときだけ） */
+  private async settleRequest(run: PreflightRun, before: Request["status"] | undefined) {
     // 評価中にした要望だけ、終わったら評価済み（失敗なら元）へ戻す。実行中に人や AI が変えたステータス
     // （進行中に戻した・完了済にしたなど）や、評価中にしていない要望（進行中・対応済など）は上書きしない
     await this.ws.requests.reload(run.requestId).catch(() => undefined);
@@ -755,10 +855,6 @@ export class PreflightService {
     if (status && req?.lastPreflight === run.id && req.status === "preflight" && status !== "preflight") {
       await this.ws.requests.update(run.requestId, { status });
     }
-    // 保存が終わってから実行中の一覧から外す（先に外すと wait() が保存前のファイルを読む）
-    this.active.delete(run.id);
-    this.ws.emit({ type: "preflight-status", runId: run.id, status: run.status });
-    this.ws.emit({ type: "changed", kind: "request", request: run.requestId });
   }
 
   /**
@@ -1041,6 +1137,8 @@ export class PreflightService {
   liveness(run: PreflightRun): RunLiveness {
     if (run.engine === "local") return { state: "waiting" };
     if (this.active.has(run.id)) return { state: "alive" };
+    const u = this.unrecorded.get(run.id);
+    if (u) return { state: "dead", reason: `評価は終わりましたが、結果を記録できませんでした: ${u.reason}` };
     return ownerState(run.owner, this.probe);
   }
 
@@ -1322,7 +1420,7 @@ const CANCEL_WAIT_MS = 5_000;
 /** 中断できない（完了した run・動いている run への確認の操作など）。何も変えていない */
 export class CancelRefusedError extends Error {
   constructor(
-    readonly code: "completed" | "alive" | "not_needed",
+    readonly code: "completed" | "alive" | "not_needed" | "unrecorded",
     message: string,
   ) {
     super(message);
