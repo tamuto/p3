@@ -5,7 +5,7 @@ import { parse } from "yaml";
 const root = new URL("../", import.meta.url);
 const read = (name: string) => readFileSync(new URL(name, root), "utf8");
 
-/** workspace の manifest（ルートは開発用。配布するのは packages/p3 の @infodb/p3）。packages/ の下は全部（足したパッケージも漏らさない） */
+/** workspace の manifest（ルートは開発用。配布するのは packages/p3 から組み立てる @infodb/p3）。packages/ の下は全部（足したパッケージも漏らさない） */
 const PACKAGE_DIRS = readdirSync(new URL("packages/", root), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
 const MANIFESTS = ["package.json", ...PACKAGE_DIRS.map((d) => `packages/${d}/package.json`)];
 /** 同梱して公開しないパッケージ（入口のほか全部） */
@@ -40,8 +40,9 @@ describe("npm で配る中身（manifest）", () => {
   const pkg = JSON.parse(read("packages/p3/package.json"));
   const root = JSON.parse(read("package.json"));
 
-  it("公開できる manifest（スコープ付きの公開・Node の版・bin）。ルートと同梱するパッケージは公開しない", () => {
-    expect(pkg.private).toBeUndefined();
+  it("公開する manifest の元（スコープ付きの公開・Node の版・bin）。どのパッケージも、チェックアウトから直接は公開できない", () => {
+    // 公開するのは、scripts/build-cli.mjs が private などを外して組み立てたもの（test/pack.test.ts）
+    expect(pkg.private).toBe(true);
     expect(pkg.name).toBe("@infodb/p3");
     expect(pkg.publishConfig).toEqual({ access: "public" });
     expect(pkg.license).toBe("MIT");
