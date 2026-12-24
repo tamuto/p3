@@ -5,6 +5,8 @@
 export interface ObserverScope {
   apiBase: string;
   headers: Record<string, string>;
+  /** プロジェクトを跨ぐ serve か（登録が変わったと断られたときの見分けに使う） */
+  allProjects: boolean;
 }
 
 let scope: ObserverScope | undefined;

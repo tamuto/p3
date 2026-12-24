@@ -1,4 +1,5 @@
 import { Alert, Button, Field, inputCls } from "@infodb/p3-shared/web/ui.tsx";
+import { useUnsaved } from "@infodb/p3-shared/web/unsaved.ts";
 import { useState } from "react";
 import { directionOf, METRIC_AGGREGATE_LABEL, METRIC_AGGREGATES, METRIC_DIRECTION_LABEL, METRIC_DIRECTIONS, METRIC_TYPE_LABEL, METRIC_TYPES, type MetricAggregate, type MetricDirection, type MetricKey, type MetricType } from "../../shared/metric.ts";
 import { fieldErrors } from "../lib/api.ts";
@@ -29,9 +30,13 @@ const draftOf = (k?: MetricKey): Draft => ({
   direction: k ? directionOf(k) : "none",
 });
 
+const DRAFT_KEYS = Object.keys(draftOf()) as (keyof Draft)[];
+
 /** 項目キーの登録・変更の入力（検証は API。誤りは項目の下に出す）。current を渡すと変更（キーは変えられない） */
 export function KeyForm({ current, submitLabel, onSubmit, onCancel }: { current?: MetricKey; submitLabel: string; onSubmit: (input: Record<string, unknown>) => Promise<void>; onCancel?: () => void }) {
-  const [d, setD] = useState(() => draftOf(current));
+  const [base] = useState(() => draftOf(current));
+  const [d, setD] = useState(base);
+  useUnsaved(DRAFT_KEYS.some((k) => d[k] !== base[k]));
   const [error, setError] = useState<{ message: string; fields: Record<string, string> }>();
   const [busy, setBusy] = useState(false);
   const set = (patch: Partial<Draft>) => setD({ ...d, ...patch });

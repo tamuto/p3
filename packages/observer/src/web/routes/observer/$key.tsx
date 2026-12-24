@@ -1,4 +1,5 @@
 import { Heading, Alert, Badge, Button, Empty, Field, inputCls, Loading, linkCls, Section } from "@infodb/p3-shared/web/ui.tsx";
+import { useUnsaved } from "@infodb/p3-shared/web/unsaved.ts";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { directionOf, formatGuide, formatValue, METRIC_AGGREGATE_LABEL, METRIC_DIRECTION_LABEL, METRIC_TYPE_LABEL, parseValueText, type MetricKey, type MetricValue } from "../../../shared/metric.ts";
@@ -132,13 +133,17 @@ function KeyInfo({ k, count, onEdit, onDelete }: { k: MetricKey; count: number; 
 
 function AddValue({ k, milestone, onAdded }: { k: MetricKey; milestone?: string; onAdded: () => void }) {
   const empty = { value: "", at: "", target: "", milestone: milestone ?? "", note: "" };
-  const [d, setD] = useState(empty);
+  /** はじめの入力（見ていた版が入る）。ここから変わっていれば未保存 */
+  const [base, setBase] = useState(empty);
+  const [d, setD] = useState(base);
+  useUnsaved((Object.keys(base) as (keyof typeof base)[]).some((x) => d[x] !== base[x]));
   const [error, setError] = useState<{ message: string; fields: Record<string, string> }>();
   const [busy, setBusy] = useState(false);
   async function submit() {
     setBusy(true);
     try {
       await observerApi.addValue(k.key, { ...d, value: parseValueText(k.type, d.value) });
+      setBase(empty);
       setD(empty);
       setError(undefined);
       onAdded();

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fixObserverScope } from "../packages/observer/src/web/lib/scope.ts";
+import { ObserverApiError, observerApi } from "../packages/observer/src/web/lib/api.ts";
 import { hasUnsaved, PROJECT_CHANGED_EVENT, savesInFlight, savesSettled, sendTracked, trackSave, useUnsaved } from "../packages/shared/src/web/unsaved.ts";
 import * as api from "../packages/tasks/src/web/lib/api.ts";
 import * as tasks from "../packages/tasks/src/web/lib/unsaved.ts";
@@ -62,5 +64,50 @@ describe("tasks・observer・app で共有する未保存と保存待ち", () =>
     const r = await sendTracked("POST", Promise.resolve(res(status, { code })), all);
     expect(notified).toBe(n);
     expect(await r.json()).toEqual({ code });
+  });
+});
+
+describe("観測の API", () => {
+  fixObserverScope({ apiBase: "/api/projects/a/observer", headers: { "x-p3-project-generation": "g-1" }, allProjects: true });
+  const calls: { url: string; init: RequestInit; answer: ReturnType<typeof pending> }[] = [];
+  beforeEach(() => {
+    calls.length = 0;
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+      const answer = pending();
+      calls.push({ url, init, answer });
+      return answer.p;
+    });
+  });
+
+  it("項目の作成・変更・削除と、値の追加・削除を数え、読み取りは数えない。並行の失敗の後も全部決まれば 0", async () => {
+    const reads = [observerApi.keys(), observerApi.key("k")];
+    expect(savesInFlight()).toBe(0);
+    const changes = [observerApi.createKey({}), observerApi.updateKey("k", {}), observerApi.deleteKey("k", 1), observerApi.addValue("k", {}), observerApi.deleteValue("k", "v")];
+    const done = Promise.allSettled(changes);
+    expect(savesInFlight()).toBe(5);
+    calls[2].answer.ok(res(500, { error: "書けません" }));
+    calls[3].answer.ng(new Error("切れました"));
+    await Promise.allSettled(changes.slice(0, 2));
+    expect(savesInFlight()).toBe(3);
+    for (const c of calls) c.answer.ok(res(200));
+    await done;
+    await Promise.all(reads);
+    expect(savesInFlight()).toBe(0);
+  });
+
+  it("登録が変わったときだけ知らせ、状態・code・problems と登録世代のヘッダーは今までどおりで、送り直さない", async () => {
+    const problems = [{ path: "value", message: "数ではありません" }];
+    const conflict = observerApi.addValue("k", {}).catch((e: unknown) => e);
+    calls[0].answer.ok(res(409, { error: "版が違います", code: "rev_conflict", problems }));
+    const e = await conflict;
+    expect(e).toBeInstanceOf(ObserverApiError);
+    expect(e).toMatchObject({ message: "版が違います", status: 409, code: "rev_conflict", problems });
+    expect(notified).toBe(0);
+    const changed = observerApi.addValue("k", {}).catch((x: unknown) => x);
+    calls[1].answer.ok(res(409, { error: "登録が変わりました", code: "changed" }));
+    expect(await changed).toMatchObject({ status: 409, code: "changed" });
+    expect(notified).toBe(1);
+    expect(calls).toHaveLength(2);
+    expect(new Headers(calls[1].init.headers).get("x-p3-project-generation")).toBe("g-1");
   });
 });
