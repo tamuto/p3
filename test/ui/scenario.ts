@@ -132,6 +132,11 @@ async function describeFailure(name: string, stepName: string, e: unknown, page:
 const opts = { timeout: UI_TIMEOUT, interval: 100 };
 
 export const until = {
+  /**
+   * 画面の処理が途切れるまで。「未保存」の印は、入力や取消が画面に出たすぐ後に付く・外れる（画面からは見えない）ので、
+   * プロジェクトを切り替える前に待つ。描くものが無いとブラウザが呼ばないことがあるので、上限を付ける
+   */
+  idle: (page: Page) => page.evaluate(() => new Promise<void>((r) => requestIdleCallback(() => r(), { timeout: 500 }))),
   visible: (l: Locator, timeout = UI_TIMEOUT) => l.waitFor({ state: "visible", timeout }),
   async text(l: Locator, want: string | RegExp) {
     if (typeof want === "string") await expect.poll(() => l.innerText(), opts).toBe(want);

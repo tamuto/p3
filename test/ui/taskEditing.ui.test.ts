@@ -34,6 +34,7 @@ describe.skipIf(!inject("chromium").available)("タスク詳細の未保存の�
   /** 切り替えようとして、確かめが出たら残る */
   const staysOnSwitch = async () => {
     const dialog = s.page.getByRole("dialog", { name: "保存していない入力があります" });
+    await until.idle(s.page);
     await s.page.getByLabel("プロジェクト", { exact: true }).selectOption("second");
     await until.visible(dialog);
     await dialog.getByRole("button", { name: "このプロジェクトに残る" }).click();
@@ -72,6 +73,7 @@ describe.skipIf(!inject("chromium").available)("タスク詳細の未保存の�
       await drawer().getByRole("region", { name: "停止理由" }).getByRole("button", { name: "取消" }).click();
     });
     await step("全部解消", async () => {
+      await until.idle(page);
       await page.getByLabel("プロジェクト", { exact: true }).selectOption("second");
       await until.url(page, /\/projects\/second\/$/);
     });
@@ -87,6 +89,49 @@ describe.skipIf(!inject("chromium").available)("タスク詳細の未保存の�
       await until.value(drawer().getByLabel("題", { exact: true }), "二つ目");
       await until.enabled(drawer().getByRole("button", { name: "A2 の証拠を登録" }));
       expect(await drawer().getByLabel(/証拠（必須）/).count()).toBe(0);
+    });
+  });
+
+  it("作業先をすぐ保存しても本文の下書きは残って保存できる。外で変わっていれば、作業先の保存の後でも本文の保存は競合する", async () => {
+    const { step, env } = s;
+    const body = () => drawer().getByLabel("本文 (Markdown)");
+    const target = () => drawer().getByLabel("作業先（すぐ保存）");
+    /** 今と違う作業先を選び、保存が済むまで待つ */
+    const change = async () => {
+      const now = await target().inputValue();
+      const values = await target().locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+      await target().selectOption(values.find((v) => v !== now)!);
+      await expect.poll(async () => (await target().isEnabled()) && (await target().inputValue()) !== now, { timeout: 15_000 }).toBe(true);
+    };
+    await step("自分の保存だけ", async () => {
+      await open("T002");
+      await body().fill("自分の本文");
+      await change();
+      await until.value(body(), "自分の本文");
+      await drawer().getByRole("button", { name: "保存", exact: true }).click();
+      await until.count(drawer().getByRole("button", { name: "破棄" }), 0);
+      expect(await drawer().getByText(/^競合/).count()).toBe(0);
+    });
+    await step("外でも変わった", async () => {
+      await body().fill("書き直した本文");
+      await env.p3(["set", "T002", "--req", id, "title=外の題"]).catch(() => env.p3(["edit", "T002", "--req", id, "--title", "外の題"]));
+      await until.visible(drawer().getByText(/編集中に他で更新されました/));
+      await change();
+      await drawer().getByRole("button", { name: "保存", exact: true }).click();
+      await until.visible(drawer().getByText(/^競合: 他で更新されています/));
+      await until.value(body(), "書き直した本文");
+    });
+  });
+
+  it("外で消されたら知らせて保存を止め、入力は残る", async () => {
+    const { step, env } = s;
+    await step("アーカイブ", async () => {
+      await open("T003");
+      await drawer().getByLabel("本文 (Markdown)").fill("残す入力");
+      await env.p3(["archive", "T003", "--req", id]);
+      await until.visible(drawer().getByText(/このタスクは見つかりません（外で削除・アーカイブされました）/));
+      await until.disabled(drawer().getByRole("button", { name: "保存", exact: true }));
+      expect(await drawer().getByLabel("本文 (Markdown)").inputValue()).toBe("残す入力");
     });
   });
 });

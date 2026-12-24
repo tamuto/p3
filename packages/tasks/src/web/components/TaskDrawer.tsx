@@ -1,37 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Alert, Badge, Heading, Button, Empty, Field, Id, inputCls, Loading, PlainButton, Section } from "@infodb/p3-shared/web/ui.tsx";
 import { acceptanceStatus } from "../../features/requirements/shared/acceptance.ts";
 import { AcceptancePanel, metSummary, shortfallSummary } from "../../features/requirements/web/Acceptance.tsx";
 import { EvidenceFilesPanel } from "../../features/requirements/web/EvidenceFiles.tsx";
-import { TaskBlockPanel } from "./TaskBlock.tsx";
 import { normalizeTaskId } from "../../shared/refs.ts";
-import { relationRole, type RepoOutput, type Task, TASK_STATUSES, TASK_STATUS_LABEL, type TaskStatus } from "../../shared/types.ts";
+import { relationRole, TASK_STATUSES, TASK_STATUS_LABEL, type TaskStatus } from "../../shared/types.ts";
 import type { AppCtx } from "../lib/appCtx.ts";
-import { api, failureOf } from "../lib/api.ts";
-import { warningText } from "../lib/warnings.ts";
 import { fmtTime } from "../lib/format.ts";
 import type { RequestData } from "../lib/requestData.tsx";
 import { DrawerFrame } from "./DrawerFrame.tsx";
 import { DoneMark } from "./Marks.tsx";
 import { Outputs } from "./Outputs.tsx";
-import { Alert, Badge, Heading, Button, Empty, Field, IconButton, Id, inputCls, Loading, PlainButton, Section } from "@infodb/p3-shared/web/ui.tsx";
-import { NO_REPO, repoChoices, requestWorkstreams } from "../../shared/workTarget.ts";
-import { discardDraft, draftOf, editDraft, isDirty, savedDraft, shallowEqual, syncDraft, type Draft as DraftState } from "../lib/draft.ts";
-import { latestOnly, STALE } from "../lib/latest.ts";
-import { useUnsaved } from "../lib/unsaved.ts";
-
-type Fields = Pick<Task, "title" | "status" | "body"> & { labels: string; areas: string; outputs: string; record: string };
-
-const toDraft = (t: Task): Fields => ({
-  title: t.title,
-  status: t.status,
-  body: t.body,
-  labels: t.labels.join(", "),
-  areas: t.areas.join(", "),
-  outputs: t.outputs.join("\n"),
-  record: t.record ?? "",
-});
-
-const split = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
+import { RepoOutputsEditor } from "./task/RepoOutputsEditor.tsx";
+import { useTaskDetail } from "./task/useTaskDetail.ts";
+import { WorkTarget } from "./task/WorkTarget.tsx";
+import { TaskBlockPanel } from "./TaskBlock.tsx";
 
 /**
  * タスク詳細（要望の画面に重ねる）。id は要望の中の ID（T003。T3 / 3 も可）。
@@ -45,76 +27,7 @@ export function TaskDrawer({ ctx, data, id, onClose }: { ctx: AppCtx; data: Requ
 
 function TaskDetail({ ctx, data, id, onClose }: { ctx: AppCtx; data: RequestData; id: string; onClose: () => void }) {
   const rid = data.request.id;
-  const [task, setTask] = useState<Task>();
-  // 入力は下書きで持つ（取り直しても編集中は上書きしない。保存は編集を始めたときの rev で。lib/draft.ts）
-  const [draft, setDraft] = useState<DraftState<Fields>>();
-  /** 外で削除・アーカイブされた（入力は残し、保存しない） */
-  const [gone, setGone] = useState(false);
-  /** 保存などの操作の知らせ（取り直しでは消さない） */
-  const [msg, setMsg] = useState<string | null>(null);
-  /** 取得の失敗（取れたら消す） */
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const latest = useRef(latestOnly());
-  const dirty = !!draft && isDirty(draft, shallowEqual);
-  // 受け入れ基準・証拠の編集中（保存していない入力）
-  const [accDirty, setAccDirty] = useState(false);
-  const onAccDirty = useCallback((d: boolean) => setAccDirty(d), []);
-  // 停止の入力中（保存していない入力）
-  const [blockDirty, setBlockDirty] = useState(false);
-  const onBlockDirty = useCallback((d: boolean) => setBlockDirty(d), []);
-  useUnsaved(dirty || accDirty || blockDirty);
-
-  /**
-   * 取り直す。own: この画面での入力欄以外の操作（基準・作業先・成果物の保存）の後。入力欄の項目が編集を始めたときのままなら、自分で上げた rev に合わせる
-   */
-  const load = async (own = false) => {
-    try {
-      const r = await latest.current.run(() => api.task(id));
-      if (r === STALE) return;
-      setTask(r.task);
-      setGone(false);
-      setLoadError(null);
-      const server = toDraft(r.task);
-      setDraft((d) => {
-        if (!d) return draftOf(server, r.task.rev);
-        if (own && shallowEqual(d.base, server)) return { ...d, baseRev: r.task.rev, external: null };
-        return syncDraft(d, server, r.task.rev, shallowEqual);
-      });
-    } catch (e) {
-      if (failureOf(e) === "not_found") {
-        setGone(true);
-        setLoadError(null);
-      } else setLoadError((e as Error).message);
-    }
-  };
-  /** 入力欄以外の操作（基準・証拠・作業先・成果物・停止）を保存したあと。終わるまで、その操作は次を送らない */
-  const afterOwnSave = async () => {
-    data.reload();
-    await load(true);
-  };
-
-  // 開いたとき・外部更新（編集中なら上書きせず知らせる）
-  useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ctx.tick]);
-
-  // 関係の相手が通常のタスクに無ければ、アーカイブにあるかを確かめる（表示だけ。依存の完了扱い・着手の判断には使わない）
-  const missingTargets = (task?.relations ?? []).map((r) => r.target).filter((t) => !data.tasks.some((x) => x.id === t));
-  const missingKey = missingTargets.join(",");
-  const [archivedIds, setArchivedIds] = useState<Set<string> | null>(null);
-  useEffect(() => {
-    if (!missingKey) return setArchivedIds(null);
-    let live = true;
-    api.archivedTasks(rid).then(
-      (l) => live && setArchivedIds(new Set(l.tasks.map((t) => t.id))),
-      () => live && setArchivedIds(null),
-    );
-    return () => {
-      live = false;
-    };
-  }, [rid, missingKey, ctx.tick]);
+  const { task, draft, gone, msg, setMsg, loadError, saving, dirty, onAccDirty, onBlockDirty, load, afterOwnSave, archivedIds, set, discard, save } = useTaskDetail({ ctx, data, id });
 
   if (!task || !draft)
     return (
@@ -138,7 +51,6 @@ function TaskDetail({ ctx, data, id, onClose }: { ctx: AppCtx; data: RequestData
   // 共有の参照先があるときだけ、作業先とリポジトリごとの成果物を扱う
   const multi = ctx.info.project.repos.length > 0;
 
-  const set = <K extends keyof Fields>(k: K, v: Fields[K]) => setDraft((d) => d && editDraft(d, { ...d.value, [k]: v }));
   /** 同じ要望のタスクの題 */
   const title = (tid: string) => data.tasks.find((t) => t.id === tid)?.title ?? "";
   // 関係は同じ要望の中だけ: このタスクから（依存先・置き換える古い案）と、このタスクへ（依存元・置き換えた新しい案）
@@ -149,39 +61,6 @@ function TaskDetail({ ctx, data, id, onClose }: { ctx: AppCtx; data: RequestData
     ),
   ];
   const open = (ref: string) => ctx.open(ref);
-
-  async function save() {
-    if (gone) return setMsg("このタスクは見つからないので保存しません。入力は残してあります");
-    setSaving(true);
-    try {
-      const res = await api.patchTask(id, {
-        ...fields,
-        labels: split(fields.labels),
-        areas: split(fields.areas),
-        outputs: fields.outputs.split("\n").map((x) => x.trim()).filter(Boolean),
-        record: fields.record.trim() || null,
-        rev: draft!.baseRev,
-      });
-      // 送っている間に書き足した分は残す
-      setDraft((d) => d && savedDraft(d, fields, toDraft(res), res.rev));
-      // 完了済の祖先の下に未完了ができたときなどは、保存したうえで知らせる
-      const w = warningText(res);
-      setMsg(w ? `警告: ${w}` : null);
-      await load();
-      data.reload();
-      ctx.reload();
-    } catch (e) {
-      if (failureOf(e) === "rev_conflict") {
-        setMsg("競合: 他で更新されています。入力は残してあります。「破棄」で最新を表示します。");
-        void load();
-      } else if (failureOf(e) === "not_found") setGone(true);
-      else setMsg(`${(e as Error).message}（入力は残してあります）`);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-
 
   return (
     <DrawerFrame
@@ -197,7 +76,7 @@ function TaskDetail({ ctx, data, id, onClose }: { ctx: AppCtx; data: RequestData
       actions={
         <>
           {dirty && (
-            <Button variant="cancel" disabled={saving} onClick={() => (setDraft((d) => d && discardDraft(d)), setMsg(null), void load())}>
+            <Button variant="cancel" disabled={saving} onClick={discard}>
               破棄
             </Button>
           )}
@@ -352,114 +231,5 @@ function TaskDetail({ ctx, data, id, onClose }: { ctx: AppCtx; data: RequestData
           </p>
         </div>
     </DrawerFrame>
-  );
-}
-
-/** 作業先（選ぶとすぐ保存。足りないブランチはサーバが割り当てる）とそのブランチ */
-function WorkTarget({
-  ctx,
-  data,
-  task,
-  disabled,
-  onSaved,
-  onError,
-}: {
-  ctx: AppCtx;
-  data: RequestData;
-  task: Task;
-  disabled: boolean;
-  onSaved: () => Promise<void>;
-  onError: (m: string) => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const current = task.repo;
-  const branch = current ? requestWorkstreams(data.request)[current] : undefined;
-  const change = async (value: string) => {
-    setBusy(true);
-    try {
-      await api.patchTask(`${task.request}/${task.id}`, { repo: value === NO_REPO ? null : value, rev: task.rev });
-      await onSaved();
-    } catch (e) {
-      onError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="flex flex-wrap items-end gap-3">
-      <Field label="作業先（すぐ保存）">
-        <select className={`${inputCls} !w-56`} value={current ?? NO_REPO} disabled={disabled || busy} onChange={(e) => void change(e.target.value)}>
-          {repoChoices(ctx.info.project, current).map((c) => (
-            <option key={c.value} value={c.value} disabled={c.invalid}>
-              {c.label}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <p className="pb-2 text-base text-fg-4">
-        {current ? (branch ? <>ブランチ <code className="font-mono break-all">{branch.branch}</code></> : "ブランチなし（git でないフォルダ・まだ割り当てていない）") : "作業先なし（調査・人の判断など）"}
-      </p>
-    </div>
-  );
-}
-
-/** リポジトリごとの成果物を足す・外す（すぐ保存） */
-function RepoOutputsEditor({ ctx, task, disabled: off, onSaved, onError }: { ctx: AppCtx; task: Task; disabled: boolean; onSaved: () => Promise<void>; onError: (m: string) => void }) {
-  const choices = repoChoices(ctx.info.project, null).filter((c) => c.value !== NO_REPO);
-  const [repo, setRepo] = useState(task.repo ?? choices[0]?.value ?? "");
-  const [value, setValue] = useState("");
-  const [busy, setBusy] = useState(false);
-  const disabled = off || busy;
-  /** added: 足したときの入力（外したときは、書きかけの入力を消さない） */
-  const save = async (next: RepoOutput[], added = false) => {
-    setBusy(true);
-    try {
-      await api.patchTask(`${task.request}/${task.id}`, { repoOutputs: next, rev: task.rev });
-      if (added) setValue("");
-      await onSaved();
-    } catch (e) {
-      onError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const list = task.repoOutputs ?? [];
-  return (
-    <div className="mt-2 space-y-2">
-      {list.length > 0 && (
-        <ul className="flex flex-wrap gap-1.5" aria-label="リポジトリごとの成果物">
-          {list.map((o, i) => (
-            <li key={`${i}:${o.repo}:${o.output}`} className="inline-flex max-w-full items-center gap-1 rounded bg-surface-2 py-0.5 pr-0.5 pl-2 text-base">
-              <span className="min-w-0 break-all">
-                {o.repo}: {o.output}
-              </span>
-              <IconButton disabled={disabled} aria-label={`${o.repo} の成果物「${o.output}」を外す`} onClick={() => void save(list.filter((_, j) => j !== i))}>
-                ×
-              </IconButton>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="flex flex-wrap gap-2">
-        <select className={`${inputCls} !w-40`} value={repo} disabled={disabled} aria-label="成果物のリポジトリ" onChange={(e) => setRepo(e.target.value)}>
-          {choices.map((c) => (
-            <option key={c.value} value={c.value}>
-              {c.label}
-            </option>
-          ))}
-        </select>
-        <input
-          className={`${inputCls} min-w-0 flex-1`}
-          value={value}
-          disabled={disabled}
-          placeholder="リポジトリごとの成果物（PR の URL など）"
-          aria-label="リポジトリごとの成果物"
-          onChange={(e) => setValue(e.target.value)}
-        />
-        <Button disabled={disabled || !repo || !value.trim()} onClick={() => void save([...list, { repo, output: value.trim() }], true)}>
-          足す
-        </Button>
-      </div>
-    </div>
   );
 }
