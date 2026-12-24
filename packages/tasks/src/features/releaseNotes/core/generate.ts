@@ -81,8 +81,17 @@ export class ReleaseGenerator {
   /** 手元のエージェントの run の待ち・取り込み・取消（reviewRuns.ts。Codex・Mock の生成はこれまでどおりメモリの上） */
   private runner: ReviewRunner<ReleaseLocalRun, ReleaseLocalResult, { run: ReleaseLocalRun }>;
 
+  /** 同じマイルストーンの開始（start・prepare）を1つだけ進める */
+  private reserving<T>(mid: string, work: () => Promise<T>): Promise<T> {
+    return this.runner.reserving(mid, work, () => new GenerationRejected("running", `${this.name(mid)} の要約を始めているところです`));
+  }
+
   /** 生成を始める（終わるのは wait で待つ）。材料はここで固定する */
   async start(material: ReleaseMaterial, actor?: string, engine?: SummaryEngine): Promise<ReleaseGeneration> {
+    return this.reserving(material.milestone.id, () => this.startReserved(material, actor, engine));
+  }
+
+  private async startReserved(material: ReleaseMaterial, actor?: string, engine?: SummaryEngine): Promise<ReleaseGeneration> {
     const mid = material.milestone.id;
     const busy = await this.busy(mid);
     if (busy) throw new GenerationRejected("running", busy);
@@ -170,6 +179,10 @@ export class ReleaseGenerator {
    * だけを input.json に固定し、待つ run と指示のファイルを作る。材料が無い・上限を超えるときは run を作らずに断る
    */
   async prepare(material: ReleaseMaterial, actor?: string): Promise<LocalPrepared<ReleaseLocalRun>> {
+    return this.reserving(material.milestone.id, () => this.prepareReserved(material, actor));
+  }
+
+  private async prepareReserved(material: ReleaseMaterial, actor?: string): Promise<LocalPrepared<ReleaseLocalRun>> {
     const mid = material.milestone.id;
     const fixed = summaryMaterialOf(material);
     summaryInput(fixed);

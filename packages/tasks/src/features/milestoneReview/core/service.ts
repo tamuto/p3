@@ -109,12 +109,18 @@ export class MilestoneReviewService {
   private busy(mid: string) {
     return ({ run: r, owner: o }: { run: ReviewRun; owner: { state: "local" } | OwnerState }) => {
       if (r.engine === "local") return new ReviewRejected("running", waitingMessage(`${this.name(mid)} のレビュー`, `p3 milestone review ${this.name(mid)}`, r.id), r.id);
+      if (o.state === "dead") return new ReviewRejected("running", `${this.name(mid)} のレビュー（${r.id}）は実行を終えましたが、${o.reason}。原因を除いてから、もう一度実行してください`, r.id);
       const hint =
         o.state === "unknown"
           ? `。実行しているプロセスを確かめられません（${o.reason}）。止まっていると確かめたら p3 milestone review-cancel ${this.name(mid)} ${r.id} --acknowledge-stopped で中断できます`
           : "。終わるのを待つか取り消してください";
       return new ReviewRejected("running", `${this.name(mid)} のレビューは実行中です（${r.id}）${hint}`, r.id);
     };
+  }
+
+  /** 同じマイルストーンの開始（start・prepare）を1つだけ進める */
+  private reserving<T>(mid: string, work: () => Promise<T>): Promise<T> {
+    return this.runner.reserving(mid, work, () => new ReviewRejected("running", `${this.name(mid)} のレビューを始めているところです`));
   }
 
   /** 終わったときに材料を取り出し直し、変わっていれば inputChanged（結果は始めたときの材料に対するもの） */
@@ -125,6 +131,10 @@ export class MilestoneReviewService {
 
   /** 始める（終わるのは wait で待つ）。材料はここで固定する */
   async start(mid: string, actor?: string, engine?: ReviewEngine, opts: { expectedHash?: string } = {}): Promise<ReviewRun> {
+    return this.reserving(mid, () => this.startReserved(mid, actor, engine, opts));
+  }
+
+  private async startReserved(mid: string, actor: string | undefined, engine: ReviewEngine | undefined, opts: { expectedHash?: string }): Promise<ReviewRun> {
     const { refs, input, code, readable, locals, instructions, prompt } = await this.fixInput(mid, opts.expectedHash);
     const { name, reviewer } = await pickReviewer(this.reviewers, engine, this.opts.engine);
     if (!reviewer) throw new ReviewRejected("unavailable", `レビューを頼む先（${name}）がありません`);
@@ -176,6 +186,10 @@ export class MilestoneReviewService {
    * 指示には、材料を取り出したときに読めた参照先のこのマシンのパスを書く（読むだけ）。モデルは呼ばない
    */
   async prepare(mid: string, actor?: string): Promise<LocalPrepared<ReviewRun>> {
+    return this.reserving(mid, () => this.prepareReserved(mid, actor));
+  }
+
+  private async prepareReserved(mid: string, actor?: string): Promise<LocalPrepared<ReviewRun>> {
     const { input, locals } = await this.fixInput(mid);
     const draft: Omit<ReviewRun, "id"> = { milestone: mid, status: "running", engine: "local", startedAt: startedNow(), ...(actor ? { startedBy: actor } : {}), inputHash: input.hash, log: [] };
     let prepared!: { run: ReviewRun; runDir: string; resultFile: string; instructions: string; next: ReturnType<typeof localNext> };
