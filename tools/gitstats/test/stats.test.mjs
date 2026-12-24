@@ -171,6 +171,39 @@ describe("変化（第一親の履歴の1つ1つのコミット）", () => {
   });
 });
 
+describe("HEAD の解決", () => {
+  it("最初のコミットの前だけ「コミットがありません」と出し、終了コード 1。コミットした後は数える", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = repo();
+    expect(await main([], { cwd: r.dir })).toBe(1);
+    expect(err.mock.calls).toEqual([["HEAD にコミットがありません"]]);
+    r.commit("first", { "a.ts": "1\n2\n" });
+    const s = collect({ cwd: r.dir });
+    expect(s.loc).toEqual({ ts: 2 });
+    expect(s.changes[0].lines).toEqual({ added: { ts: 2 }, deleted: {} });
+  });
+
+  it("git の管理外・壊れた参照・無いコミットを指す HEAD は、履歴が無いとは言わず、失敗した処理と理由を出す", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const fails = async (/** @type {string} */ cwd) => {
+      err.mockClear();
+      expect(await main([], { cwd })).toBe(1);
+      const out = err.mock.calls.join("\n");
+      expect(out).not.toContain("コミットがありません");
+      return out;
+    };
+    const none = mkdtempSync(join(tmpdir(), "gitstats-none-"));
+    dirs.push(none);
+    expect(await fails(none)).toMatch(/rev-parse --git-dir が失敗しました: .*not a git repository/);
+    const broken = repo();
+    writeFileSync(join(broken.dir, ".git/refs/heads/main"), "garbage\n");
+    expect(await fails(broken.dir)).toMatch(/rev-parse --verify HEAD.* が失敗しました: .+[\s\S]*読めません（git fsck/);
+    const detached = repo();
+    writeFileSync(join(detached.dir, ".git/HEAD"), `${"1".repeat(40)}\n`);
+    expect(await fails(detached.dir)).toMatch(/が失敗しました: .+[\s\S]*読めません（git fsck/);
+  });
+});
+
 describe("コマンド", () => {
   it("表で出す（短い SHA・日時・件名・種別ごとの追加と削除）。git でない場所や知らない引数は終了コード 1", async () => {
     const r = repo();

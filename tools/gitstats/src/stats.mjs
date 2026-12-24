@@ -2,7 +2,7 @@
 //   - 行数: HEAD の中身を空のツリーと比べた numstat（git が数える行。最後の行に改行が無くても1行。git がバイナリとみなすものは数えない）
 //   - 変化: HEAD の第一親の履歴の1つ1つのコミットを、その第一親と比べた numstat（マージは取り込んだ作業の全体の最終的な差）
 //   - 種別: 拡張子を英小文字にしたもの。拡張子が無い・観測の項目キーに使えない文字を含むものは other
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 
@@ -130,6 +130,22 @@ function diffLines(cwd, from, to, extra) {
 export const total = (t) => Object.values(t).reduce((a, b) => a + b, 0);
 
 /**
+ * HEAD のコミット。最初のコミットの前（HEAD の指すブランチがまだ無い）だけを「コミットがありません」とし、参照の壊れなどは git の理由を添えて投げる
+ * @param {string} cwd
+ */
+function resolveHead(cwd) {
+  try {
+    return git(cwd, ["rev-parse", "--verify", "HEAD^{commit}"]).trim();
+  } catch (e) {
+    const name = spawnSync("git", ["symbolic-ref", "-q", "HEAD"], { cwd, encoding: "utf8" }).stdout.trim();
+    const exists = name ? spawnSync("git", ["show-ref", "--exists", name], { cwd, encoding: "utf8" }) : undefined;
+    // 2 は「その参照は無い」。読めない・壊れているときは別の値になる
+    if (exists?.status === 2) throw new UsageError("HEAD にコミットがありません");
+    throw new UsageError([/** @type {Error} */ (e).message, exists?.stderr.trim(), "HEAD の指す参照かコミットを読めません（git fsck で確かめてください）"].filter(Boolean).join("\n"));
+  }
+}
+
+/**
  * 数える
  * @param {{ cwd: string, since?: string, exclude?: string[] }} opts
  * @returns {Stats}
@@ -137,8 +153,7 @@ export const total = (t) => Object.values(t).reduce((a, b) => a + b, 0);
 export function collect({ cwd, since, exclude = [] }) {
   const extra = exclude.map(globToRegExp);
   git(cwd, ["rev-parse", "--git-dir"]);
-  const head = git(cwd, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).trim();
-  if (!head) throw new UsageError("HEAD にコミットがありません");
+  const head = resolveHead(cwd);
   const empty = git(cwd, ["hash-object", "-t", "tree", "--stdin"]).trim();
   const headDate = git(cwd, ["show", "-s", "--format=%cI", head]).trim();
   const loc = diffLines(cwd, empty, head, extra).added;
