@@ -104,7 +104,7 @@ describe("保存（core）", () => {
 });
 
 describe("CLI と API", () => {
-  const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+  const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
   async function setup() {
     const a = await makeProject({ repos: [MAIN_REF, { ...MAIN_REF, name: "infra", readFirst: false }] });
     const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("P3_"))), XDG_CONFIG_HOME: tempDir("p3-config-"), P3_ACTOR: "human:test" };

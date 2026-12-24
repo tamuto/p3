@@ -19,7 +19,7 @@ import type { ReviewRun } from "../packages/tasks/src/features/milestoneReview/s
 import { git, gitInit, makeRepo, newRequest, newTask, openTestProject, tempDir } from "./helpers.ts";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-reviewer.mjs", import.meta.url));
-const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
 
 function codex(scenario: string, logFile: string, launched: unknown[] = []) {
   return new CodexWorkspaceEngine({

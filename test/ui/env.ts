@@ -1,4 +1,4 @@
-// UI テストの使い捨ての環境: 一時のフォルダの中に HOME・個人設定・git リポジトリ・データを作り、本物の CLI（bin/p3.mjs）で
+// UI テストの使い捨ての環境: 一時のフォルダの中に HOME・個人設定・git リポジトリ・データを作り、本物の CLI（test/p3.mjs。テストの時計つき）で
 // 初期化して p3 serve（ビルドした画面）を 127.0.0.1 の空いたポートで起こす。手元の個人設定・プロジェクト・.p3-demo には触れない。
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gitInit, git, tempDir } from "../helpers.ts";
 
-const P3_BIN = fileURLToPath(new URL("../../packages/p3/bin/p3.mjs", import.meta.url));
+const P3_BIN = fileURLToPath(new URL("../p3.mjs", import.meta.url));
 const run = promisify(execFile);
 
 /** 親の環境から、子の p3 の対象の決まり方に効くものを外す（P3_*・INIT_CWD・git の場所の指定・XDG） */
@@ -59,7 +59,7 @@ export async function makeUiEnv(project = "uitest"): Promise<UiEnv> {
   return { root, home, repo, env, p3, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 
-/** 空いているポート（実行ごと。CLI はポート 0 を受け付けないので、ここで選んで渡す） */
+/** 空いているポート（実行ごと。CLI はポート 0 を受け付けないので、ここで選んで渡す）。乱数で選ぶと、使用中のポートや fetch が断るポートに当たる */
 export function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const srv = createServer();

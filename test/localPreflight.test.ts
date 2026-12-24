@@ -259,7 +259,7 @@ describe("画面（API）から見た手元のエージェントの Preflight", 
 });
 
 describe("CLI（別のプロセス）での手元のエージェントの Preflight", () => {
-  const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+  const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
   function p3(cwd: string, configHome: string, args: string[]) {
     const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("P3_")));
     // Codex・Docker を呼べないようにする（呼べば失敗する）

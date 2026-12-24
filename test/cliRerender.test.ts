@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { stringifyFrontmatter } from "../packages/tasks/src/core/store/frontmatter.ts";
 import { gitInit, tempDir } from "./helpers.ts";
 
-const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
 
 function p3(cwd: string, configHome: string, args: string[]) {
   const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("P3_")));

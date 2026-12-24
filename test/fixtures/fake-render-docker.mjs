@@ -37,7 +37,11 @@ if (args[0] !== "run") process.exit(1);
 const mount = (dst) => args.find((a) => a.includes(`dst=${dst}`))?.match(/src=([^,]+)/)?.[1];
 // テストではパスの対応で付けた接頭辞（/HOST）を外して、このマシンのパスに戻す
 const local = (p) => p.replace(/^\/HOST/, "");
-if (has("sleep")) setInterval(() => {}, 1000);
+if (has("sleep")) {
+  setInterval(() => {}, 1000);
+  // 待機に入った合図（FAKE_DOCKER_READY のファイル。FAKE_DOCKER_DELAY ミリ秒だけ遅らせられる）
+  setTimeout(() => process.env.FAKE_DOCKER_READY && writeFileSync(process.env.FAKE_DOCKER_READY, ""), Number(process.env.FAKE_DOCKER_DELAY ?? 0));
+}
 else if (has("fail")) {
   const src = mount("/in");
   fail(`docker: Error response from daemon: invalid mount config for type "bind": bind source path does not exist: ${src} (${local(src)})\n\nRun 'docker run --help' for more information`, 125);

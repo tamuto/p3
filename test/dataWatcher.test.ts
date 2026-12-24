@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { DataWatcher, type DataWatcherOptions } from "../packages/tasks/src/core/store/dataWatcher.ts";
 import { makeRepo, openTestProject, tempDir } from "./helpers.ts";
+import { freePort, stopChild } from "./ui/env.ts";
 
 /**
  * データのフォルダの監視（補助）が壊れても、serve と実行中の Preflight を止めない（dataWatcher.ts）。
@@ -189,7 +190,7 @@ describe("実際の監視（別のプロセス）", () => {
 
   it("通常の serve で、Preflight の drafts を含む入れ子のフォルダとファイルを作っては消し続けても落ちず、API が答え、close の後に自分で終わる", async () => {
     const { dataDir } = await makeRepo();
-    const port = 4800 + Math.floor(Math.random() * 500);
+    const port = await freePort();
     const child = spawn(process.execPath, ["--import", "tsx", CHILD, dataDir, String(port)], { stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let errOut = "";
@@ -224,7 +225,7 @@ describe("実際の監視（別のプロセス）", () => {
       expect(out).toContain("closed");
       expect(out).not.toContain("left ");
     } finally {
-      if (child.exitCode === null) child.kill("SIGKILL");
+      await stopChild(child);
     }
   }, 30_000);
 });

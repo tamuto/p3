@@ -7,8 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { main } from "../src/cli.mjs";
 import { entriesOf, p3Runner, record, RecordError, requestIdOf, shaOfNote, splitCommand } from "../src/record.mjs";
 
-/** このリポジトリの開発中の p3（記録のテストで、一時のデータのフォルダに書く） */
-const P3_BIN = fileURLToPath(new URL("../../../packages/p3/bin/p3.mjs", import.meta.url));
+/** このリポジトリの開発中の p3（テストの時計つき。記録のテストで、一時のデータのフォルダに書く） */
+const P3_BIN = fileURLToPath(new URL("../../../test/p3.mjs", import.meta.url));
 
 /** @type {string[]} */
 const dirs = [];

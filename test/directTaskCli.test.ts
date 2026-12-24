@@ -10,7 +10,7 @@ import { gitInit, tempDir } from "./helpers.ts";
  * p3 preflight が始められない・失敗したときに、Preflight を通さずにタスクを作る道（p3 new）を stderr に案内する。
  * 本物の Docker と ChatGPT は使わない（個人設定はテストごとに分け、PATH の docker を差し替える）
  */
-const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
 let CONFIG_HOME = "";
 beforeEach(() => {
   CONFIG_HOME = tempDir("p3-config-");

@@ -11,7 +11,7 @@ import { gitInit, makeRepo, tempDir } from "./helpers.ts";
 
 /** serve の待ち受けの失敗（server.ts の startServer と、入口の CLI の案内） */
 
-const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
 const held: Server[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
