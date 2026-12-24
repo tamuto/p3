@@ -124,6 +124,7 @@ function BoardPage() {
             doneIds={doneIds}
             dragging={dragId === t.id}
             onDragStart={() => setDragId(t.id)}
+            onDragEnd={() => setDragId(null)}
             onOpen={() => ctx.open(t.ref)}
           />
         ))}
@@ -230,6 +231,7 @@ function Card({
   doneIds,
   dragging,
   onDragStart,
+  onDragEnd,
   onOpen,
 }: {
   task: Task;
@@ -238,6 +240,8 @@ function Card({
   doneIds: Set<string>;
   dragging: boolean;
   onDragStart: () => void;
+  /** 終わった・列の外で放した・中断した（移したときも届く） */
+  onDragEnd: () => void;
   onOpen: () => void;
 }) {
   // 同じ要望の中の依存だけを見る（別の要望への依存はタスク詳細で確認する）
@@ -251,9 +255,10 @@ function Card({
     <article
       draggable
       onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
       onClick={onOpen}
       className={cx(
-        "cursor-pointer rounded-md bg-surface p-3 shadow-sm ring-1 ring-line transition hover:shadow-md",
+        "cursor-pointer rounded-md bg-surface p-3 shadow-sm ring-1 ring-line transition hover:shadow-md has-[[data-open]:focus-visible]:ring-2 has-[[data-open]:focus-visible]:ring-accent-solid",
         dragging && "opacity-50",
       )}
     >
@@ -269,7 +274,23 @@ function Card({
         {t.updatedBy && <span className="truncate text-base text-fg-4">{t.updatedBy}</span>}
       </div>
       {/* 題はパスなど区切りの無い長い文字も多いので、どこでも折り返してカードに収める */}
-      <p className="mt-1 leading-snug font-medium wrap-anywhere">{t.title}</p>
+      <p className="mt-1 leading-snug font-medium wrap-anywhere">
+        {/* キーボードの入口。button 要素にすると、つかんで動かせないブラウザがある。クリックはカードが受ける */}
+        <span
+          role="button"
+          tabIndex={0}
+          data-open
+          aria-label={`${t.id} ${t.title} の詳細を開く`}
+          className="focus-visible:outline-none"
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" && e.key !== " ") return;
+            e.preventDefault(); // Space でページを送らない
+            if (!e.repeat) onOpen();
+          }}
+        >
+          {t.title}
+        </span>
+      </p>
       {t.block && (
         <Alert tone="warn" live="off" box aria-label={`${t.id} は止まっています`} className="mt-2 space-y-0.5 px-2! py-1.5!">
           <p className="font-semibold">⏸ 停止中（{fmtTime(t.block.since)} から）</p>

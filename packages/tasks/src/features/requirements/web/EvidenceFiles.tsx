@@ -9,7 +9,7 @@ import { Empty, Alert, Badge, Button, buttonCls, FilePicker, ImageZoom, inputCls
  * タスクの証拠のファイル（スクリーンショット・ログ・PDF など。規則は shared/evidenceFiles.ts）。一覧・原本の取り出し・画像の拡大、
  * readOnly でなければ足す・外す。入力は失敗しても残す（選び直さずに再試行できる）。保存はすぐ（タスクの本文の下書きには触らない）
  */
-export function EvidenceFilesPanel({ task, readOnly, disabled, onSaved }: { task: Task; readOnly?: boolean; disabled?: boolean; onSaved?: () => void }) {
+export function EvidenceFilesPanel({ task, readOnly, disabled, onSaved }: { task: Task; readOnly?: boolean; disabled?: boolean; onSaved?: () => void | Promise<void> }) {
   const [file, setFile] = useState<File | null>(null);
   const [criterionId, setCriterionId] = useState("");
   const [description, setDescription] = useState("");
@@ -28,7 +28,7 @@ export function EvidenceFilesPanel({ task, readOnly, disabled, onSaved }: { task
     setError(null);
     try {
       await fn();
-      onSaved?.();
+      void onSaved?.();
       return true;
     } catch (e) {
       setError(`${fail}: ${(e as Error).message}${hint}`);
@@ -116,11 +116,11 @@ export function EvidenceFilesPanel({ task, readOnly, disabled, onSaved }: { task
         <div className="flex flex-wrap items-end gap-2">
           <div className="flex w-full min-w-0 flex-col gap-1 text-base sm:w-auto">
             <span className="text-fg-4">ファイル</span>
-            <FilePicker inputRef={picker} accept={acceptOf(EVIDENCE_FILE_FORMAT_LIST)} aria-label="証拠のファイルを選ぶ" chosen={file?.name ?? ""} onChange={(e) => (setFile(e.target.files?.[0] ?? null), setError(null))} />
+            <FilePicker inputRef={picker} accept={acceptOf(EVIDENCE_FILE_FORMAT_LIST)} aria-label="証拠のファイルを選ぶ" disabled={busy === "add"} chosen={file?.name ?? ""} onChange={(e) => (setFile(e.target.files?.[0] ?? null), setError(null))} />
           </div>
           <label className="flex min-w-40 flex-1 flex-col gap-1 text-base sm:max-w-xs">
             <span className="text-fg-4">受け入れ基準（任意）</span>
-            <select className={inputCls} value={criterionId} onChange={(e) => setCriterionId(e.target.value)}>
+            <select className={inputCls} value={criterionId} disabled={busy === "add"} onChange={(e) => setCriterionId(e.target.value)}>
               <option value="">基準なし</option>
               {criteria.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -131,7 +131,7 @@ export function EvidenceFilesPanel({ task, readOnly, disabled, onSaved }: { task
           </label>
           <label className="flex min-w-40 flex-1 flex-col gap-1 text-base sm:max-w-xs">
             <span className="text-fg-4">説明（任意）</span>
-            <input className={inputCls} value={description} placeholder="例: 幅 375 の一覧" onChange={(e) => setDescription(e.target.value)} />
+            <input className={inputCls} value={description} disabled={busy === "add"} placeholder="例: 幅 375 の一覧" onChange={(e) => setDescription(e.target.value)} />
           </label>
           <Button variant="primary" disabled={!file || disabled || busy !== null} onClick={() => void add()}>
             {busy === "add" ? "置いています…" : "置く"}
