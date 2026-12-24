@@ -1,8 +1,9 @@
-import { readFile, writeFile, mkdir, symlink } from "node:fs/promises";
+import { readdir, readFile, writeFile, mkdir, symlink, unlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { PreflightRun } from "../packages/tasks/src/shared/types.ts";
 import type { PreflightEngine } from "../packages/tasks/src/core/preflight/engine.ts";
 import { MockEngine } from "../packages/tasks/src/core/preflight/mockEngine.ts";
 import { PreflightService, RerenderBusyError, RerenderRefusedError } from "../packages/tasks/src/core/preflight/service.ts";
@@ -191,6 +192,91 @@ describe("画面イメージの描き直し", () => {
     const r = await service.rerenderUi(req.id, run.id);
     expect(r.rendered).toEqual(["U1"]);
     expect(existsSync(lock)).toBe(false);
+  });
+
+  /** run のフォルダの ui/ の中身（ファイル名 → 中身）と、残った一時のもの */
+  async function snapshot(runDir: string) {
+    const files: Record<string, string> = {};
+    for (const e of await readdir(join(runDir, "ui"), { recursive: true, withFileTypes: true })) {
+      if (!e.isDirectory()) files[join(e.parentPath, e.name).slice(runDir.length)] = (await readFile(join(e.parentPath, e.name))).toString("base64");
+    }
+    return { files, left: (await readdir(runDir)).filter((f) => f.startsWith(".") || f === RERENDER_LOCK_FILE) };
+  }
+  /** U1 は描けていて、U2・U3 は描けていない run。描いている間に during を行う */
+  async function midway(during: (s: Awaited<ReturnType<typeof setup>>) => Promise<unknown>, ok: (id: string) => boolean = () => true) {
+    let hook = async (): Promise<unknown> => undefined;
+    const s = await setup([manuscript("U1", { file: "U1.png", rendered: { by: "p3", clipped: false, blocked: 0 } }), { ...failed("U2"), drafts: ["D2"] }, { ...failed("U3"), drafts: ["D2"] }], {
+      render: async (jobs, work, out, o) => {
+        const results = await fakeRender([], ok)(jobs, work, out, o);
+        await hook();
+        return results;
+      },
+      // U2.png は、前に描きかけて残ったもの（一覧には無い）
+      extra: async (dir) => void (await Promise.all([writeFile(join(dir, "ui", "U1.png"), png(1280, 900)), writeFile(join(dir, "ui", "U2.png"), "old")])),
+    });
+    hook = () => during(s);
+    return { ...s, before: await snapshot(s.runDir) };
+  }
+
+  it("描いている間にタスク化・分割の採用・新しい run があれば断り、一覧も画像も、ほかの処理が保存した run も変えない", async () => {
+    const change = (patch: Partial<PreflightRun>) => async ({ ctx, req, run }: Awaited<ReturnType<typeof setup>>) => {
+      const now = (await ctx.ws.preflight.get(req.id, run.id))!;
+      await ctx.ws.preflight.save({ ...now, ...patch, assessment: { ...now.assessment!, summary: "ほかの処理が書いた" } });
+    };
+    const cases: [string, Parameters<typeof midway>[0]][] = [
+      ["タスク化", change({ materialized: ["T001"] })],
+      ["分割の採用", change({ adoption: { at: "2026-12-24T00:00:00.000Z" } as unknown as PreflightRun["adoption"] })],
+      ["最新の run ではありません", async ({ service, req }) => service.wait(req.id, (await service.start(req.id)).id)],
+    ];
+    for (const [reason, during] of cases) {
+      let saved = "";
+      const s = await midway(async (x) => {
+        await during(x);
+        saved = await readFile(join(x.runDir, "run.json"), "utf8");
+      });
+      const e = await s.service.rerenderUi(s.req.id, s.run.id).catch((x: unknown) => x);
+      expect(e, reason).toBeInstanceOf(RerenderRefusedError);
+      expect((e as Error).message).toContain(reason);
+      expect(await snapshot(s.runDir), reason).toEqual(s.before);
+      expect(await readFile(join(s.runDir, "run.json"), "utf8"), reason).toBe(saved);
+    }
+  });
+
+  it("一部だけ描けたときも、一覧・画像・保存した判定が合い、描けた画像と原稿は変えない", async () => {
+    const s = await midway(async () => undefined, (id) => id === "U2");
+    const r = await s.service.rerenderUi(s.req.id, s.run.id);
+    expect(r).toMatchObject({ rendered: ["U2"], failed: [{ id: "U3" }] });
+    const after = await snapshot(s.runDir);
+    const kept = Object.keys(s.before.files).filter((f) => !["/ui/U2.png", "/ui/index.json"].includes(f));
+    for (const f of kept) expect(after.files[f], f).toBe(s.before.files[f]);
+    expect(Object.keys(after.files).sort()).toEqual(Object.keys(s.before.files).sort());
+    expect(after.files["/ui/U2.png"]).toBe(png(1280, 800).toString("base64"));
+    expect(after.left).toEqual([]);
+    const index = JSON.parse(await readFile(join(s.runDir, "ui", "index.json"), "utf8"));
+    expect(index.items.map((x: { file?: string; renderError?: string }) => [x.file, !!x.renderError])).toEqual([["U1.png", false], ["U2.png", false], [undefined, true]]);
+    const saved = (await s.ctx.ws.preflight.get(s.req.id, s.run.id))!;
+    expect(saved.ui!.items.map((x) => x.id)).toEqual(["U1", "U2"]);
+    expect(saved.assessment!.verdict).toBe(r.verdict);
+  });
+
+  it("描いている間に出力先がリンクになっていれば断り、run の保存に失敗すれば元に戻す。続けて描き直せる", async () => {
+    const outside = join(tempDir(), "outside.png");
+    await writeFile(outside, "keep");
+    const linked = await midway(async ({ runDir }) => symlink(outside, join(runDir, "ui", "U3.png")));
+    await expect(linked.service.rerenderUi(linked.req.id, linked.run.id)).rejects.toThrow("出力先 U3.png がふつうのファイルではありません");
+    expect(await readFile(outside, "utf8")).toBe("keep");
+    await unlink(join(linked.runDir, "ui", "U3.png"));
+    expect(await snapshot(linked.runDir)).toEqual(linked.before);
+
+    const s = await midway(async () => undefined);
+    const save = vi.spyOn(s.ctx.ws.preflight, "save").mockRejectedValueOnce(new Error("ENOSPC"));
+    await expect(s.service.rerenderUi(s.req.id, s.run.id)).rejects.toThrow("ENOSPC");
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(await snapshot(s.runDir)).toEqual(s.before);
+    // 前に強制終了で残った一時の出力があっても、作り直して続ける
+    await mkdir(join(s.runDir, ".rerender", "ui"), { recursive: true });
+    expect(await s.service.rerenderUi(s.req.id, s.run.id)).toMatchObject({ rendered: ["U2", "U3"], failed: [] });
+    expect((await snapshot(s.runDir)).left).toEqual([]);
   });
 
   it("手元のエージェントの run も描き直せる", async () => {

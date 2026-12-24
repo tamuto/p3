@@ -1,4 +1,4 @@
-import { copyFile, link, mkdir, readFile, rename, rm, writeFile, open, unlink } from "node:fs/promises";
+import { copyFile, cp, link, mkdir, open, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { randomBytes, randomInt } from "node:crypto";
 import { checkDataWrite, PROJECT_FILE, stampedProjectText } from "./dataFormat.ts";
@@ -27,6 +27,8 @@ export const dataFs = {
   rm: async (path: string, opts?: Parameters<typeof rm>[1]) => (await guardDataWrite(path), rm(path, opts)),
   unlink: async (path: string) => (await guardDataWrite(path), unlink(path)),
   copyFile: async (from: string, to: string) => (await guardDataWrite(to), copyFile(from, to)),
+  /** フォルダごと写す（リンクは、たどらずにリンクのまま） */
+  copyDir: async (from: string, to: string) => (await guardDataWrite(to), cp(from, to, { recursive: true, verbatimSymlinks: true })),
 };
 
 /** tmp に書いてから rename する。外部エディタ/AI が途中状態を読まないように。 */
