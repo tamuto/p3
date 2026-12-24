@@ -17,7 +17,7 @@ import { EvidenceFileStore } from "./evidenceFiles.ts";
 import { DataWatcher, type DataWatcherOptions } from "./dataWatcher.ts";
 import { NoteStore } from "./noteStore.ts";
 import { PreflightStore } from "./preflightStore.ts";
-import { writeProjectFile, writeQualityFile } from "./projectFile.ts";
+import { readProjectText, writeProjectFile, writeQualityFile } from "./projectFile.ts";
 import { resolveRefs, type ResolvedRef } from "../repoRefs.ts";
 import { RELEASE_NOTES_DIR, ReleaseNoteStore, releaseGenerationStore } from "../../features/releaseNotes/core/store.ts";
 import type { MilestoneRunFiles } from "../milestoneRuns.ts";
@@ -376,7 +376,7 @@ export class Workspace {
   }
 
   private async readProject(): Promise<ProjectConfig> {
-    const text = await readFile(join(this.dataDir, "project.yaml"), "utf8").catch(() => "");
+    const text = await readProjectText(join(this.dataDir, "project.yaml"));
     return normalizeProject((YAML.parse(text) ?? {}) as Record<string, unknown>);
   }
 
