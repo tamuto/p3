@@ -3,6 +3,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type MiddlewareHandler } from "hono";
 import { existsSync } from "node:fs";
 import { relative } from "node:path";
+import { failed } from "@infodb/p3-tasks/server/api/failure.ts";
 import { apiRoutes } from "@infodb/p3-tasks/server/api/routes.ts";
 import { projectsRoutes } from "./api/projectsRoutes.ts";
 import { chatgptAccount } from "@infodb/p3-tasks/core/chatgpt.ts";
@@ -46,6 +47,7 @@ export interface RunningServer {
  */
 export function singleProjectApp(ctx: P3Context, products: readonly Product[] = ["tasks"]) {
   const app = new Hono();
+  app.onError(failed);
   app.get("/mode", (c) => c.json({ mode: "single", project: ctx.projectName ?? null, products }));
   app.route("/", apiRoutes(ctx));
   // 無い API は画面（index.html）に流さない
@@ -81,6 +83,7 @@ export function versionCheck(version: () => string = appVersion): MiddlewareHand
  */
 export async function startServer(opts: ServeOptions): Promise<RunningServer> {
   const app = new Hono();
+  app.onError(failed);
   // 製品は常に全部（tasks・observer）を付ける（製品ごとの ON/OFF は無い）
   const products = PRODUCTS;
   let ctx: P3Context | undefined;

@@ -77,8 +77,8 @@ export function failureOf(e: unknown): ApiFailure {
   if (e.status === 404) return "not_found";
   if (e.status !== 409) return "other";
   const code = (e.body as { code?: string } | null)?.code;
-  // 止まったままの移動（解除してから動かす）・新しい形のデータ（p3 を新しくする）・古い画面（再読み込みする）は rev の競合ではない（message に案内）
-  if (code === "blocked" || code === "data_format_newer" || code === "client_outdated") return "other";
+  // 止まったままの移動（解除してから動かす）・新しい形のデータ（p3 を新しくする）・古い画面（再読み込みする）・動いている Preflight（終わるのを待つ）は rev の競合ではない（message に案内）
+  if (code === "blocked" || code === "data_format_newer" || code === "client_outdated" || code === "preflight_busy") return "other";
   return code === "stale_input" ? "stale_input" : "rev_conflict";
 }
 

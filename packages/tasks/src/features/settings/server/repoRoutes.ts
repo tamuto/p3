@@ -1,3 +1,4 @@
+import { jsonBody } from "../../../server/api/failure.ts";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { P3Context } from "../../../core/context.ts";
@@ -35,7 +36,7 @@ export function repoRoutes(ctx: P3Context) {
     });
   });
   app.post("/", async (c) => {
-    const b = repoPatch.extend({ name: z.string(), path: z.string().optional() }).parse(await c.req.json());
+    const b = repoPatch.extend({ name: z.string(), path: z.string().optional() }).parse(await jsonBody(c));
     if (b.path) {
       const why = localOnly(c, true, "このマシンのパスの登録");
       if (why) return c.json({ error: why }, 403);
@@ -48,7 +49,7 @@ export function repoRoutes(ctx: P3Context) {
     return c.json(entry, 201);
   });
   app.patch("/:name", async (c) => {
-    return c.json(await updateRepo(ws, c.req.param("name"), repoPatch.parse(await c.req.json())));
+    return c.json(await updateRepo(ws, c.req.param("name"), repoPatch.parse(await jsonBody(c))));
   });
   app.delete("/:name", async (c) => {
     await removeRepo(ws, ctx.projectName, c.req.param("name"));
@@ -58,7 +59,7 @@ export function repoRoutes(ctx: P3Context) {
     app[method]("/:name/path", async (c) => {
       const why = localOnly(c, true, "このマシンのパスの登録");
       if (why) return c.json({ error: why }, 403);
-      const path = method === "put" ? z.object({ path: z.string().min(1) }).parse(await c.req.json()).path : null;
+      const path = method === "put" ? z.object({ path: z.string().min(1) }).parse(await jsonBody(c)).path : null;
       await setLocalRepoPath(ws, ctx.projectName, c.req.param("name"), path);
       return c.json({ ok: true });
     });

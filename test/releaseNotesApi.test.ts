@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { contentDisposition } from "../packages/tasks/src/server/api/contentDisposition.ts";
 import { apiRoutes } from "../packages/tasks/src/server/api/routes.ts";
 import { Workspace } from "../packages/tasks/src/core/store/workspace.ts";
 import type { ServerEvent } from "../packages/tasks/src/shared/types.ts";
@@ -51,6 +52,10 @@ const waitDone = async (call: Awaited<ReturnType<typeof setup>>["call"], id: str
   throw new Error("終わりません");
 };
 
+it("ファイル名のヘッダーは、区切り文字を含む名前でも崩れない", () => {
+  expect(contentDisposition("inline", `a"b\\c'(仮)*.md`)).toBe(`inline; filename="a_b_c'(_)*.md"; filename*=UTF-8''a%22b%5Cc%27%28%E4%BB%AE%29%2A.md`);
+});
+
 describe("リリースノートの API", () => {
   it("一覧・詳細・保存・版の競合・本文のダウンロード。保存は要望の状態を変えない", async () => {
     const { call, a, b, events, ctx } = await setup();
@@ -87,6 +92,28 @@ describe("リリースノートの API", () => {
     expect(exp.headers.get("content-type")).toContain("text/markdown");
     expect(ctx.ws.requests.get(a)!.status).toBe("done");
     expect(ctx.ws.project.milestones.find((m) => m.id === "v1")!.done).toBeUndefined();
+  });
+
+  it("登録から消えたマイルストーンのノートも、日本語のファイル名でダウンロードできる。空の本文は空のまま", async () => {
+    const { call, ctx } = await setup();
+    const milestones = ctx.ws.project.milestones;
+    const id = "261224-abcde";
+    const names = (h: Headers) => {
+      const m = /^attachment; filename="([\x20-\x7e]*)"; filename\*=UTF-8''([\w.%~!#$&+^`|-]+)$/.exec(h.get("content-disposition") ?? "");
+      return m && { ascii: m[1], name: decodeURIComponent(m[2]) };
+    };
+    await ctx.ws.saveProject({ milestones: [...milestones, { id, version: "v3", title: "消す" }] });
+    expect((await call("PUT", "/release-notes/v3", { body: "- 検索\n\n```\nx\n```" })).status).toBe(200);
+    expect(names((await call("GET", "/release-notes/v3/export")).headers)).toEqual({ ascii: "release-notes-v3.md", name: "release-notes-v3.md" });
+
+    await ctx.ws.saveProject({ milestones });
+    const gone = await call("GET", `/release-notes/${id}/export`);
+    expect([gone.status, gone.text]).toEqual([200, "- 検索\n\n```\nx\n```\n"]);
+    expect(names(gone.headers)).toEqual({ ascii: `release-notes-${"_".repeat(11)}.md`, name: "release-notes-未登録のマイルストーン.md" });
+
+    expect((await call("PUT", "/release-notes/v1", { body: "" })).status).toBe(200);
+    const empty = await call("GET", "/release-notes/v1/export");
+    expect([empty.status, empty.text, names(empty.headers)]).toEqual([200, "", { ascii: "release-notes-v1.md", name: "release-notes-v1.md" }]);
   });
 
   it("入力の誤り・無いもの・使えない ID・読めないノート", async () => {

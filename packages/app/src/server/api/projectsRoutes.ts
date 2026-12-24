@@ -6,6 +6,7 @@ import { PROJECT_NAME } from "@infodb/p3-tasks/core/userConfig.ts";
 import { chatgptRoutes } from "@infodb/p3-tasks/server/api/chatgptRoutes.ts";
 import { apiRoutes, eventStream } from "@infodb/p3-tasks/server/api/routes.ts";
 import { userThemeRoutes, userThemeScriptRoute } from "@infodb/p3-tasks/features/settings/server/userThemeRoutes.ts";
+import { failed } from "@infodb/p3-tasks/server/api/failure.ts";
 import { AI_MANIFEST } from "@infodb/p3-tasks/server/api/manifest.ts";
 import type { Product } from "../../core/products.ts";
 import { observerRoutes } from "@infodb/p3-observer/server/api/routes.ts";
@@ -31,12 +32,14 @@ export function projectsRoutes(registry: ProjectRegistry, opts: { products?: rea
   // /api/mode で返すこの serve の製品（observer の API は startServer が付ける。この部品だけを使うときは tasks だけ）
   const products = opts.products ?? ["tasks"];
   const app = new Hono();
+  app.onError(failed);
   /** 文脈ごとの API（文脈を閉じたら消える） */
   const routes = new WeakMap<P3Context, Hono>();
   const routesOf = (ctx: P3Context) => {
     let r = routes.get(ctx);
     if (!r) {
       r = new Hono();
+      r.onError(failed);
       if (products.includes("observer")) r.route("/observer", observerRoutes({ products, target: { dataDir: ctx.ws.dataDir, milestones: milestoneNames(ctx.ws) } }));
       r.route("/", apiRoutes(ctx, { notify: (kind) => registry.notify(kind) }));
       // 無い API は 404 の JSON（画面の index.html に流さない）
@@ -72,7 +75,7 @@ export function projectsRoutes(registry: ProjectRegistry, opts: { products?: rea
       if (e instanceof RegistryError) return c.json({ error: e.message, code: e.code }, STATUS[e.code]);
       throw e;
     }
-    return forward(c, routesOf(ctx), `/projects/${name}`);
+    return forward(c, routesOf(ctx));
   });
 
   // プロジェクトを書かないデータの API は、どのプロジェクトか分からないので断る
@@ -82,11 +85,10 @@ export function projectsRoutes(registry: ProjectRegistry, opts: { products?: rea
   return app;
 }
 
-/** /api/projects/<名前> を外して、そのプロジェクトの API へ渡す（接続元の情報 c.env はそのまま。ローカルだけの操作の確かめに使う） */
-async function forward(c: Context, target: Hono, prefix: string) {
+/** 先頭の /api/projects/<名前> を外して（名前は %61 のようにエンコードされていてもよい）、そのプロジェクトの API へ渡す（接続元の情報 c.env はそのまま。ローカルだけの操作の確かめに使う） */
+async function forward(c: Context, target: Hono) {
   const url = new URL(c.req.url);
-  const at = url.pathname.indexOf(prefix);
-  url.pathname = url.pathname.slice(at + prefix.length) || "/";
+  url.pathname = url.pathname.replace(/^(\/api)?\/projects\/[^/]+/, "") || "/";
   const raw = c.req.raw;
   const body = raw.method === "GET" || raw.method === "HEAD" ? undefined : raw.body;
   // 本文は流れのまま渡す（Node の fetch は流れの本文に duplex: "half" が要る。型の RequestInit には無い）

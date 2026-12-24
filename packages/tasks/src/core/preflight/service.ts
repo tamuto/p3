@@ -28,6 +28,7 @@ import { AcceptanceInputError, applyAcceptanceOps, criteriaForTask, readDraftCri
 import { currentAnswers, readClarifications, RequirementInputError, requirementInputOf } from "../../features/requirements/shared/clarify.ts";
 import { qualityCriteria, QualityInputError, qualitySnapshot, type QualityConfig } from "../../features/quality/shared/quality.ts";
 import { dataFs, newRequestId, nowIso, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
+import { InputError } from "../inputError.ts";
 import { NotFoundError } from "../store/collection.ts";
 import type { Workspace } from "../store/workspace.ts";
 import { hierarchyNow, reopenAncestors } from "../requestStatus.ts";
@@ -236,7 +237,7 @@ export class PreflightService {
         engine = failing(this.lastDefault, message);
       }
     }
-    if (!engine) throw new Error(`engine ${opts.engine} は利用できません`);
+    if (!engine) throw new InputError(`engine ${opts.engine} は利用できません`);
     // 始めるときの設定に決める（この run の間は個人設定が変わっても使い続ける）
     if (engine.snapshot) {
       const from = engine;
@@ -1108,7 +1109,7 @@ export class PreflightService {
   ) {
     const run = await this.ws.preflight.get(requestId, runId);
     const draft = run?.drafts.find((d) => d.key === key);
-    if (!run || !draft) throw new Error(`${runId}/${key} not found`);
+    if (!run || !draft) throw new InputError(`${runId}/${key} not found`);
     if (opts.expectedTitle !== undefined && draft.title !== opts.expectedTitle) throw new DraftConflictError(draft);
     // 基準を変えるときは、編集を始めたときの基準と今の基準を比べる（同じ題のまま他で基準が変わっても上書きしない）
     if (opts.expectedCriteria !== undefined && !sameCriteria(draft.acceptanceCriteria, opts.expectedCriteria)) throw new DraftConflictError(draft, "criteria");
@@ -1203,7 +1204,7 @@ export class PreflightService {
     const run = await this.ws.preflight.get(requestId, runId);
     const child = run?.children?.find((c) => c.key === key);
     if (!run || !child) throw new NotFoundError(`${runId}/${key}`);
-    if (run.adoption) throw new Error(`${runId} は子の採用を始めています（案は変えられません）`);
+    if (run.adoption) throw new InputError(`${runId} は子の採用を始めています（案は変えられません）`);
     if (opts.expectedTitle !== undefined && child.title !== opts.expectedTitle) throw new ChildConflictError(child);
     const next = { ...child, ...patch, key };
     await this.ws.preflight.saveChild(requestId, runId, next);
@@ -1227,18 +1228,18 @@ export class PreflightService {
 
   private async adoptReserved(requestId: string, runId: string, actor: string, opts: { version?: string }): Promise<AdoptionResult> {
     const run = await this.ws.preflight.get(requestId, runId);
-    if (!run || run.status !== "completed") throw new Error("完了した preflight のみ採用できます");
-    if (!run.children) throw new Error(`${runId} は子の案の run ではありません（タスク案は p3 accept でタスク化します）`);
-    if (run.adoption?.done) throw new Error(`既に採用済みです: ${Object.values(run.adoption.reserved).join(", ")}`);
+    if (!run || run.status !== "completed") throw new InputError("完了した preflight のみ採用できます");
+    if (!run.children) throw new InputError(`${runId} は子の案の run ではありません（タスク案は p3 accept でタスク化します）`);
+    if (run.adoption?.done) throw new InputError(`既に採用済みです: ${Object.values(run.adoption.reserved).join(", ")}`);
     const problems = draftProblems(run, this.ws.tasksOf(requestId).list().map((t) => t.id));
-    if (problems.length) throw new Error(`子の案に問題があるので採用しません（直すか再評価してください）: ${problems.join(" / ")}`);
+    if (problems.length) throw new InputError(`子の案に問題があるので採用しません（直すか再評価してください）: ${problems.join(" / ")}`);
     const match = await this.inputMatch(requestId, run, { fresh: true });
     if (match.status !== "same") throw new StaleInputError(requestId, runId, match);
     const resuming = !!run.adoption;
     if (!resuming && opts.version !== undefined && opts.version !== childrenVersion(run.children)) throw new ChildDraftsChangedError(runId);
     // 新しい採用は案のキーの数の順（C1, C2, C10）に作り、その順で親の表示順に足す。キーの順は実行の順を表さない
     const keys = run.adoption?.keys ?? run.children.filter((c) => c.include).map((c) => c.key).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-    if (!keys.length) throw new Error("採用した子の案がありません");
+    if (!keys.length) throw new InputError("採用した子の案がありません");
 
     // ID の予約（書く前に run.json に残す）
     const state = run.adoption ?? { reserved: {}, created: [], keys, done: false };
@@ -1334,10 +1335,10 @@ export class PreflightService {
 
   private async materializeReserved(requestId: string, runId: string, actor: string): Promise<MaterializeResult> {
     const run = await this.ws.preflight.get(requestId, runId);
-    if (!run || run.status !== "completed") throw new Error("完了した preflight のみタスク化できます");
-    if (run.children) throw new Error(`${runId} は子の要望の案の run です（タスクではなく子を作ります。p3 accept で採用します）`);
+    if (!run || run.status !== "completed") throw new InputError("完了した preflight のみタスク化できます");
+    if (run.children) throw new InputError(`${runId} は子の要望の案の run です（タスクではなく子を作ります。p3 accept で採用します）`);
     const resuming = run.materialization && !run.materialization.done;
-    if (!resuming && run.materialized?.length) throw new Error(`既にタスク化済みです: ${run.materialized.join(", ")}`);
+    if (!resuming && run.materialized?.length) throw new InputError(`既にタスク化済みです: ${run.materialized.join(", ")}`);
     const match = await this.inputMatch(requestId, run, { fresh: true });
     if (match.status !== "same") throw new StaleInputError(requestId, runId, match);
     const tasks = this.ws.tasksOf(requestId);
@@ -1346,11 +1347,11 @@ export class PreflightService {
     if (quality?.state === "invalid") throw new QualityInputError("quality_unreadable", `project.yaml の品質基準が読めないためタスク化できません。ファイルを直してください: ${quality.problems.join(" / ")}`);
     const standards = quality?.state === "set" ? quality.config : undefined;
     const drafts = resuming ? run.drafts.filter((d) => d.key in run.materialization!.created || d.include) : run.drafts.filter((d) => d.include);
-    if (!drafts.length) throw new Error("採用したタスク案がありません");
+    if (!drafts.length) throw new InputError("採用したタスク案がありません");
     // 作った記録と依存はキーで引くので、重なっていれば何も書かずに断る（手で足した案のファイルなど）
     const repeated = [...new Set(drafts.map((d) => d.key))].map((key) => drafts.filter((d) => d.key === key)).filter((same) => same.length > 1);
     if (repeated.length) {
-      throw new Error(
+      throw new InputError(
         `タスク案のキーが重なっています: ${repeated.map((same) => `${same[0].key}（${same.map((d) => d.title).join(" / ")}）`).join("、")}。` +
           `${join(this.ws.preflight.runDir(requestId, runId), "drafts")} の案の key を直してからタスク化してください`,
       );

@@ -1,3 +1,4 @@
+import { InputError } from "../inputError.ts";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -23,7 +24,7 @@ export class NoteStore {
   /** requestHash: 書いた時点の要望のタイトル・本文の識別子（core/preflight/input.ts の inputHash。回答は含めない） */
   async add(requestId: string, body: string, actor?: string, requestHash?: string): Promise<PreflightNote> {
     const text = body.trim();
-    if (!text) throw new Error("メモが空です");
+    if (!text) throw new InputError("メモが空です");
     for (;;) {
       const createdAt = nowIso();
       const stamp = createdAt.replace(/[-:]/g, "").replace("T", "-").slice(0, 15);

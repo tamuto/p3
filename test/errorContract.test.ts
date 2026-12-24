@@ -1,6 +1,8 @@
 import type { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { reportError } from "../packages/tasks/src/cli/tasksCli.ts";
+import { InputError } from "../packages/tasks/src/core/inputError.ts";
+import { PreflightBusyError } from "../packages/tasks/src/core/preflight/service.ts";
 import { UsageError } from "../packages/shared/src/node/usage.ts";
 import { ConflictError, NotFoundError } from "../packages/tasks/src/core/store/collection.ts";
 import { UserConfigError } from "../packages/tasks/src/core/userConfig.ts";
@@ -75,6 +77,7 @@ describe("CLI: エラー → 終了コードと標準エラー", () => {
     ["品質基準の置き換えの競合", new QualityInputError("quality_conflict", "変わった"), 3, /^変わった\n$/],
     ["回答の入力（前置きなし）", new RequirementInputError("不正"), 1, /^不正\n$/],
     ["停止の入力（前置きなし）", new BlockInputError("block_invalid", "不正"), 1, /^不正\n$/],
+    ["Preflight が動いている（エラー: を付ける）", new PreflightBusyError("実行中"), 1, /^エラー: 実行中\n$/],
     ["そのほかの失敗（エラー: を付ける）", new Error("想定外"), 1, /^エラー: 想定外\n$/],
   ];
   it.each(cases)("%s", (_name, e, code, err) => {
@@ -114,7 +117,13 @@ describe("API: エラー → HTTP の状態と code", () => {
       [new UserConfigError("壊れた"), 500, undefined],
       [new ReloadError("読めない"), 503, undefined],
       [new ArchivedTaskReadError("読めない"), 500, "archive_unreadable"],
-      [new Error("想定外"), 400, undefined],
+      [new Error("想定外"), 500, undefined],
+      [new SyntaxError("中の処理の JSON"), 500, undefined],
+      [new InputError("受けられない"), 400, undefined],
+      [new UsageError("使い方"), 400, undefined],
+      [new OpRuleError("できない"), 400, undefined],
+      [new ProjectInputError("不正"), 400, undefined],
+      [new PreflightBusyError("実行中"), 409, "preflight_busy"],
     ];
     for (const [e, status, code] of cases) {
       const r = await api(app, e);
