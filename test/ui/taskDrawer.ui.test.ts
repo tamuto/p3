@@ -230,4 +230,72 @@ describe.skipIf(!inject("chromium").available)("タスク詳細とボード", ()
       await until.value(d.getByLabel("本文 (Markdown)"), "送った本文に書き足した");
     });
   });
+
+  it("ボード: Tab で届くカードを Enter・Space で開け、ドラッグを途中でやめると表示が戻り、列に放せば移る", async () => {
+    const { page, step } = s;
+    const card = page.locator("article").filter({ hasText: "申請の保存" });
+    const entry = page.getByRole("button", { name: "T002 申請の保存 の詳細を開く" });
+    await step("キーボードで開く（ページは送られない）", async () => {
+      await page.goto(`/requests/${ids.a}/board`);
+      await until.visible(card);
+      await page.getByRole("checkbox", { name: "停止中のみ" }).focus();
+      for (let i = 0; i < 6 && !(await entry.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press("Tab");
+      expect(await entry.evaluate((e) => e === document.activeElement)).toBe(true);
+      expect(await card.evaluate((e) => getComputedStyle(e).boxShadow)).not.toBe(await page.locator("article").filter({ hasText: "申請の画面" }).evaluate((e) => getComputedStyle(e).boxShadow));
+      for (const key of ["Enter", "Space"]) {
+        const before = await page.evaluate(() => history.length);
+        await entry.focus();
+        await page.keyboard.press(key);
+        await until.value(drawer(page).getByLabel("題", { exact: true }), "申請の保存");
+        expect((await page.evaluate(() => history.length)) - before).toBeLessThanOrEqual(1);
+        expect(await page.getByTestId("request-content").evaluate((e) => e.scrollTop)).toBe(0);
+        await close(page).click();
+        await until.count(drawer(page), 0);
+      }
+      await card.click();
+      await until.visible(drawer(page));
+      await close(page).click();
+    });
+    await step("列の外で放す・中断すると半透明が戻り、状態は変わらない", async () => {
+      const faded = () => card.evaluate((e) => e.classList.contains("opacity-50"));
+      const from = (await card.boundingBox())!;
+      const grab = async () => {
+        await page.mouse.move(from.x + from.width - 20, from.y + from.height - 8);
+        await page.mouse.down();
+        await page.mouse.move(from.x + from.width - 60, from.y + from.height - 8, { steps: 4 });
+        await expect.poll(faded, { timeout: 15_000 }).toBe(true);
+      };
+      await grab();
+      await page.mouse.move(5, 5, { steps: 4 });
+      await page.mouse.up();
+      await expect.poll(faded, { timeout: 15_000 }).toBe(false);
+      await grab();
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      await expect.poll(faded, { timeout: 15_000 }).toBe(false);
+      await until.visible(page.locator("section").filter({ has: page.getByText("未着手", { exact: true }) }).locator("article").filter({ hasText: "申請の保存" }));
+    });
+    await step("列に放すと移る", async () => {
+      const doing = page.locator("section").filter({ has: page.locator("header").getByText("作業中", { exact: true }) });
+      await card.dragTo(doing);
+      await until.visible(doing.locator("article").filter({ hasText: "申請の保存" }));
+    });
+    await step("追加の画面は、ボタンからも URL からも何度でも開け、閉じるとボタンへ戻り、URL に残らない", async () => {
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      const add = page.getByRole("button", { name: "＋ タスクを追加" });
+      const dialog = page.getByRole("dialog", { name: /タスクを追加/ });
+      for (const way of ["ボタン", "URL", "ボタン", "URL"]) {
+        if (way === "URL") await page.evaluate((u) => history.pushState(null, "", u), `/requests/${ids.a}/board?add=1`);
+        else await add.click();
+        await until.visible(dialog);
+        await expect.poll(() => new URL(page.url()).search, { timeout: 15_000 }).toBe("");
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden" });
+        await expect.poll(() => add.evaluate((e) => e === document.activeElement), { timeout: 15_000 }).toBe(true);
+      }
+      expect(errors).toEqual([]);
+    });
+    await reloadData(page);
+  });
 });
