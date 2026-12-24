@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mapHostPath, movePath } from "./hostPathMap.mjs";
+import { createSteps } from "./verifySteps.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const args = process.argv.slice(2);
@@ -35,21 +36,8 @@ const image = option("image") ?? "infodb-p3:verify-host-paths";
 const base = resolve(option("work") ?? dirname(ROOT));
 const work = mkdtempSync(join(base, ".p3-verify-host-paths-"));
 const tag = `p3-verify-hp-${process.pid}`;
-const results = [];
 const cleanup = [];
-
-const step = async (name, f) => {
-  process.stderr.write(`… ${name}\n`);
-  try {
-    const detail = await f();
-    results.push({ name, ok: true, detail });
-    process.stderr.write(`✓ ${name}${detail ? `  ${detail}` : ""}\n`);
-  } catch (e) {
-    results.push({ name, ok: false, detail: e.message });
-    process.stderr.write(`✗ ${name}\n  ${e.message.split("\n").join("\n  ")}\n`);
-    throw e;
-  }
-};
+const { results, step, fail } = createSteps();
 const check = (cond, message) => {
   if (!cond) throw new Error(message);
 };
@@ -170,7 +158,8 @@ try {
     check(!rr.ok && rr.paths[0].reason === "inspect-failed", `繋がらない DOCKER_HOST: ${JSON.stringify(rr.paths[0])}`);
     return `volume: ${(vol.r.stderr + vol.r.stdout).split("\n").find((l) => l.startsWith("次にすること")) ?? ""} / DOCKER_HOST: ${rr.paths[0].reason}`;
   });
-} catch {
+} catch (e) {
+  fail("段の外の準備", e);
   process.exitCode = 1;
 } finally {
   for (const f of cleanup.reverse()) {
@@ -180,9 +169,15 @@ try {
       // 片付けの失敗は結果に影響させない
     }
   }
-  if (!flag("keep")) rmSync(work, { recursive: true, force: true });
-  else process.stderr.write(`残しました: ${work}\n`);
-  const left = docker("ps", "-a", "--filter", "label=infodb.p3", "--format", "{{.Names}}");
-  if (left) process.stderr.write(`P3 のラベルのコンテナが残っています: ${left}\n`);
+  try {
+    if (!flag("keep")) rmSync(work, { recursive: true, force: true });
+    else process.stderr.write(`残しました: ${work}\n`);
+    const left = docker("ps", "-a", "--filter", "label=infodb.p3", "--format", "{{.Names}}");
+    if (left) process.stderr.write(`P3 のラベルのコンテナが残っています: ${left}\n`);
+  } catch (e) {
+    // 検証の結果とは分けて知らせる（上に出した失敗と通過数を隠さない）
+    process.stderr.write(`後片付けか、残ったコンテナの確認ができませんでした: ${e.message}\n`);
+    process.exitCode = 1;
+  }
   process.stderr.write(`\n${results.filter((r) => r.ok).length}/${results.length} 通過\n`);
 }
