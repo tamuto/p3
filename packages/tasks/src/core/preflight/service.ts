@@ -1343,6 +1343,14 @@ export class PreflightService {
     const standards = quality?.state === "set" ? quality.config : undefined;
     const drafts = resuming ? run.drafts.filter((d) => d.key in run.materialization!.created || d.include) : run.drafts.filter((d) => d.include);
     if (!drafts.length) throw new Error("採用したタスク案がありません");
+    // 作った記録と依存はキーで引くので、重なっていれば何も書かずに断る（手で足した案のファイルなど）
+    const repeated = [...new Set(drafts.map((d) => d.key))].map((key) => drafts.filter((d) => d.key === key)).filter((same) => same.length > 1);
+    if (repeated.length) {
+      throw new Error(
+        `タスク案のキーが重なっています: ${repeated.map((same) => `${same[0].key}（${same.map((d) => d.title).join(" / ")}）`).join("、")}。` +
+          `${join(this.ws.preflight.runDir(requestId, runId), "drafts")} の案の key を直してからタスク化してください`,
+      );
+    }
 
     // 基準が読めない案はタスク化しない（まだ作っていない案だけ。直してからやり直す）
     const unreadable = drafts.filter((d) => d.acceptanceProblems?.length && !(resuming && d.key in run.materialization!.created));
@@ -1375,8 +1383,8 @@ export class PreflightService {
 
     for (const d of drafts) {
       const marker = `> preflight: ${runId} / ${d.key}`;
-      // やり直しでは、前回作ったタスク（本文の印で分かる）を使う
-      const made = tasks.get(state.created[d.key] ?? "") ?? tasks.list().find((t) => t.body.includes(marker));
+      // やり直しでは、前回作ったタスク（本文の印で分かる。D1 と D10 を取り違えないよう行ごとに比べる）を使う
+      const made = tasks.get(state.created[d.key] ?? "") ?? tasks.list().find((t) => t.body.split("\n").some((line) => line.trimEnd() === marker));
       const t =
         made ??
         (await tasks.create(
@@ -1405,9 +1413,8 @@ export class PreflightService {
     for (const d of drafts) {
       const id = keyToId.get(d.key)!;
       const cur = tasks.require(id);
-      const deps: Relation[] = d.dependsOn
-        .map((k) => keyToId.get(k))
-        .filter((t): t is string => !!t && !cur.relations.some((r) => r.type === "depends_on" && r.target === t))
+      const deps: Relation[] = [...new Set(d.dependsOn.map((k) => keyToId.get(k)))]
+        .filter((t): t is string => !!t && t !== id && !cur.relations.some((r) => r.type === "depends_on" && r.target === t))
         .map((target) => ({ type: "depends_on", target, origin: "preflight" }));
       if (deps.length) {
         const t = await tasks.update(id, { relations: [...cur.relations, ...deps] }, { actor });
