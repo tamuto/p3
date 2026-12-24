@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { pageOverflow } from "./layout.ts";
-import { openScenario, until, type Scenario } from "./scenario.ts";
+import { failOnce, openScenario, until, type Scenario } from "./scenario.ts";
 import type { UiEnv } from "./env.ts";
 
 const ids = { parent: "", child: "", grand: "", single: "", solo: "", a: "", b: "" };
@@ -81,9 +81,7 @@ describe.skipIf(!inject("chromium").available)("親子の要望の画面", () =>
     await step("付け替えに失敗したら選んだ親を残し、やり直せる", async () => {
       await page.goto(`/requests/${ids.grand}`);
       await family.getByLabel("親の要望").selectOption(ids.single);
-      await page.route(`**/api/requests/${ids.grand}`, (r) => (r.request().method() === "PATCH" ? r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "boom" }) }) : r.fallback()), {
-        times: 1,
-      });
+      await failOnce(page, `**/api/requests/${ids.grand}`, "PATCH", { contentType: "application/json", body: JSON.stringify({ error: "boom" }) });
       await family.getByRole("button", { name: "親を保存" }).click();
       await until.visible(family.getByRole("alert").filter({ hasText: "選んだ親は残してあります" }));
       expect(await family.getByLabel("親の要望").inputValue()).toBe(ids.single);
