@@ -34,6 +34,25 @@ const rejectsWith = async (p: Promise<unknown>, code: string, reason?: string) =
 };
 
 describe("親子の保存と読み込み", () => {
+  it("要望を作る入力に p3 が管理する項目・以前の版の項目があっても、単独でも子でも保存しない。ほかの項目と親からの継承は変わらない", async () => {
+    const { ctx } = await setup();
+    const parent = await createRequest(ctx, { title: "親", due: "2026-12-01", milestone: "v1", tags: ["feature"] });
+    // 型の無い入力（API の本文など）を通す
+    const direct: object = { clarifyAnswers: [{ id: "Q1", answer: "はい" }], requirementProblems: ["直接"], requirementSources: ["直接"], premiseChanges: ["直接"], checkedAt: "2026-01-01" };
+    const solo = await createRequest(ctx, { ...direct, title: "単独", body: "本文", tags: ["infra"] });
+    const child = await createRequest(ctx, { ...direct, title: "子", body: "本文", parent: parent.id });
+    await ctx.ws.reloadAll();
+    for (const r of [solo, child]) {
+      const { data } = parseFrontmatter(readFileSync(ctx.ws.requests.path(r.id), "utf8"));
+      for (const key of Object.keys(direct)) {
+        expect(r, key).not.toHaveProperty(key);
+        expect(data, key).not.toHaveProperty(key);
+      }
+    }
+    expect(ctx.ws.requests.require(solo.id)).toMatchObject({ title: "単独", body: "本文\n", tags: ["infra"] });
+    expect(ctx.ws.requests.require(child.id)).toMatchObject({ title: "子", body: "本文\n", parent: parent.id, due: "2026-12-01", milestone: "v1", tags: ["feature"] });
+  });
+
   it("親の無い今までのファイルはそのまま読め、parent を書かない", async () => {
     const { ctx } = await setup();
     const r = await createRequest(ctx, { title: "単独" });

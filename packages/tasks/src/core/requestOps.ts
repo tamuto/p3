@@ -266,7 +266,8 @@ export async function createRequest(ctx: P3Context, input: Partial<Request> & { 
     checkMilestone(ctx, inp.milestone);
     return ctx.ws.requests.create({ body: "", areas: [], tags: [], ...inp, status: "draft" }, actor);
   };
-  const { parent, ...rest } = withMilestoneId(ctx, input);
+  // p3 が管理する項目は入力から書かない（変えるときと同じ）
+  const { parent, ...rest } = withMilestoneId(ctx, withoutManaged(input, REQUEST_FIELD_GROUPS));
   const r = parent ? await withNewChild(ctx.ws, parent, rest, (inp) => create({ ...inp, title: input.title })) : await create(rest);
   changed(ctx, "request", r.id);
   if (r.parent) changed(ctx, "request", r.parent);
