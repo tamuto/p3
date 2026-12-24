@@ -112,6 +112,28 @@ describe("p3 のタスク操作（--req で要望を指定）", () => {
   });
 });
 
+describe("p3 whoami の説明と方針", () => {
+  it("設定した説明と方針を JSON と通常の出力に出し、未設定は null にして行を出さない", async () => {
+    const { root } = await initialized();
+    p3(root, ["config", "set", "description=", "instructions="]);
+    const none = p3(root, ["whoami", "--json"]).json();
+    expect(none).toMatchObject({ description: null, instructions: null });
+    const before = p3(root, ["whoami"]).out;
+    expect(before).not.toMatch(/^(説明|方針) /m);
+
+    expect(p3(root, ["config", "set", "instructions=CI は入れない\n依存は増やさない"]).code).toBe(0);
+    expect(p3(root, ["whoami", "--json"]).json()).toEqual({ ...none, instructions: "CI は入れない\n依存は増やさない" });
+    expect(p3(root, ["whoami"]).out).not.toMatch(/^説明 /m);
+
+    expect(p3(root, ["config", "set", "description=手元だけで使う道具"]).code).toBe(0);
+    expect(p3(root, ["whoami", "--json"]).json()).toEqual({ ...none, description: "手元だけで使う道具", instructions: "CI は入れない\n依存は増やさない" });
+    const after = p3(root, ["whoami"]).out;
+    expect(after).toMatch(/^説明 {10}手元だけで使う道具\n方針 {10}CI は入れない\n {14}依存は増やさない$/m);
+    // 前からある行は変わらない
+    expect(after.replace(/^説明 [^]*?依存は増やさない\n/m, "")).toBe(before);
+  });
+});
+
 describe("要望の作業ツリー", () => {
   it("要望のブランチ・作業ツリーの中では要望の指定を省け、書き込みはメインの .p3/ に行く", async () => {
     const { root, rid } = await initialized();
