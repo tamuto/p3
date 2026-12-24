@@ -6,6 +6,7 @@ import { DockerAbortError } from "../packages/tasks/src/core/preflight/docker.ts
 import {
   containerIdCandidates,
   deepestMount,
+  mapPath,
   parseMountinfo,
   resolveHostPaths,
   systemProbe,
@@ -177,6 +178,67 @@ describe("マウントするパスを Docker のホストのパスに決める�
     expect(deepestMount(mounts, "/w/y")?.fsType).toBe("tmpfs");
     expect(deepestMount(mounts, "/w/x/z")?.root).toBe("/c");
     expect(deepestMount(mounts, "/wx")?.mountPoint).toBe("/");
+  });
+});
+
+describe("マウント先の別名（リンクを通した Destination）", () => {
+  // /var/run → /run。Docker は書かれたままの Destination を返し、mountinfo は実体になる
+  const links = { "/var/run": "/run" };
+  const mountinfo = () => [MOUNTINFO, line(12, "/srv/run", "/run/host"), line(13, "/srv/deep", "/run/host/deep"), line(14, "/var/lib/docker/volumes/v/_data", "/run/host/vol")].join("\n");
+  const Mounts = [
+    ...INSPECT.Mounts!,
+    { Type: "bind", Source: "/srv/run", Destination: "/var/run/host/" },
+    { Type: "bind", Source: "/srv/deep", Destination: "/var/run/host/deep" },
+    { Type: "volume", Source: "/var/lib/docker/volumes/v/_data", Destination: "/var/run/host/vol" },
+  ];
+  const aliased = (mounts = Mounts) => probe({ mountinfo, links, containers: [{ ...INSPECT, Mounts: mounts }] });
+
+  it("別名で書かれた一番深い bind に当て、配下のパスを残す。bind でなければ止める", async () => {
+    const r = await resolveHostPaths(["/var/run/host/a/b", "/run/host/deep", "/var/run/host/deep/c", "/var/run/host/vol/d"], { pathMap: [], probe: aliased() });
+    expect(hosts(r)).toEqual(["auto:/srv/run/a/b", "auto:/srv/deep", "auto:/srv/deep/c", "stop:not-bind"]);
+  });
+
+  it("手で書いた対応との一致・食い違いを確かめられる。自分のコンテナに無いマウント・元が違うマウントは、取り違えとして止める", async () => {
+    const at = async (host: string, p = aliased()) => (await resolveHostPaths(["/var/run/host/a"], { pathMap: [["/var/run/host", host]], probe: p })).paths[0];
+    expect(await at("/srv/run")).toMatchObject({ ok: true, origin: "manual", host: "/srv/run/a", verified: true });
+    expect(await at("/srv/other")).toMatchObject({ ok: false, reason: "conflict" });
+    const without = () => aliased(Mounts.filter((m) => m.Source !== "/srv/run"));
+    expect(hosts(await resolveHostPaths(["/var/run/host/a"], { pathMap: [], probe: without() }))).toEqual(["stop:self-mismatch"]);
+    expect(await at("/srv/run", without())).toMatchObject({ ok: true, origin: "manual", verified: false });
+    const swapped = aliased(Mounts.map((m) => (m.Source === "/srv/run" ? { ...m, Source: "/x/unrelated" } : m)));
+    expect(hosts(await resolveHostPaths(["/var/run/host/a"], { pathMap: [], probe: swapped }))).toEqual(["stop:self-mismatch"]);
+  });
+});
+
+describe("手で書いた対応の区切り", () => {
+  it("末尾の / の有無とルートの指定で、区切りが重なったり欠けたりしない。当たった対応は書かれたまま返す", () => {
+    const cases: [[string, string], string, string][] = [
+      ...(["/work", "/work/"].flatMap((from) => ["/host", "/host/"].flatMap((to) => [
+        [[from, to], "/work", "/host"],
+        [[from, to], "/work/", "/host"],
+        [[from, to], "/work/a/b", "/host/a/b"],
+        [[from, "/"], "/work", "/"],
+        [[from, "/"], "/work/a", "/a"],
+      ])) as [[string, string], string, string][]),
+      [["/", "/host"], "/", "/host"],
+      [["/", "/host"], "/a/b", "/host/a/b"],
+      [["/", "/host/"], "/a", "/host/a"],
+      [["/", "/"], "/", "/"],
+      [["/", "/"], "/a", "/a"],
+      [["/work//", "/host//"], "/work/a", "/host/a"],
+    ];
+    for (const [rule, local, host] of cases) {
+      const r = mapPath([rule], local);
+      expect(r.host, `${rule.join("=")} ${local}`).toBe(host);
+      expect(r.rule).toBe(rule);
+    }
+  });
+
+  it("似た前置きには当てず、複数が当たれば前の対応を使い、どれにも当たらなければ入力のまま返す", () => {
+    for (const from of ["/work", "/work/"]) for (const p of ["/worker", "/worker/a", "/wor", "/"]) expect(mapPath([[from, "/host"]], p)).toEqual({ host: p });
+    expect(mapPath([["/work/", "/first"], ["/work/a", "/second"]], "/work/a").host).toBe("/first/a");
+    expect(mapPath([["/work/a/", "/second"], ["/work", "/first"]], "/work/a/x").host).toBe("/second/x");
+    expect(mapPath([["/work", "/host"]], "/other/")).toEqual({ host: "/other/" });
   });
 });
 
