@@ -198,4 +198,43 @@ describe.skipIf(!inject("chromium").available)("読み直しの順番（画面�
       await until.value(page.locator("#rn-body"), "");
     });
   });
+
+  it("レビュー: 一覧は最後の取得だけを使い、評価する内容だけ読めなくても履歴を出し、画面を離れると進み具合を取りにいかない", async () => {
+    const { page, step } = s;
+    const panel = page.getByRole("tabpanel", { name: "レビュー" });
+    const LIST = /\/api\/milestones\/1\.0\.0\/reviews$/;
+    const run = { id: "MR-20261225-000000-aaaa", status: "running", startedAt: "2026-12-25T00:00:00.000Z", log: [{ at: "2026-12-25T00:00:00.000Z", kind: "info", text: "調べています" }] };
+    const running = { items: [{ state: "ok", run, units: [], inputHash: "x" }] };
+    await step("一覧の順番と、失敗からの復帰", async () => {
+      const held = await hold(page, LIST);
+      await page.goto("/release-notes?tab=review&m=1.0.0");
+      const first = await held.take();
+      await reloadData(page);
+      const second = await held.take();
+      await arrived(page, second, { error: "読めません" }, 500);
+      await until.visible(panel.getByText("読み込めませんでした: 読めません"));
+      await arrived(page, first, { items: [] });
+      expect(await panel.getByText("読み込めませんでした: 読めません").count()).toBe(1);
+      await panel.getByRole("button", { name: "もう一度読み込む" }).click();
+      await arrived(page, await held.take(), { items: [] });
+      await until.visible(panel.getByText("読み直しを確かめる"));
+      expect(await panel.getByText(/読み込めませんでした/).count()).toBe(0);
+      await held.end();
+    });
+    await step("評価する内容だけ読めない。離れたら取りにいかない", async () => {
+      let asked = 0;
+      await page.route(LIST, (r) => json(r, running));
+      await page.route(/\/api\/milestones\/1\.0\.0\/reviews\/MR-[^/]+$/, (r) => (asked++, json(r, { run, owner: { state: "alive" } })));
+      await page.route(/\/api\/milestones\/1\.0\.0\/review-preview$/, (r) => json(r, { error: "読めません" }, 500));
+      await reloadData(page);
+      await until.visible(panel.getByRole("list", { name: "進み具合" }).getByText("調べています"));
+      await until.visible(panel.getByText(/このマイルストーンは project.yaml にありません/));
+      await expect.poll(() => asked, { timeout: 15_000 }).toBeGreaterThan(1);
+      await page.evaluate(() => history.pushState(null, "", "/release-notes?tab=milestones"));
+      await until.count(panel, 0);
+      const left = asked;
+      await new Promise((r) => setTimeout(r, 2500));
+      expect(asked).toBe(left);
+    });
+  });
 });
