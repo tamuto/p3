@@ -164,4 +164,73 @@ describe.skipIf(!inject("chromium").available)("定期の取得と応答の順�
       expect(errors).toEqual([]);
     });
   });
+
+  it("ChatGPT の接続: 始められなければ空のタブを閉じて理由を残し、移る前に元の画面への参照を切る。待機中は3秒ごとに読み直す", async () => {
+    const { step } = s;
+    const page = await s.open({ width: 1280 });
+    const off = { connected: false, planAllowed: false };
+    const waiting = () => ({ ...off, pending: { url: "https://auth.example/start", redirectUri: "http://127.0.0.1:1455/auth/callback", expiresAt: "2099-01-01T00:00:00.000Z" } });
+    let state: unknown = off;
+    let fail = false;
+    let loads = 0;
+    let login: (r: Route) => Promise<void> = (r) => json(r, { error: "待ち受けられません" }, 500);
+    await page.route("**/api/chatgpt", (r) => (loads++, fail ? json(r, { error: "状態を読めません" }, 500) : json(r, state)));
+    await page.route("**/api/chatgpt/login", (r) => login(r));
+    await page.route("**/api/chatgpt/cancel", (r) => json(r, {}));
+    // 開いたタブの代わりを記録する
+    await page.addInitScript(() => {
+      const w = window as unknown as { log: unknown[]; blockPopup?: boolean };
+      w.log = [];
+      window.open = (url, target, features) => {
+        w.log.push(["open", url, target, features]);
+        if (w.blockPopup) return null;
+        const tab = { opener: window as unknown, location: { set href(u: string) { w.log.push(["href", u, tab.opener === null]); } }, close: () => void w.log.push(["close"]) };
+        return tab as unknown as Window;
+      };
+    });
+    const log = () => page.evaluate(() => (window as unknown as { log: unknown[] }).log);
+    const button = page.getByRole("button", { name: /ChatGPT/ }).first();
+    await page.clock.install();
+    await page.goto("/settings?tab=personal");
+
+    await step("始められなければ、空のタブを閉じ、状態を取り直せても理由が残る", async () => {
+      await button.click();
+      await until.visible(page.getByText("待ち受けられません"));
+      await until.enabled(button);
+      expect(await log()).toEqual([["open", "", "_blank", undefined], ["close"]]);
+    });
+    await step("始められたら、参照を切ってから移る", async () => {
+      login = (r) => ((state = waiting()), json(r, { url: "https://auth.example/start", redirectUri: "", expiresAt: "" }));
+      await button.click();
+      await until.visible(page.getByRole("link", { name: "ここを開いてください" }));
+      expect((await log()).slice(2)).toEqual([["open", "", "_blank", undefined], ["href", "https://auth.example/start", true]]);
+    });
+    await step("待機中は3秒ごと（毎回別の内容でも作り直さない）。取れない間だけエラーを出す", async () => {
+      await page.clock.runFor(100);
+      const before = loads;
+      for (let i = 0; i < 6; i++) await page.clock.runFor(1500);
+      await expect.poll(() => loads - before, { timeout: 15_000 }).toBe(3);
+      fail = true;
+      await page.clock.runFor(3000);
+      await until.visible(page.getByText(/状態を読めません/));
+      fail = false;
+      await page.clock.runFor(3000);
+      await until.count(page.getByText(/状態を読めません/), 0);
+    });
+    await step("待機が終わったら読み直しも止まる", async () => {
+      state = off;
+      await page.getByRole("button", { name: "取り消す", exact: true }).click();
+      await until.visible(button);
+      const before = loads;
+      await page.clock.runFor(10_000);
+      expect(loads).toBe(before);
+    });
+    await step("タブを開けないときは、参照を渡さずに開き直し、待機の画面からも開ける", async () => {
+      await page.evaluate(() => ((window as unknown as { blockPopup: boolean }).blockPopup = true));
+      await button.click();
+      await until.visible(page.getByRole("link", { name: "ここを開いてください" }));
+      expect((await log()).at(-1)).toEqual(["open", "https://auth.example/start", "_blank", "noopener,noreferrer"]);
+      expect(await page.getByRole("link", { name: "ここを開いてください" }).getAttribute("href")).toBe("https://auth.example/start");
+    });
+  });
 });
