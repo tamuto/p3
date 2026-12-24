@@ -232,10 +232,12 @@ export class CodexWorkspaceEngine implements PreflightEngine {
     let status: EngineStatus;
     try {
       if (auth.mode === "none") throw new Error(auth.reason);
+      // 選ばれた認証だけを確かめる（ChatGPT で動かすなら、旧来の設定は使わないので見ない）
+      const legacy = auth.mode === "legacy" ? legacyAuth(cfg) : undefined;
       await run("docker", ["version", "--format", "{{.Server.Version}}"], { timeout: 5000 });
-      if (cfg.authVolume) {
-        await run("docker", ["volume", "inspect", cfg.authVolume], { timeout: 5000 }).catch(() => {
-          throw new Error(`認証情報のボリューム ${cfg.authVolume} がありません`);
+      if (legacy?.authVolume) {
+        await run("docker", ["volume", "inspect", legacy.authVolume], { timeout: 5000 }).catch(() => {
+          throw new Error(`認証情報のボリューム ${legacy.authVolume} がありません`);
         });
       }
       const image = await run("docker", ["image", "inspect", "--format", "{{.Created}}", DEFAULT_IMAGE], { timeout: 5000 })
@@ -244,7 +246,7 @@ export class CodexWorkspaceEngine implements PreflightEngine {
       const by =
         auth.mode === "chatgpt"
           ? `ChatGPT プラン（${auth.email ?? "サインイン済み"}）`
-          : `旧来の認証 ${cfg.authVolume ? `ボリューム ${cfg.authVolume}` : cfg.authFile}`;
+          : `旧来の認証 ${legacy?.authVolume ? `ボリューム ${legacy.authVolume}` : legacy?.authFile}`;
       status = {
         name: "codex",
         ok: true,
@@ -288,7 +290,7 @@ export class CodexWorkspaceEngine implements PreflightEngine {
       await this.prepareImage(cfg, log, signal);
       const command =
         cfg.command?.({ repos, data: null, auth: auth.mode }) ??
-        withMounts(dockerCommand(PLACEHOLDER, auth.mode === "chatgpt" ? { accessTokenEnv: ACCESS_TOKEN_ENV } : { authVolume: cfg.authVolume, authFile: cfg.authFile }), repos, null);
+        withMounts(dockerCommand(PLACEHOLDER, auth.mode === "chatgpt" ? { accessTokenEnv: ACCESS_TOKEN_ENV } : legacyAuth(cfg)), repos, null);
       return this.launched("ask", cfg, command, mappings, log, signal, (launch, onError) =>
         this.session(cfg, launch, env, log, signal, onError, async (session, turnStarts) => {
           const result = await converse(session, input, { auth, log, signal, turnStarts, stop: launch.stop });
@@ -316,6 +318,7 @@ export class CodexWorkspaceEngine implements PreflightEngine {
     }
     const auth = await this.auth(cfg);
     if (auth.mode === "none") throw new CodexUnavailableError(auth.reason);
+    if (auth.mode === "legacy") legacyAuth(cfg);
     // ChatGPT プラン: 1ターン（最長 30 分）より長く使えるトークンにしてから始める（実行の途中では更新しない）
     let env: Record<string, string> | undefined;
     if (auth.mode === "chatgpt") {
@@ -432,7 +435,7 @@ export class CodexWorkspaceEngine implements PreflightEngine {
     const command =
       cfg.command?.({ repos, data, auth: auth.mode }) ??
       withMounts(
-        dockerCommand(PLACEHOLDER, auth.mode === "chatgpt" ? { accessTokenEnv: ACCESS_TOKEN_ENV } : { authVolume: cfg.authVolume, authFile: cfg.authFile }),
+        dockerCommand(PLACEHOLDER, auth.mode === "chatgpt" ? { accessTokenEnv: ACCESS_TOKEN_ENV } : legacyAuth(cfg)),
         repos,
         data,
       );
@@ -569,6 +572,14 @@ export interface AskResult {
 
 /** Codex を使えない（未接続など。Docker は起動していない） */
 export class CodexUnavailableError extends Error {}
+
+/** 旧来の認証の置き場所。両方が指定されていれば、どちらを使うか決めずに断る（Docker を動かす前に） */
+function legacyAuth({ authVolume, authFile }: CodexWorkspaceConfig): { authVolume?: string; authFile?: string } {
+  if (authVolume && authFile) {
+    throw new CodexUnavailableError("旧来の認証が2つ指定されています（codex.authVolume と codex.authFile）。個人設定か環境変数（P3_CODEX_AUTH_VOLUME・P3_CODEX_AUTH_FILE）で、どちらか片方だけを指定してください");
+  }
+  return authVolume ? { authVolume } : { authFile };
+}
 
 /** Codex の使用量の上限（頼み直しても同じように失敗する） */
 export class CodexUsageLimitError extends Error {}
