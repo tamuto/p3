@@ -100,4 +100,49 @@ describe.skipIf(!inject("chromium").available)("読み直しの順番（画面�
       await h2.end();
     });
   });
+
+  it("品質基準: 保存の前に始まった取得が後から届いても保存した内容が残り、取得のエラーが消えても保存の失敗は残る", async () => {
+    const { page, step } = s;
+    const save = page.getByRole("button", { name: "品質基準を保存" });
+    const url = /\/api\/quality$/;
+    const before = await get<unknown>("/quality");
+    await step("保存と取得の順番", async () => {
+      await page.goto("/settings?tab=quality");
+      await page.getByRole("button", { name: "基準を足す" }).click();
+      await page.getByLabel("新しい基準 1 の文").fill("保存した基準");
+      const held = await hold(page, url);
+      await reloadData(page);
+      const old = await held.take();
+      await save.click();
+      await until.visible(page.getByText("品質基準を保存しました"));
+      await arrived(page, old, before);
+      const list = page.getByRole("list", { name: "保存済みの品質基準" });
+      await until.visible(list.getByText("保存した基準"));
+      // 捨てた取得の代わりに取り直す
+      await (await held.take()).continue();
+      await held.end();
+      await until.visible(list.getByText("保存した基準"));
+    });
+    await step("保存の失敗は、取得のエラーが出て消えても残る。入力も残る", async () => {
+      await page.getByRole("button", { name: "品質基準を編集" }).click();
+      await page.getByLabel("Q1 の文").fill("書きかけ");
+      const refuse = (r: Route) => (r.request().method() === "GET" ? r.fallback() : json(r, { error: "書けません" }, 500));
+      await page.route(url, refuse);
+      await save.click();
+      await until.visible(page.getByText(/書けません/));
+      const fail = (r: Route) => json(r, { error: "読めません" }, 500);
+      await page.route(url, fail);
+      await reloadData(page);
+      await until.visible(page.getByText("品質基準を読み込めませんでした: 読めません"));
+      await page.unroute(url, fail);
+      await reloadData(page);
+      await until.count(page.getByText("品質基準を読み込めませんでした: 読めません"), 0);
+      expect(await page.getByText(/書けません/).count()).toBe(1);
+      await until.value(page.getByLabel("Q1 の文"), "書きかけ");
+      await page.unroute(url, refuse);
+      page.once("dialog", (d) => void d.accept());
+      await page.getByRole("button", { name: "元に戻す" }).click();
+      await until.visible(page.getByRole("list", { name: "保存済みの品質基準" }).getByText("保存した基準"));
+    });
+  });
 });

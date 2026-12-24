@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CodeMapEntry } from "../../../shared/repos.ts";
 import { api, type RepoInfo } from "../../../web/lib/api.ts";
-import { latestOnly, STALE } from "../../../web/lib/latest.ts";
+import { useLatestLoad } from "../../../web/lib/useLatestLoad.ts";
 import { Alert, Badge, Button, cx, Field, inputCls, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 const STATUS: Record<RepoInfo["status"], { label: string; tone: "emerald" | "amber" | "rose" }> = {
@@ -18,7 +18,8 @@ const STATUS: Record<RepoInfo["status"], { label: string; tone: "emerald" | "amb
  * CLI の p3 repo と同じ操作（server/repoAdmin.ts）。
  */
 export function ReposPanel({ tick, onChanged, onDirtyChange }: { tick: number; onChanged: () => void; onDirtyChange?: (dirty: boolean) => void }) {
-  const [data, setData] = useState<{ local: boolean; registered: boolean; repos: RepoInfo[] }>();
+  // error は一覧を取れなかった理由（取れたら消える）。操作の失敗は、操作した欄が持つ
+  const { value: data, error, reload } = useLatestLoad("repos", tick, () => api.repos());
   // 保存していない入力がある参照先（と「足す」の欄）。設定画面のタブの印に使う
   const [dirtyKeys, setDirtyKeys] = useState<ReadonlySet<string>>(new Set());
   const markDirty = useCallback((key: string, dirty: boolean) => {
@@ -32,22 +33,10 @@ export function ReposPanel({ tick, onChanged, onDirtyChange }: { tick: number; o
   }, []);
   const anyDirty = [...dirtyKeys].some((k) => k === ADD_KEY || data?.repos.some((r) => r.name === k));
   useEffect(() => onDirtyChange?.(anyDirty), [anyDirty, onDirtyChange]);
-  /** 一覧を取れなかった理由（取れたら消す）。操作の失敗は、操作した欄が持つ */
-  const [error, setError] = useState<string | null>(null);
-  const latest = useRef(latestOnly());
-  const load = () =>
-    latest.current.run(() => api.repos()).then(
-      (r) => r !== STALE && (setData(r), setError(null)),
-      (e: Error) => setError(e.message),
-    );
-  useEffect(() => {
-    void load();
-  }, [tick]);
-
   /** 操作して読み直す。操作の失敗は投げる（呼んだ欄が知らせて、入力を残す） */
   const act: Act = async (f) => {
     await f();
-    await load();
+    await reload();
     onChanged();
   };
 
@@ -57,7 +46,7 @@ export function ReposPanel({ tick, onChanged, onDirtyChange }: { tick: number; o
         Preflight が読むリポジトリ・フォルダ。数と名前は自由で、git でなくてもよい。「作業先にできる」ものはタスクの作業先になる。
         名前・役割・主なフォルダはチームで共有し（project.yaml）、このマシンのパスは個人設定に置く（共有しない）。
       </p>
-      {error && <Alert>参照先を読み込めませんでした: {error}</Alert>}
+      {error && <Alert>参照先を読み込めませんでした: {error.message}</Alert>}
       {data && !data.local && <p className="text-base text-fg-4">このマシンのパスは、P3 を動かしているマシンの画面でだけ見られます。</p>}
       {data && data.local && !data.registered && <Alert tone="warn" live="off">このプロジェクトは個人設定に登録されていないので、このマシンのパスは登録できません（p3 project add）。</Alert>}
       <ul className="space-y-3">
