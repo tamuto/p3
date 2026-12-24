@@ -20,6 +20,7 @@ import { getArchivedTask, listArchivedTasks } from "../../core/store/archivedTas
 import { completionCheckOf, hierarchyNow, resolvedIssue } from "../../core/requestStatus.ts";
 import { hierarchyView } from "../../core/hierarchy.ts";
 import { chatgptRoutes } from "./chatgptRoutes.ts";
+import { contentDisposition } from "./contentDisposition.ts";
 import { userThemeRoutes, userThemeScriptRoute } from "../../features/settings/server/userThemeRoutes.ts";
 import { AI_MANIFEST } from "./manifest.ts";
 import { repoRoutes } from "../../features/settings/server/repoRoutes.ts";
@@ -156,7 +157,7 @@ function download(c: Context, data: Buffer, format: FileFormat, name: string) {
   const file = safeFileName(name, format);
   return c.body(new Uint8Array(data), 200, {
     "Content-Type": ATTACHMENT_TYPES[format],
-    "Content-Disposition": `${format === "png" || format === "jpeg" ? "inline" : "attachment"}; filename="${file.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(file)}`,
+    "Content-Disposition": contentDisposition(format === "png" || format === "jpeg" ? "inline" : "attachment", file),
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "default-src 'none'",
     "Cache-Control": "private, no-cache",

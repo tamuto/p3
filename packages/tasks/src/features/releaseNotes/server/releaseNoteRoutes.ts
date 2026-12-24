@@ -3,6 +3,7 @@ import { apiError } from "../../../core/errorOutcome.ts";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { P3Context } from "../../../core/context.ts";
+import { contentDisposition } from "../../../server/api/contentDisposition.ts";
 import { exportReleaseNote, releaseNoteDetail, releaseOverview, saveReleaseNote, startGeneration } from "../core/service.ts";
 import { ReleaseNoteError } from "../core/store.ts";
 import { completeMilestoneRequests } from "../core/completeRequests.ts";
@@ -61,7 +62,7 @@ export function releaseNoteRoutes(ctx: P3Context) {
     const body = await exportReleaseNote(ctx, id);
     return c.body(body, 200, {
       "Content-Type": "text/markdown; charset=utf-8",
-      "Content-Disposition": `attachment; filename="release-notes-${milestoneName(ctx.ws, id)}.md"`,
+      "Content-Disposition": contentDisposition("attachment", `release-notes-${milestoneName(ctx.ws, id)}.md`),
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "no-store",
     });
