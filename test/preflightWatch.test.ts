@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RunPulse } from "../packages/tasks/src/shared/types.ts";
-import { createPulsePoller, latestNotice, PULSE_INTERVAL_MS, runStateLabel, shownRunChanged } from "../packages/tasks/src/web/lib/preflightWatch.ts";
+import { createPulsePoller, latestNotice, PULSE_INTERVAL_MS, runStateLabel, shownRunChanged, withLog } from "../packages/tasks/src/web/lib/preflightWatch.ts";
 
 /** 1回ずつ手で終わらせられる確かめ */
 function setup() {
@@ -132,4 +132,12 @@ describe("表示中の run を取り直すか", () => {
     // 前に確かめたのは別の run（表示を替えた直後）
     expect(shownRunChanged(pulse({ id: "PF-2", status: "failed" }), "PF-2", { id: "PF-1", version: "9" }, { id: "PF-2", status: "running" })).toBe(true);
   });
+});
+
+it("ログの行は、同じ run を表示しているときだけ足す（切り替えの途中で残している前の run には足さない）", () => {
+  const line = (text: string) => ({ at: "2026-12-24T00:00:00.000Z", kind: "info" as const, text });
+  const a = { id: "PF-A", log: [line("a1")] };
+  expect(withLog(a, { runId: "PF-B", entry: line("b1") })).toBe(a);
+  expect(withLog(a, { runId: "PF-A", entry: line("a2") })?.log.map((l) => l.text)).toEqual(["a1", "a2"]);
+  expect(withLog(undefined, { runId: "PF-A", entry: line("a2") })).toBeUndefined();
 });

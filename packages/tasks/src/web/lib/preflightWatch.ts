@@ -1,4 +1,4 @@
-import type { RunPulse } from "../../shared/types.ts";
+import type { PreflightLogEntry, RunPulse } from "../../shared/types.ts";
 
 /**
  * 要望の「概要・Preflight」を開いている間だけ、最新の Preflight を軽く確かめる（GET /api/requests/:rid/preflight-status）。
@@ -124,3 +124,7 @@ export function shownRunChanged(
   if (seen?.id === pulse.id) return seen.version !== pulse.version;
   return shown?.id === pulse.id && shown.status !== pulse.status;
 }
+
+/** 届いたログの行を、表示中の run に足す。別の run のログ（切り替えの途中で、まだ前の run を出している）なら変えない */
+export const withLog = <R extends { id: string; log: PreflightLogEntry[] }>(shown: R | undefined, e: { runId: string; entry: PreflightLogEntry }): R | undefined =>
+  shown?.id === e.runId ? { ...shown, log: [...shown.log, e.entry] } : shown;
