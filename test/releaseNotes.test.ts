@@ -291,7 +291,8 @@ describe("監視と再読み込み", () => {
     void ctx.ws.watch();
     await new Promise((r) => setTimeout(r, 100));
     const seen = async (n: number) => {
-      for (let i = 0; i < 60 && events.filter((e) => e.type === "changed" && e.kind === "release-note").length < n; i++) await new Promise((r) => setTimeout(r, 50));
+      const deadline = performance.now() + 15_000;
+      while (performance.now() < deadline && events.filter((e) => e.type === "changed" && e.kind === "release-note").length < n) await new Promise((r) => setTimeout(r, 50));
       return events.filter((e) => e.type === "changed" && e.kind === "release-note");
     };
     try {

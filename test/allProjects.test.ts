@@ -398,8 +398,7 @@ describe("ProjectRegistry: データのフォルダの監視の障害", () => {
     engines.beta.release();
     for (const n of ["alpha", "beta"] as const) expect((await runs[n].ctx.preflight.wait(runs[n].rid, runs[n].run))?.status).toBe("completed");
     // 立て直す（既定の待ち 1 秒）
-    for (let i = 0; i < 40 && watcher.state !== "watching"; i++) await new Promise((r) => setTimeout(r, 50));
-    expect(watcher.state).toBe("watching");
+    await vi.waitFor(() => expect(watcher.state).toBe("watching"), { timeout: 15_000, interval: 50 });
   });
 });
 

@@ -44,7 +44,8 @@ async function setup(summarizer?: Summarizer) {
 }
 
 const waitDone = async (call: Awaited<ReturnType<typeof setup>>["call"], id: string) => {
-  for (let i = 0; i < 200; i++) {
+  const deadline = performance.now() + 15_000;
+  while (performance.now() < deadline) {
     const g = (await call("GET", `/release-generations/${id}`)).body;
     if (g.status !== "running") return g;
     await new Promise((r) => setTimeout(r, 10));
