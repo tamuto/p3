@@ -11,17 +11,23 @@
 //   3. 公開する中身を dist/package に組み立てる: packages/p3 の bin・lib・dist/web と、リポジトリのルートの skills・docs・README.md・LICENSE。
 //      manifest は packages/p3/package.json から開発だけの項目（devDependencies の workspace の参照・scripts）を外したもの
 //      （npm pack ./dist/package・npm publish ./dist/package で出す。docs/publishing.md）
+// --out <フォルダ> を付けると、1〜3 の出力（build-src・lib・package）を全部その下に作り、リポジトリの中には書かない（test/pack.test.ts が一時のフォルダで使う）
 // 開発（このリポジトリの pnpm p3・テスト）はソースのまま動かす（packages/p3/bin/p3.mjs が src/cli/main.ts の有無で決める）
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const entry = join(root, "packages", "p3");
-const staging = join(entry, "build-src");
-const out = join(entry, "lib");
-const pack = join(root, "dist", "package");
+const at = process.argv.indexOf("--out");
+const given = at < 0 ? undefined : process.argv[at + 1];
+// 何かを消す前に確かめる
+if (at >= 0 && (!given || given.startsWith("--"))) throw new Error("--out には出力先のフォルダが要ります");
+const area = given === undefined ? undefined : resolve(given);
+const staging = join(area ?? entry, "build-src");
+const out = join(area ?? entry, "lib");
+const pack = area ? join(area, "package") : join(root, "dist", "package");
 
 /** 同梱するパッケージ（packages/<名前>。パッケージ名は @infodb/p3-<名前>）。入口が知っているものだけ（探して読み込む仕組みは作らない） */
 const BUNDLED = ["app", "tasks", "observer", "shared"];
@@ -30,6 +36,9 @@ const SOURCES = [[join(entry, "src", "cli"), "cli"], ...BUNDLED.map((p) => [join
 /** パッケージ名 → staging の中の置き場所 */
 const NAMES = Object.fromEntries(BUNDLED.map((p) => [`@infodb/p3-${p}`, p]));
 const SPEC = new RegExp(`((?:^|\\s)(?:import|export)\\s[^"';]*?from\\s*|import\\s*\\(\\s*|^\\s*import\\s*)(["'])(@infodb/p3-(?:${BUNDLED.join("|")}))/([^"']+)\\2`, "gm");
+
+/** 知らせに出すパス（リポジトリの中なら相対） */
+const shown = (path) => (area ? path : relative(root, path));
 
 const walk = (dir) => (existsSync(dir) ? readdirSync(dir) : []).flatMap((name) => (statSync(join(dir, name)).isDirectory() ? walk(join(dir, name)).map((f) => join(name, f)) : [name]));
 /** 画面（web/。機能の features/<機能>/web/ も）は vite でビルドするので、Node の JavaScript には入れない */
@@ -56,13 +65,19 @@ for (const [from, to] of SOURCES) {
   }
 }
 
+// リポジトリの外では、上のフォルダに ESM の印と依存が無いので用意する（集めたソースにも公開する中身にも入らない場所）
+if (area) {
+  writeFileSync(join(area, "package.json"), `${JSON.stringify({ private: true, type: "module" })}\n`);
+  const deps = join(area, "node_modules");
+  if (!existsSync(deps)) symlinkSync(join(entry, "node_modules"), deps, "dir");
+}
 // tsc（staging の中だけ。外の依存は packages/p3/node_modules から解く）
 const tsconfig = join(staging, "tsconfig.json");
 writeFileSync(
   tsconfig,
   JSON.stringify({
     extends: relative(staging, join(root, "tsconfig.build.json")),
-    compilerOptions: { rootDir: ".", outDir: relative(staging, out) },
+    compilerOptions: { rootDir: ".", outDir: relative(staging, out), typeRoots: [relative(staging, join(root, "node_modules", "@types"))] },
     include: ["."],
   }),
 );
@@ -70,7 +85,7 @@ try {
   execFileSync(process.execPath, [join(root, "node_modules", "typescript", "bin", "tsc"), "-p", tsconfig], { cwd: root, stdio: "inherit" });
 } catch {
   process.exitCode = 1;
-  throw new Error("tsc に失敗しました（packages/p3/build-src を確かめてください）");
+  throw new Error(`tsc に失敗しました（${shown(staging)} を確かめてください）`);
 }
 let copied = 0;
 for (const f of walk(staging)) {
@@ -80,7 +95,7 @@ for (const f of walk(staging)) {
   copied++;
 }
 rmSync(staging, { recursive: true, force: true });
-console.log(`packages/p3/lib/: 入口・${BUNDLED.join("・")} の CLI・serve を JavaScript にしました（パッケージ名の import ${rewritten} 件を書き換え、資材 ${copied} 件を写しました）`);
+console.log(`${shown(out)}/: 入口・${BUNDLED.join("・")} の CLI・serve を JavaScript にしました（パッケージ名の import ${rewritten} 件を書き換え、資材 ${copied} 件を写しました）`);
 
 // 公開する中身。画面（packages/p3/dist/web）は vite build で先に作る。--require-web（pnpm build）では無ければ止め、無いまま組み立てるのは
 // テスト（test/pack.test.ts。pnpm -s check はテストの後に画面をビルドする）だけ
@@ -91,6 +106,7 @@ mkdirSync(pack, { recursive: true });
 const manifest = JSON.parse(readFileSync(join(entry, "package.json"), "utf8"));
 const { devDependencies: _dev, scripts: _scripts, ...published } = manifest;
 writeFileSync(join(pack, "package.json"), `${JSON.stringify(published, null, 2)}\n`);
-for (const p of ["bin", "lib", ...(web ? ["dist/web"] : [])]) cpSync(join(entry, p), join(pack, p), { recursive: true });
+cpSync(out, join(pack, "lib"), { recursive: true });
+for (const p of ["bin", ...(web ? ["dist/web"] : [])]) cpSync(join(entry, p), join(pack, p), { recursive: true });
 for (const p of ["skills", "docs", "README.md", "LICENSE"]) cpSync(join(root, p), join(pack, p), { recursive: true, filter: (src) => src !== join(root, "docs", "old") });
-console.log(`dist/package/: 公開する中身を組み立てました（${published.name}@${published.version}${web ? "" : "。画面のビルドなし"}。npm pack ./dist/package）`);
+console.log(`${shown(pack)}/: 公開する中身を組み立てました（${published.name}@${published.version}${web ? "" : "。画面のビルドなし"}。npm pack ${area ? pack : "./dist/package"}）`);
