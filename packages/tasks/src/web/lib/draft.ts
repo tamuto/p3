@@ -35,6 +35,16 @@ export function syncDraft<V>(d: Draft<V>, value: V, rev: number, eq: Eq<V> = Obj
 /** 入力を捨てて、知っている最新の値に戻す */
 export const discardDraft = <V>(d: Draft<V>): Draft<V> => (d.external ? draftOf(d.external.value, d.external.rev) : draftOf(d.base, d.baseRev));
 
+/**
+ * 保存が通ったあとの下書き。送っている間に書き足した項目は残し（未保存のまま）、送ったままの項目だけを保存された値にする。
+ * sent: 送ったときの入力
+ */
+export function savedDraft<V extends object>(d: Draft<V>, sent: V, saved: V, rev: number): Draft<V> {
+  const value = { ...saved };
+  for (const k of Object.keys(d.value) as (keyof V)[]) if (!Object.is(d.value[k], sent[k])) value[k] = d.value[k];
+  return { value, base: saved, baseRev: rev, external: null };
+}
+
 /** 平らなオブジェクトの比較（タスク詳細の下書き） */
 export const shallowEqual = <V extends object>(a: V, b: V) =>
   Object.keys({ ...a, ...b }).every((k) => Object.is((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));

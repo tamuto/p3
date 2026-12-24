@@ -15,7 +15,7 @@ import { DoneMark } from "./Marks.tsx";
 import { Outputs } from "./Outputs.tsx";
 import { Alert, Badge, Heading, Button, Empty, Field, IconButton, Id, inputCls, Loading, PlainButton, Section } from "@infodb/p3-shared/web/ui.tsx";
 import { NO_REPO, repoChoices, requestWorkstreams } from "../../shared/workTarget.ts";
-import { discardDraft, draftOf, editDraft, isDirty, shallowEqual, syncDraft, type Draft as DraftState } from "../lib/draft.ts";
+import { discardDraft, draftOf, editDraft, isDirty, savedDraft, shallowEqual, syncDraft, type Draft as DraftState } from "../lib/draft.ts";
 import { latestOnly, STALE } from "../lib/latest.ts";
 import { useUnsaved } from "../lib/unsaved.ts";
 
@@ -54,6 +54,7 @@ function TaskDetail({ ctx, data, id, onClose }: { ctx: AppCtx; data: RequestData
   const [msg, setMsg] = useState<string | null>(null);
   /** 取得の失敗（取れたら消す） */
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const latest = useRef(latestOnly());
   const dirty = !!draft && isDirty(draft, shallowEqual);
   // 受け入れ基準・証拠の編集中（保存していない入力）
@@ -87,7 +88,7 @@ function TaskDetail({ ctx, data, id, onClose }: { ctx: AppCtx; data: RequestData
       } else setLoadError((e as Error).message);
     }
   };
-  /** 入力欄以外の操作（基準・証拠・作業先・成果物・停止）を保存したあと */
+  /** 入力欄以外の操作（基準・証拠・作業先・成果物・停止）を保存したあと。終わるまで、その操作は次を送らない */
   const afterOwnSave = async () => {
     data.reload();
     await load(true);
@@ -151,6 +152,7 @@ function TaskDetail({ ctx, data, id, onClose }: { ctx: AppCtx; data: RequestData
 
   async function save() {
     if (gone) return setMsg("このタスクは見つからないので保存しません。入力は残してあります");
+    setSaving(true);
     try {
       const res = await api.patchTask(id, {
         ...fields,
@@ -160,7 +162,8 @@ function TaskDetail({ ctx, data, id, onClose }: { ctx: AppCtx; data: RequestData
         record: fields.record.trim() || null,
         rev: draft!.baseRev,
       });
-      setDraft(draftOf(toDraft(res), res.rev));
+      // 送っている間に書き足した分は残す
+      setDraft((d) => d && savedDraft(d, fields, toDraft(res), res.rev));
       // 完了済の祖先の下に未完了ができたときなどは、保存したうえで知らせる
       const w = warningText(res);
       setMsg(w ? `警告: ${w}` : null);
@@ -173,6 +176,8 @@ function TaskDetail({ ctx, data, id, onClose }: { ctx: AppCtx; data: RequestData
         void load();
       } else if (failureOf(e) === "not_found") setGone(true);
       else setMsg(`${(e as Error).message}（入力は残してあります）`);
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -192,12 +197,12 @@ function TaskDetail({ ctx, data, id, onClose }: { ctx: AppCtx; data: RequestData
       actions={
         <>
           {dirty && (
-            <Button variant="cancel" onClick={() => (setDraft((d) => d && discardDraft(d)), setMsg(null), void load())}>
+            <Button variant="cancel" disabled={saving} onClick={() => (setDraft((d) => d && discardDraft(d)), setMsg(null), void load())}>
               破棄
             </Button>
           )}
-          <Button variant="primary" disabled={!dirty || gone} onClick={() => void save()}>
-            保存
+          <Button variant="primary" disabled={!dirty || gone || saving} onClick={() => void save()}>
+            {saving ? "保存中…" : "保存"}
           </Button>
         </>
       }
@@ -366,20 +371,24 @@ function WorkTarget({
   onSaved: () => Promise<void>;
   onError: (m: string) => void;
 }) {
+  const [busy, setBusy] = useState(false);
   const current = task.repo;
   const branch = current ? requestWorkstreams(data.request)[current] : undefined;
   const change = async (value: string) => {
+    setBusy(true);
     try {
       await api.patchTask(`${task.request}/${task.id}`, { repo: value === NO_REPO ? null : value, rev: task.rev });
-      void onSaved();
+      await onSaved();
     } catch (e) {
       onError((e as Error).message);
+    } finally {
+      setBusy(false);
     }
   };
   return (
     <div className="flex flex-wrap items-end gap-3">
       <Field label="作業先（すぐ保存）">
-        <select className={`${inputCls} !w-56`} value={current ?? NO_REPO} disabled={disabled} onChange={(e) => void change(e.target.value)}>
+        <select className={`${inputCls} !w-56`} value={current ?? NO_REPO} disabled={disabled || busy} onChange={(e) => void change(e.target.value)}>
           {repoChoices(ctx.info.project, current).map((c) => (
             <option key={c.value} value={c.value} disabled={c.invalid}>
               {c.label}
@@ -395,17 +404,23 @@ function WorkTarget({
 }
 
 /** リポジトリごとの成果物を足す・外す（すぐ保存） */
-function RepoOutputsEditor({ ctx, task, disabled, onSaved, onError }: { ctx: AppCtx; task: Task; disabled: boolean; onSaved: () => Promise<void>; onError: (m: string) => void }) {
+function RepoOutputsEditor({ ctx, task, disabled: off, onSaved, onError }: { ctx: AppCtx; task: Task; disabled: boolean; onSaved: () => Promise<void>; onError: (m: string) => void }) {
   const choices = repoChoices(ctx.info.project, null).filter((c) => c.value !== NO_REPO);
   const [repo, setRepo] = useState(task.repo ?? choices[0]?.value ?? "");
   const [value, setValue] = useState("");
-  const save = async (next: RepoOutput[]) => {
+  const [busy, setBusy] = useState(false);
+  const disabled = off || busy;
+  /** added: 足したときの入力（外したときは、書きかけの入力を消さない） */
+  const save = async (next: RepoOutput[], added = false) => {
+    setBusy(true);
     try {
       await api.patchTask(`${task.request}/${task.id}`, { repoOutputs: next, rev: task.rev });
-      setValue("");
-      void onSaved();
+      if (added) setValue("");
+      await onSaved();
     } catch (e) {
       onError((e as Error).message);
+    } finally {
+      setBusy(false);
     }
   };
   const list = task.repoOutputs ?? [];
@@ -441,7 +456,7 @@ function RepoOutputsEditor({ ctx, task, disabled, onSaved, onError }: { ctx: App
           aria-label="リポジトリごとの成果物"
           onChange={(e) => setValue(e.target.value)}
         />
-        <Button disabled={disabled || !repo || !value.trim()} onClick={() => void save([...list, { repo, output: value.trim() }])}>
+        <Button disabled={disabled || !repo || !value.trim()} onClick={() => void save([...list, { repo, output: value.trim() }], true)}>
           足す
         </Button>
       </div>

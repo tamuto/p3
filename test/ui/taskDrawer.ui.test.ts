@@ -158,4 +158,76 @@ describe.skipIf(!inject("chromium").available)("タスク詳細とボード", ()
       await loading.end();
     });
   });
+
+  it("本文・作業先・成果物・証拠は、送っている間に連打しても1件だけ送り、送っている間に書き足した本文は残る", async () => {
+    const { page, step } = s;
+    const d = drawer(page);
+    const task = new RegExp(`/api/requests/${ids.b}/tasks/T001$`);
+    /** 押して送信を止め、もう一度押しても1件だけなことを確かめてから通す。during は止めている間にすること */
+    const twice = async (press: () => Promise<unknown>, during = async () => {}) => {
+      const held = await hold(page, task, "PATCH");
+      await press();
+      const r = await held.take();
+      await press().catch(() => undefined);
+      expect(held.sent()).toBe(1);
+      await during();
+      await r.continue();
+      await held.end();
+    };
+    await step("本文の保存", async () => {
+      await page.goto(`/requests/${ids.b}/board?task=T001`);
+      const body = d.getByLabel("本文 (Markdown)");
+      await body.fill("送った本文");
+      const save = d.getByRole("button", { name: /^保存/ }).first();
+      await twice(() => save.click({ force: true, timeout: 1000 }), () => body.fill("送った本文に書き足した"));
+      await until.enabled(d.getByRole("button", { name: "保存", exact: true }));
+      await until.value(body, "送った本文に書き足した");
+      const shown = JSON.parse(await s.env.p3(["show", `${ids.b}/T001`, "--brief", "--json"])) as { item: { body: string } };
+      expect(shown.item.body.trim()).toBe("送った本文");
+    });
+    await step("成果物を足す・外す（外しても書きかけは残る。本文の書き足しも残る）", async () => {
+      const input = d.getByLabel("リポジトリごとの成果物", { exact: true }).and(page.locator("input"));
+      await input.fill("https://example.com/pr/1");
+      const add = d.getByRole("button", { name: "足す", exact: true });
+      await twice(() => add.click({ force: true, timeout: 1000 }));
+      const remove = d.getByRole("button", { name: /成果物「https:\/\/example.com\/pr\/1」を外す/ });
+      await until.enabled(remove);
+      await until.value(input, "");
+      await input.fill("書きかけ");
+      await twice(() => remove.click({ force: true, timeout: 1000 }));
+      await until.count(remove, 0);
+      await until.value(input, "書きかけ");
+      await until.value(d.getByLabel("本文 (Markdown)"), "送った本文に書き足した");
+    });
+    await step("作業先", async () => {
+      const target = d.getByLabel("作業先（すぐ保存）");
+      const values = await target.locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+      const other = values.find((v) => v !== "" && v !== undefined)!;
+      const now = await target.inputValue();
+      await twice(() => target.selectOption(values.find((v) => v !== now) ?? other, { timeout: 1000 }), () => until.disabled(target));
+      await until.enabled(target);
+      expect(await target.inputValue()).not.toBe(now);
+    });
+    await step("証拠のファイル。失敗したら入力が残ってやり直せる", async () => {
+      const file = join(s.env.root, "ok.txt");
+      writeFileSync(file, "通った\n");
+      await d.getByLabel("証拠のファイルを選ぶ").setInputFiles(file);
+      await d.getByLabel("説明（任意）").fill("実行の記録");
+      const held = await hold(page, /\/tasks\/T001\/files$/, "POST");
+      const put = d.getByRole("button", { name: /^置(く|いています)/ });
+      await put.click();
+      const r = await held.take();
+      await until.disabled(d.getByLabel("説明（任意）"));
+      await put.click({ force: true });
+      expect(held.sent()).toBe(1);
+      await json(r, { error: "置けない" }, 500);
+      await until.visible(d.getByText(/置けませんでした: 置けない/));
+      await until.value(d.getByLabel("説明（任意）"), "実行の記録");
+      await held.end();
+      await put.click();
+      await until.visible(d.getByRole("list", { name: "証拠のファイル" }).getByText("ok.txt"));
+      await until.value(d.getByLabel("説明（任意）"), "");
+      await until.value(d.getByLabel("本文 (Markdown)"), "送った本文に書き足した");
+    });
+  });
 });
