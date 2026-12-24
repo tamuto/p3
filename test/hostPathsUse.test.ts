@@ -13,7 +13,7 @@ import { makeRepo, newRequest, openTestProject, tempDir } from "./helpers.ts";
 
 const FAKE_RUN = fileURLToPath(new URL("./fixtures/fake-docker-run.mjs", import.meta.url));
 const FAKE_RENDER = fileURLToPath(new URL("./fixtures/fake-render-docker.mjs", import.meta.url));
-const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
 
 /** 偽の app-server（すぐ終わる）。command に渡ったマウントを記録する */
 function engine(probe: HostPathProbe, pathMap: [string, string][] = []) {

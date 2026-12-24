@@ -9,7 +9,7 @@ export default defineConfig({
     // ブラウザの UI テストは vitest.ui.config.ts（pnpm test:ui）
     exclude: [...configDefaults.exclude, "test/ui/**"],
     environment: "node",
-    // 作成順を見るテストが、実時計の巻き戻りで失敗しないようにする（子のプロセスにも渡る）
+    // 作成順を見るテストが、実時計の巻き戻りで失敗しないようにする（テストが起こす p3 は test/p3.mjs が読む）
     setupFiles: ["test/steadyClock.mjs"],
     // テストがマシンを占有しないように、並列はコアの半分まで
     maxWorkers: Math.max(1, Math.floor(availableParallelism() / 2)),

@@ -11,7 +11,7 @@ import { MILESTONE_GOAL_LIMITS, milestoneGoalProblems, nextGoalId } from "../pac
 import { MilestonesConflictError, ProjectInputError } from "../packages/tasks/src/core/store/workspace.ts";
 import { gitInit, makeProject, tempDir } from "./helpers.ts";
 
-const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
 let CONFIG_HOME = "";
 beforeEach(() => {
   CONFIG_HOME = tempDir("p3-config-");

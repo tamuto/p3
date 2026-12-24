@@ -441,7 +441,7 @@ describe("本物の待ち受け（--all-projects）", () => {
 });
 
 describe("p3 serve --all-projects の引数", () => {
-  const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+  const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
   const run = (args: string[]) => spawnSync(process.execPath, [BIN, ...args], { encoding: "utf8", env: { ...process.env, XDG_CONFIG_HOME: tempDir("p3-cfg-") } });
   it("serve 以外・--project / --dir と一緒には使えない", () => {
     expect(run(["ls", "--all-projects"])).toMatchObject({ status: 1, stderr: expect.stringContaining("p3 serve でだけ") });

@@ -245,7 +245,7 @@ describe("run の中断（cancelRun）", () => {
 });
 
 describe("CLI（別のプロセス）からの中断", () => {
-  const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+  const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
   const CHILD = fileURLToPath(new URL("./fixtures/preflightChild.ts", import.meta.url));
 
   it.runIf(process.platform === "linux")("動いている別のプロセスの run に中断を頼み、止まったら cancelled。止まらない（応答しない）間は requested のまま", async () => {

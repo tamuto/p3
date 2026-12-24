@@ -8,7 +8,7 @@ import { apiRoutes } from "../packages/tasks/src/server/api/routes.ts";
 import { makeRepo, newRequest, newTask, openTestProject, tempDir } from "./helpers.ts";
 
 /** 手元のエージェントの結果を待っている run があるとき、レビューの断りに、その run の ID を添える（画面・エージェントが取り込む・やめる先を決められるように） */
-const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
 afterEach(() => vi.restoreAllMocks());
 
 async function setup() {

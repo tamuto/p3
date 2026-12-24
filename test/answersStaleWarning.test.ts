@@ -31,7 +31,7 @@ async function setup() {
 
 const staleWarnings = (r: { warnings?: { code: string; message: string }[] }) => (r.warnings ?? []).filter((w) => w.code === "answers_stale");
 
-const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
 function p3(dataDir: string, args: string[], input?: string) {
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("P3_"))), XDG_CONFIG_HOME: tempDir("p3-config-"), P3_ACTOR: "ai:test" };
   const r = spawnSync(process.execPath, [BIN, "--dir", dataDir, ...args], { encoding: "utf8", env, input, cwd: dataDir });

@@ -17,7 +17,7 @@ import { parseFrontmatter, stringifyFrontmatter } from "../packages/tasks/src/co
 // 超えうる。CLI のテストファイルだけ待つ時間を延ばす（確かめる中身は変えない）
 vi.setConfig({ testTimeout: 60_000 });
 
-export const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+export const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
 
 /** 今のテストの個人設定の場所（XDG_CONFIG_HOME）。テストごとに新しい一時フォルダ */
 export let CONFIG_HOME = "";
