@@ -6,6 +6,14 @@ import type { ProjectConfig } from "../../shared/types.ts";
 import { stampDataFormat } from "@infodb/p3-shared/node/dataFormat.ts";
 import { writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
 
+/** project.yaml の中身。無ければ空。ほかの理由で読めなければ投げる（空とみなして、今の設定を既定値で上書きしない） */
+export async function readProjectText(path: string): Promise<string> {
+  return readFile(path, "utf8").catch((e: NodeJS.ErrnoException) => {
+    if (e.code === "ENOENT") return "";
+    throw e;
+  });
+}
+
 /** 設定の保存（画面・p3 config）で書き換える項目。repos は p3 repo だけが項目ごとに書く（writeRepoEntry） */
 const ORDER: (keyof ProjectConfig)[] = ["name", "description", "milestones", "branchPattern", "baseBranch", "milestoneBranchPattern", "preflight"];
 /** ファイルの中の並び */
@@ -43,7 +51,7 @@ function toPlain(cfg: ProjectConfig): Partial<Record<keyof ProjectConfig, unknow
  * project.yaml のどの書き手も、データの形の版（dataFormat）を書く（無い・小さいとき。新しければ断る。dataFormat.ts）
  */
 export async function writeProjectFile(path: string, cfg: ProjectConfig): Promise<void> {
-  const text = await readFile(path, "utf8").catch(() => "");
+  const text = await readProjectText(path);
   const doc = text.trim() ? YAML.parseDocument(text) : new YAML.Document({});
   const plain = toPlain(cfg);
   doc.delete("statuses"); // 以前は列を設定できた。今は未着手 / 作業中 / 完了で固定
@@ -107,7 +115,7 @@ function repoPlain(r: RepoRef): Record<string, unknown> {
  * repos が無ければ作る（名前をキーにした対応で書く）
  */
 export async function writeRepoEntry(path: string, name: string, entry: RepoRef | null): Promise<void> {
-  const text = await readFile(path, "utf8").catch(() => "");
+  const text = await readProjectText(path);
   const doc = text.trim() ? YAML.parseDocument(text) : new YAML.Document({});
   if (doc.errors.length) throw new Error(`project.yaml が壊れています: ${path}（${doc.errors[0].message.split("\n")[0]}）`);
   const repos = doc.get("repos");
@@ -141,7 +149,7 @@ export async function writeRepoEntry(path: string, name: string, entry: RepoRef 
  * ロックと版の照合は呼ぶ側（Workspace.writeQuality）
  */
 export async function writeQualityFile(path: string, plain: Record<string, unknown>): Promise<void> {
-  const text = await readFile(path, "utf8").catch(() => "");
+  const text = await readProjectText(path);
   const doc = text.trim() ? YAML.parseDocument(text) : new YAML.Document({});
   doc.set("quality", doc.createNode(plain));
   stampDataFormat(doc);
