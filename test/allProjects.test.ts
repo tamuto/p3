@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { cp, mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { chatgptAccount } from "../packages/tasks/src/core/chatgpt.ts";
 import type { P3Context } from "../packages/tasks/src/core/context.ts";
 import { fixedSettings, resolveMachineSettings } from "../packages/tasks/src/core/machineSettings.ts";
@@ -247,6 +247,41 @@ describe("プロジェクトを跨ぐ API", () => {
     expect(events.alpha.some((e) => e.type === "changed" && e.kind === "task")).toBe(true);
     expect(events.beta.some((e) => e.type === "changed" && e.kind === "task")).toBe(false);
     expect((await s.at("alpha")("GET", `/requests/${req.id}`)).body.request.title).toBe("共通の要望");
+  });
+
+  it("名前をエンコードした要求（%61lpha）も同じ API に届く。後ろの同じ名前・クエリ・本文・接続元・中断もそのまま渡り、世代の確かめも変わらない", async () => {
+    const { app, registry, call, gen } = await setup(["alpha"]);
+    const ctx = await registry.open("alpha");
+    const { id } = await newRequest(ctx, { title: "元", status: "draft" });
+    const headers = { [GENERATION_HEADER]: gen("alpha") };
+    const both = async (path: string) => {
+      const [plain, encoded] = [await call("GET", `/projects/alpha${path}`), await call("GET", `/projects/%61lpha${path}`)];
+      expect(encoded).toEqual(plain);
+      return encoded;
+    };
+    expect((await both(`/requests/${id}`)).body.request).toMatchObject({ id, title: "元" });
+    expect((await both("/projects/alpha/x?y=/projects/alpha")).body.error).toBe("API がありません: GET /projects/alpha/x");
+    expect((await both("/")).status).toBe(404);
+    expect((await both("/files/data?path=requests%2F&x=%2Fprojects%2Falpha")).status).toBeGreaterThanOrEqual(400);
+
+    expect((await call("PATCH", `/projects/%61lpha/requests/${id}`, { title: "変えた" }, { ...headers, "x-p3-actor": "human:taro" })).status).toBe(200);
+    expect(ctx.ws.requests.get(id)).toMatchObject({ title: "変えた", updatedBy: "human:taro" });
+    expect(await call("PATCH", `/projects/%61lpha/requests/${id}`, { title: "届かない" })).toMatchObject({ status: 428, body: { code: "generation_required" } });
+    expect(await call("PATCH", `/projects/%61lpha/requests/${id}`, { title: "届かない" }, { [GENERATION_HEADER]: "old" })).toMatchObject({ status: 409, body: { code: "changed" } });
+    expect(ctx.ws.requests.get(id)!.title).toBe("変えた");
+
+    const listeners = () => (ctx.ws as unknown as { listeners: Set<unknown> }).listeners.size;
+    const before = listeners();
+    for (const name of ["alpha", "%61lpha"]) {
+      const from = async (address: string) => (await app.request(`/projects/${name}/chatgpt`, { headers: { host: "localhost" } }, { incoming: { socket: { remoteAddress: address } } })).status;
+      expect([await from("127.0.0.1"), await from("203.0.113.9")], name).toEqual([200, 403]);
+      const stop = new AbortController();
+      const events = await app.request(`/projects/${name}/events`, { signal: stop.signal });
+      await vi.waitFor(() => expect(listeners(), name).toBe(before + 1));
+      stop.abort();
+      await events.body!.cancel().catch(() => undefined);
+      await vi.waitFor(() => expect(listeners(), name).toBe(before));
+    }
   });
 
   it("2つのプロジェクトで同時に Preflight・生成を動かし、片方の取消は他方に効かない", async () => {

@@ -72,7 +72,7 @@ export function projectsRoutes(registry: ProjectRegistry, opts: { products?: rea
       if (e instanceof RegistryError) return c.json({ error: e.message, code: e.code }, STATUS[e.code]);
       throw e;
     }
-    return forward(c, routesOf(ctx), `/projects/${name}`);
+    return forward(c, routesOf(ctx));
   });
 
   // プロジェクトを書かないデータの API は、どのプロジェクトか分からないので断る
@@ -82,11 +82,10 @@ export function projectsRoutes(registry: ProjectRegistry, opts: { products?: rea
   return app;
 }
 
-/** /api/projects/<名前> を外して、そのプロジェクトの API へ渡す（接続元の情報 c.env はそのまま。ローカルだけの操作の確かめに使う） */
-async function forward(c: Context, target: Hono, prefix: string) {
+/** 先頭の /api/projects/<名前> を外して（名前は %61 のようにエンコードされていてもよい）、そのプロジェクトの API へ渡す（接続元の情報 c.env はそのまま。ローカルだけの操作の確かめに使う） */
+async function forward(c: Context, target: Hono) {
   const url = new URL(c.req.url);
-  const at = url.pathname.indexOf(prefix);
-  url.pathname = url.pathname.slice(at + prefix.length) || "/";
+  url.pathname = url.pathname.replace(/^(\/api)?\/projects\/[^/]+/, "") || "/";
   const raw = c.req.raw;
   const body = raw.method === "GET" || raw.method === "HEAD" ? undefined : raw.body;
   // 本文は流れのまま渡す（Node の fetch は流れの本文に duplex: "half" が要る。型の RequestInit には無い）
