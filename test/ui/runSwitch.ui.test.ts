@@ -159,4 +159,43 @@ describe.skipIf(!inject("chromium").available)("run の切り替えと取得の�
     await gotA.release();
     await gotB.release();
   });
+
+  it("分割案の確認は最後に始めたものだけを使い、前の成功・失敗や、切り替える前の run の応答で戻らない", async () => {
+    const { page, step } = s;
+    const url = `**/api/requests/${ids.split}/preflight/*/materialize*`;
+    const held = await hold(page, url);
+    const adopt = page.getByRole("button", { name: "採用内容を確認" });
+    const problem = (t: string) => page.getByText(t, { exact: true });
+    await step("新しい確認の問題が、後から届いた前の成功・失敗で消えない", async () => {
+      await page.goto(`/requests/${ids.split}?run=${runs.s2}`);
+      const one = await held.take();
+      await reloadData(page);
+      const two = await held.take();
+      await reloadData(page);
+      const three = await held.take();
+      await json(three, { version: "v3", problems: ["新しい問題"] });
+      await until.visible(problem("新しい問題"));
+      await json(one, { version: "v1", problems: [] });
+      await json(two, { error: "読めません" }, 500);
+      await frames(page);
+      expect(await problem("新しい問題").count()).toBe(1);
+      await until.disabled(adopt);
+    });
+    await step("切り替えると前の run の問題は消え、遅れて届いても出ない。採用には最後の版を渡す", async () => {
+      await reloadData(page);
+      const old = await held.take();
+      await pick(page).selectOption(runs.s1);
+      await until.visible(page.locator("section span").filter({ hasText: `preflight/${runs.s1}/children/` }).first());
+      await json(await held.take(), { version: "v-last", problems: [] });
+      await json(old, { version: "v-old", problems: ["前の run の問題"] });
+      await until.enabled(adopt);
+      expect(await page.getByText("子の案に問題があります", { exact: false }).count()).toBe(0);
+      await adopt.click();
+      const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().includes(runs.s1));
+      await page.route(`**/api/requests/${ids.split}/preflight/${runs.s1}/**`, (r) => (r.request().method() === "POST" ? json(r, { error: "止める" }, 500) : r.fallback()));
+      await page.getByRole("button", { name: /子の要望を \d+ 件作成/ }).click();
+      expect(JSON.stringify((await sent).postDataJSON())).toContain("v-last");
+    });
+    await held.release();
+  });
 });
