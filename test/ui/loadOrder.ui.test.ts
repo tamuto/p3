@@ -145,4 +145,57 @@ describe.skipIf(!inject("chromium").available)("読み直しの順番（画面�
       await until.visible(page.getByRole("list", { name: "保存済みの品質基準" }).getByText("保存した基準"));
     });
   });
+
+  it("リリースノート: レビューの履歴は一覧と別に取り、古い応答で戻らない。編集中の取り直しは入力を残し、取得のエラーが消えても保存の失敗は残る", async () => {
+    const { page, step } = s;
+    const reviewed = /\/api\/milestone-reviews$/;
+    // 登録に無いマイルストーンのレビューの履歴
+    const orphan = page.getByRole("tabpanel", { name: "レビュー" }).getByRole("link", { name: /未登録/ });
+    await step("レビューの履歴のあるマイルストーン", async () => {
+      const held = await hold(page, reviewed);
+      await page.goto("/release-notes?tab=review");
+      const first = await held.take();
+      await reloadData(page);
+      const second = await held.take();
+      await arrived(page, second, { milestones: ["261224-zzzzz"] });
+      await until.visible(orphan);
+      await arrived(page, first, { milestones: [] });
+      expect(await orphan.count()).toBe(1);
+      // 取れなくても前の分のままで、一覧の失敗にはしない
+      await reloadData(page);
+      await arrived(page, await held.take(), { error: "読めません" }, 500);
+      expect([await orphan.count(), await page.getByText(/読めません/).count()]).toEqual([1, 0]);
+      await held.end();
+    });
+    await step("本文", async () => {
+      await page.goto("/release-notes?tab=notes&m=1.0.0");
+      const body = page.locator("#rn-body");
+      await body.fill("書きかけの本文");
+      const url = /\/api\/release-notes\/1\.0\.0$/;
+      const refuse = (r: Route) => (r.request().method() === "GET" ? r.fallback() : json(r, { error: "書けません" }, 500));
+      await page.route(url, refuse);
+      await page.getByRole("button", { name: "保存", exact: true }).click();
+      await until.visible(page.getByText("保存できませんでした: 書けません"));
+      const held = await hold(page, url);
+      await reloadData(page);
+      const first = await held.take();
+      await reloadData(page);
+      const second = await held.take();
+      await arrived(page, second, { error: "読めません" }, 500);
+      await until.visible(page.getByText(/取り直せませんでした（表示は前の内容のまま）: 読めません/));
+      await arrived(page, first, { error: "古い失敗" }, 500);
+      expect(await page.getByText(/古い失敗/).count()).toBe(0);
+      await held.end();
+      await reloadData(page);
+      await until.count(page.getByText(/取り直せませんでした/), 0);
+      expect(await page.getByText("保存できませんでした: 書けません").count()).toBe(1);
+      await until.value(body, "書きかけの本文");
+      await page.unroute(url, refuse);
+    });
+    await step("版を切り替えると、その版の本文になる", async () => {
+      await page.evaluate(() => history.pushState(null, "", "/release-notes?tab=notes&m=2.0.0"));
+      await until.visible(page.getByRole("heading", { level: 2, name: /^二/ }));
+      await until.value(page.locator("#rn-body"), "");
+    });
+  });
 });

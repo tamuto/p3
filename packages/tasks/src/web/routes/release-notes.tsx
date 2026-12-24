@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReleaseNoteSummary, ReleaseWarning } from "../../shared/types.ts";
 import { MilestoneEditor } from "../components/releaseNotes/MilestoneEditor.tsx";
 import { MilestoneReviewPanel } from "../../features/milestoneReview/web/MilestoneReview.tsx";
@@ -8,8 +8,8 @@ import { ReleaseNotePanel } from "../../features/releaseNotes/web/ReleaseNotePan
 import { Heading, Alert, Button, cx, Disclosure, Empty, TabPanel, Tabs } from "@infodb/p3-shared/web/ui.tsx";
 import { api } from "../lib/api.ts";
 import { useAppData } from "../lib/appData.tsx";
-import { latestOnly, STALE } from "../lib/latest.ts";
 import { optionalString } from "../lib/search.ts";
+import { useLatestLoad } from "../lib/useLatestLoad.ts";
 import { milestoneLabel } from "../../shared/milestoneOrder.ts";
 
 /** URL（?m=）とサーバに渡す指定: 登録にあるものは版、登録から消えた記録は ID（版が無い） */
@@ -43,31 +43,14 @@ function ReleaseNotesPage() {
   const { m, tab = "milestones", run } = Route.useSearch();
   const navigate = Route.useNavigate();
   const [unsaved, setUnsaved] = useState<Record<Tab, boolean>>({ notes: false, milestones: false, review: false });
-  /** レビューの履歴のあるマイルストーン（削除を止める。project.yaml に無いものもレビューのタブで読める） */
-  const [reviewed, setReviewed] = useState<string[]>([]);
   const onNoteDirty = useCallback((d: boolean) => setUnsaved((u) => (u.notes === d ? u : { ...u, notes: d })), []);
   const onMilestonesDirty = useCallback((d: boolean) => setUnsaved((u) => (u.milestones === d ? u : { ...u, milestones: d })), []);
-  const [list, setList] = useState<{ milestones: ReleaseNoteSummary[]; warnings: ReleaseWarning[] }>();
-  const [error, setError] = useState<string | null>(null);
-  const latest = useRef(latestOnly());
-
-  const load = useCallback(async () => {
-    try {
-      const r = await latest.current.run(() => api.releaseNotes());
-      if (r === STALE) return;
-      setList(r);
-      setError(null);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }, []);
-  useEffect(() => {
-    void load();
-  }, [load, tick]);
-  const loadReviewed = useCallback(() => void api.reviewedMilestones().then((r) => setReviewed(r.milestones), () => undefined), []);
-  useEffect(() => loadReviewed(), [loadReviewed, tick]);
+  const { value: list, error, reload } = useLatestLoad("notes", tick, () => api.releaseNotes());
+  /** レビューの履歴のあるマイルストーン（削除を止める。project.yaml に無いものもレビューのタブで読める）。取れなくても、前に取れた分のまま知らせない */
+  const { value: history, reload: reloadReviewed } = useLatestLoad("reviewed", tick, () => api.reviewedMilestones());
+  const reviewed = useMemo(() => history?.milestones ?? [], [history]);
   useServerEvents((e) => {
-    if (e.type === "milestone-review") loadReviewed();
+    if (e.type === "milestone-review") void reloadReviewed();
   });
 
   const noteIds = useMemo(() => new Set(list?.milestones.filter((x) => x.note.state !== "none").map((x) => x.milestone)), [list]);
@@ -137,8 +120,8 @@ function ReleaseNotesPage() {
       <TabPanel id="notes" tab={tab} prefix="rn" className="space-y-6">
         {error && (
           <Alert>
-            一覧を読み込めませんでした: {error}{" "}
-            <Button variant="link" onClick={() => void load()}>
+            一覧を読み込めませんでした: {error.message}{" "}
+            <Button variant="link" onClick={() => void reload()}>
               もう一度
             </Button>
           </Alert>
