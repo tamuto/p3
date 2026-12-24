@@ -247,6 +247,20 @@ describe.skipIf(!inject("chromium").available)("表示（幅・テーマ）", ()
       );
     });
     expect((await escapes(page.locator("#frame"))).join("\n")).toMatch(/文字「区切りの無い長い文字.*」が枠の外/);
+    // 文字の上下は行の高さで測る: フォントの幅が行の高さを超えても、行が枠に収まっていればよい。行が枠を超えたら見つける
+    for (const [height, want] of [[60, /^$/], [45, /文字「二行の[^]*」が枠の外/]] as const) {
+      await page.evaluate((h) => {
+        document.getElementById("lines")?.remove();
+        document.body.insertAdjacentHTML("beforeend", `<div id="lines" style="position:absolute;top:100px;left:0;height:${h}px;font-size:40px;line-height:30px;white-space:pre">二行の\n文字</div>`);
+      }, height);
+      const glyphs = await page.locator("#lines").evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getBoundingClientRect().height;
+      });
+      expect(glyphs, "フォントの上下の幅は、行の高さの合計より大きい").toBeGreaterThan(62);
+      expect((await escapes(page.locator("#lines"))).join("\n"), `枠の高さ ${height}px`).toMatch(want);
+    }
     expect((await inViewport(page, page.locator("#tall"), "高い枠")).join("\n")).toMatch(/高い枠 が画面（375×800）の外/);
     const scroller = page.locator("#scroller");
     await scroller.evaluate((el) => (el.style.height = "50px"));
