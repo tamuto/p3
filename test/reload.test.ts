@@ -276,3 +276,114 @@ describe("読み直しと他の操作が重なるとき", () => {
     expect(ctx.ws.project.name).toBe("直した");
   });
 });
+
+describe("監視による1件の取り込み", () => {
+  const taskFile = (dataDir: string, rid: string, id: string) => join(dataDir, "requests", rid, "tasks", `${id}.md`);
+
+  /** 次の1回のファイルの読み込みを、読み終えた後に open するまで止める */
+  function holdRead(col: object) {
+    const target = col as { read(id: string): Promise<unknown> };
+    const orig = target.read.bind(col);
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let done!: () => void;
+    const read = new Promise<void>((r) => (done = r));
+    target.read = async (id) => {
+      target.read = orig;
+      const r = await orig(id);
+      done();
+      await gate;
+      return r;
+    };
+    return { read, open };
+  }
+
+  it("読み直しが遅れても、後から保存した内容を、古い値・欠落・読み込みのエラーで戻さない", async () => {
+    const { ctx, rid, dataDir } = await setup();
+    const col = ctx.ws.tasksOf(rid);
+    const file = taskFile(dataDir, rid, "T001");
+    for (const kind of ["古い値", "欠落", "エラー"]) {
+      const good = await readFile(file, "utf8");
+      if (kind === "欠落") await rm(file);
+      if (kind === "エラー") await writeFile(file, "---\ntitle: [壊れた\n---\n");
+      const hold = holdRead(col);
+      const late = col.reload("T001");
+      await hold.read;
+      if (kind !== "古い値") await writeFile(file, good);
+      const saved = await col.update("T001", { title: `${kind}の後の保存` });
+      hold.open();
+      await late;
+      expect(col.get("T001"), kind).toEqual(saved);
+      expect(col.errors.size, kind).toBe(0);
+    }
+  });
+
+  it("後から始めた読み直しの結果を、先に始めて遅れたものが戻さない（全件の読み直しも）。消したタスクも戻さない", async () => {
+    const { ctx, rid, cli } = await setup();
+    const col = ctx.ws.tasksOf(rid);
+    const ext = (await cli()).tasksOf(rid);
+    for (const [how, newer] of [["1件", () => col.reload("T001")], ["全件", () => ctx.ws.reloadAll()]] as const) {
+      const hold = holdRead(col);
+      const late = col.reload("T001");
+      await hold.read;
+      const { title } = await ext.update("T001", { title: `外で変えた（${how}）` });
+      await newer();
+      hold.open();
+      await late;
+      expect(col.get("T001")!.title).toBe(title);
+    }
+    // 全件の読み直しの途中に、先に始めて遅れたものが入る
+    const hold = holdRead(col);
+    const late = col.reload("T001");
+    await hold.read;
+    const { title } = await ext.update("T001", { title: "途中で変えた" });
+    const load = await col.prepareLoad();
+    hold.open();
+    await late;
+    load.commit();
+    expect(col.get("T001")!.title).toBe(title);
+
+    for (const gone of [() => col.archive("T001"), async () => (await ext.archive("T001"), ctx.ws.reloadAll())]) {
+      if (!col.get("T001")) await col.createAt("T001", { title: "作り直した" });
+      const hold = holdRead(col);
+      const late = col.reload("T001");
+      await hold.read;
+      await gone();
+      hold.open();
+      await late;
+      expect(col.get("T001")).toBeUndefined();
+      await rm(join(col.path("T001"), "..", ".archive", "T001.md"));
+    }
+  });
+
+  it("保存が競合で断られても、その間に読み直した新しい内容は残る", async () => {
+    const { ctx, rid, cli } = await setup();
+    const col = ctx.ws.tasksOf(rid);
+    const hold = holdRead(col);
+    const refused = col.update("T001", { title: "古い画面から" }, { expectedRev: 9 }).catch((e: unknown) => e);
+    await hold.read;
+    const { title } = await (await cli()).tasksOf(rid).update("T001", { title: "外で変えた" });
+    const second = holdRead(col);
+    const newer = col.reload("T001");
+    await second.read;
+    hold.open();
+    expect(await refused).toMatchObject({ expected: 9 });
+    second.open();
+    await newer;
+    expect(col.get("T001")!.title).toBe(title);
+  });
+
+  it("ほかのタスクの更新の間も、読み直した結果は入る", async () => {
+    const { ctx, rid, cli } = await setup();
+    const col = ctx.ws.tasksOf(rid);
+    await newTask(ctx, rid, { title: "もう1つ" });
+    await (await cli()).tasksOf(rid).update("T001", { title: "外で変えた" });
+    const hold = holdRead(col);
+    const late = col.reload("T001");
+    await hold.read;
+    await col.update("T002", { title: "画面で変えた" });
+    hold.open();
+    await late;
+    expect(col.list().map((x) => x.title)).toEqual(["外で変えた", "画面で変えた"]);
+  });
+});
