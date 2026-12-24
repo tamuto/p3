@@ -192,16 +192,16 @@ describe("実行（偽の app-server）", () => {
     await vi.waitFor(() => expect(received()).toContain('"turn/start"'), { timeout: 10_000 });
     const store = ctx.ws.milestoneReviews;
     // 実行側がログを書き足そうと run.json を読んだ直後に、別の環境の人の明示中断と同じく記録の上で終わりにする
-    const read = store.readRun.bind(store);
+    // （差し替えるのはこの書き足しの読み取りだけ。動いている run の見回りも同じ store で読んでいる）
+    const writer = Object.create(store) as typeof store;
     let finishing: Promise<unknown> | undefined;
-    store.readRun = async (mid, run) => {
-      store.readRun = read;
-      const cur = await read(mid, run);
+    writer.readRun = async (mid, run) => {
+      const cur = await store.readRun(mid, run);
       finishing = store.finish(mid, run, { status: "cancelled", abandoned: { at: new Date().toISOString() } });
       await new Promise((done) => setTimeout(done, 100));
       return cur;
     };
-    await store.updateRunning("v1", r.id, (x) => ({ ...x, log: [...x.log, { at: new Date().toISOString(), kind: "info", text: "書き足し" }] }));
+    await writer.updateRunning("v1", r.id, (x) => ({ ...x, log: [...x.log, { at: new Date().toISOString(), kind: "info", text: "書き足し" }] }));
     await finishing;
     const d = await ctx.milestoneReview.wait("v1", r.id);
     expect(d.run.status).toBe("cancelled");
