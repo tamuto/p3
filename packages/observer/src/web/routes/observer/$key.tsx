@@ -1,6 +1,6 @@
 import { Heading, Alert, Badge, Button, Empty, Field, inputCls, Loading, linkCls, Section } from "@infodb/p3-shared/web/ui.tsx";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { directionOf, formatGuide, formatValue, METRIC_AGGREGATE_LABEL, METRIC_DIRECTION_LABEL, METRIC_TYPE_LABEL, parseValueText, type MetricKey, type MetricValue } from "../../../shared/metric.ts";
 import { KeyForm } from "../../components/KeyForm.tsx";
 import { fieldErrors, observerApi } from "../../lib/api.ts";
@@ -8,12 +8,17 @@ import { useLoad } from "../../lib/useLoad.ts";
 
 /** /observer/$key?m=: 項目キーの設定と値の一覧（新しい順。推移はトップのカードに出す）。利用者の項目は変える・消す・値を足す・消すができる（システムの項目は p3 が記録するので見るだけ） */
 export const Route = createFileRoute("/observer/$key")({
-  component: KeyDetail,
+  component: KeyPage,
   validateSearch: (s: Record<string, unknown>): { m?: string } => ({ m: typeof s.m === "string" && s.m ? s.m : undefined }),
 });
 
-function KeyDetail() {
+/** 項目ごとに作り直す（編集中・入力・エラーを次の項目へ持ち越さず、前の項目の遅い結果も当てない） */
+function KeyPage() {
   const { key } = Route.useParams();
+  return <KeyDetail key={key} metricKey={key} />;
+}
+
+function KeyDetail({ metricKey: key }: { metricKey: string }) {
   const { m } = Route.useSearch();
   const navigate = useNavigate();
   const [tick, setTick] = useState(0);
@@ -21,6 +26,12 @@ function KeyDetail() {
   const [error, setError] = useState<string>();
   const load = useLoad(() => observerApi.key(key, m), `${key}|${m ?? ""}|${tick}`);
   const reload = () => setTick((t) => t + 1);
+  /** この項目をまだ見ているか（消し終える前に別の項目へ移ったら、一覧へ連れて行かない） */
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => void (shown.current = false);
+  }, []);
   async function act(f: () => Promise<unknown>) {
     setError(undefined);
     try {
@@ -59,7 +70,7 @@ function KeyDetail() {
               }}
             />
           ) : (
-            <KeyInfo k={load.value.key} count={load.value.values.length} onEdit={() => setEditing(true)} onDelete={() => void act(async () => (await observerApi.deleteKey(key, load.value.key.rev), void navigate({ to: "/observer" })))} />
+            <KeyInfo k={load.value.key} count={load.value.values.length} onEdit={() => setEditing(true)} onDelete={() => void act(async () => (await observerApi.deleteKey(key, load.value.key.rev), shown.current && void navigate({ to: "/observer" })))} />
           )}
           {!load.value.key.system && <AddValue k={load.value.key} milestone={m} onAdded={reload} />}
           <Section title={`値 ${load.value.values.length} 件${m ? `（マイルストーン ${m}）` : ""}`}>
@@ -123,7 +134,9 @@ function AddValue({ k, milestone, onAdded }: { k: MetricKey; milestone?: string;
   const empty = { value: "", at: "", target: "", milestone: milestone ?? "", note: "" };
   const [d, setD] = useState(empty);
   const [error, setError] = useState<{ message: string; fields: Record<string, string> }>();
+  const [busy, setBusy] = useState(false);
   async function submit() {
+    setBusy(true);
     try {
       await observerApi.addValue(k.key, { ...d, value: parseValueText(k.type, d.value) });
       setD(empty);
@@ -131,6 +144,8 @@ function AddValue({ k, milestone, onAdded }: { k: MetricKey; milestone?: string;
       onAdded();
     } catch (e) {
       setError({ message: (e as Error).message, fields: fieldErrors(e) });
+    } finally {
+      setBusy(false);
     }
   }
   const text = (key: "at" | "target" | "milestone" | "note", label: string, hint?: string) => (
@@ -167,7 +182,7 @@ function AddValue({ k, milestone, onAdded }: { k: MetricKey; milestone?: string;
           {text("target", "対象（任意）", "要望 ID・タスク ID など")}
           {text("note", "メモ（任意）")}
         </div>
-        <Button type="submit" variant="primary">
+        <Button type="submit" variant="primary" disabled={busy}>
           足す
         </Button>
       </form>
