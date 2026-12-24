@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_MILESTONE_BRANCH_PATTERN } from "../../shared/branchRules.ts";
 import type { ProjectConfig } from "../../shared/types.ts";
 import { ChatGptPanel } from "../components/ChatGptPanel.tsx";
@@ -40,6 +40,8 @@ const basicOf = (p: ProjectConfig): BasicConfig => ({
   milestoneBranchPattern: p.milestoneBranchPattern,
 });
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 /**
  * 設定画面。タブで「個人」（ChatGPT の接続・テーマ）、「プロジェクトの基本」（project.yaml。CLI の p3 config と同じ内容）、
  * 「参照先」（共有の定義とこのマシンのパス。CLI の p3 repo と同じ）に分ける。
@@ -57,29 +59,58 @@ function SettingsPage() {
   /** 編集を始めたときの基本の項目（編集中に外で変わったかを見る。マイルストーン・参照先の変更は見ない） */
   const [base, setBase] = useState<BasicConfig>(() => basicOf(ctx.info.project));
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const { project } = ctx.info;
+  /** 保存の応答。設定を取り直すまで（before のまま）は、手元の古い設定の代わりに使う */
+  const [saved, setSaved] = useState<{ before: ProjectConfig; value: BasicConfig } | null>(null);
+  /** 分かっている最新の基本の項目 */
+  const current = useMemo(() => (saved?.before === project ? saved.value : basicOf(project)), [saved, project]);
+  // 保存の応答が届いたときの値（送ったときの描画の値ではなく）
+  const now = useRef({ draft, project });
+  now.current = { draft, project };
 
   // 外部（CLI・エディタ）で変わったら、編集中でなければ取り込む。編集中は入力を残して知らせる。
   // 画面の更新と同時に写す（useEffect だと、更新の後に写すまでの間の入力を上書きする）
   useLayoutEffect(() => {
     if (dirty) return;
-    setDraft(basicOf(ctx.info.project));
-    setBase(basicOf(ctx.info.project));
-  }, [ctx.info.project, dirty]);
-  const changedElsewhere = dirty && JSON.stringify(basicOf(ctx.info.project)) !== JSON.stringify(base);
+    setDraft(current);
+    setBase(current);
+  }, [current, dirty]);
+  // 保存中は、自分の保存が先に届いたのかもしれないので言わない
+  const changedElsewhere = dirty && !saving && !same(current, base);
 
   const set = <K extends keyof BasicConfig>(k: K, v: BasicConfig[K]) => {
-    setDraft({ ...draft, [k]: v });
+    setDraft((d) => ({ ...d, [k]: v }));
     setDirty(true);
     setMsg(null);
   };
   async function save() {
+    const sent = draft;
+    setSaving(true);
     try {
-      await api.saveProject(draft);
-      setDirty(false);
-      setMsg({ ok: true, text: "保存しました" });
+      const value = basicOf(await api.saveProject(sent));
+      // 送っている間に書き足した項目は、未保存のまま残す
+      const typed = now.current.draft;
+      const pick = <K extends keyof BasicConfig>(k: K): BasicConfig[K] => (same(typed[k], sent[k]) ? value[k] : typed[k]);
+      const next: BasicConfig = {
+        name: pick("name"),
+        description: pick("description"),
+        preflight: pick("preflight"),
+        branchPattern: pick("branchPattern"),
+        baseBranch: pick("baseBranch"),
+        milestoneBranchPattern: pick("milestoneBranchPattern"),
+      };
+      const rest = !same(next, value);
+      setSaved({ before: now.current.project, value });
+      setBase(value);
+      setDraft(next);
+      setDirty(rest);
+      setMsg({ ok: true, text: rest ? "保存しました（保存中に変えた分は、まだ保存していません）" : "保存しました" });
       ctx.reload();
     } catch (e) {
       setMsg({ ok: false, text: saveErrorText(e) });
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -161,10 +192,10 @@ function SettingsPage() {
       {tab === "project" && (
         <div className="fixed inset-x-0 bottom-0 border-t border-line bg-surface/90 backdrop-blur">
           <div className="flex w-full flex-wrap items-center gap-3 px-4 py-3 sm:px-6 lg:px-8">
-            <Button variant="primary" disabled={!dirty} onClick={() => void save()}>
-              保存
+            <Button variant="primary" disabled={!dirty || saving} onClick={() => void save()}>
+              {saving ? "保存中…" : "保存"}
             </Button>
-            <Button variant="cancel" disabled={!dirty} onClick={() => (setDraft(basicOf(ctx.info.project)), setDirty(false), setMsg(null))}>
+            <Button variant="cancel" disabled={!dirty || saving} onClick={() => (setDraft(current), setDirty(false), setMsg(null))}>
               元に戻す
             </Button>
             {msg && <Alert tone={msg.ok ? "ok" : "danger"} live="off">{msg.text}</Alert>}
