@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   QUALITY_VERDICT_LABELS,
   REVIEW_STATUS_LABELS,
@@ -10,10 +10,10 @@ import {
   type ReviewRun,
   type ReviewVerdict,
 } from "../shared/milestoneReview.ts";
-import { api, type ReviewDetailView, type ReviewPreview } from "../../../web/lib/api.ts";
+import { api, type ReviewDetailView } from "../../../web/lib/api.ts";
 import { useAppData } from "../../../web/lib/appData.tsx";
 import { fmtTime } from "../../../web/lib/format.ts";
-import { latestOnly, STALE } from "../../../web/lib/latest.ts";
+import { useLatestLoad, useLatestLoads } from "../../../web/lib/useLatestLoad.ts";
 import { useServerEvents } from "../../../web/lib/live.ts";
 import { pollWhileVisible } from "../../../web/lib/preflightWatch.ts";
 import { Heading, Empty, Alert, Badge, Button, cx, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
@@ -44,28 +44,20 @@ export function MilestoneReviewPanel({
   milestonesDirty: boolean;
 }) {
   const { tick } = useAppData();
-  const [preview, setPreview] = useState<ReviewPreview>();
-  const [items, setItems] = useState<ReviewListItem[]>();
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [details, setDetails] = useState<Record<string, ReviewDetailView>>({});
+  // 評価する内容（preview）だけを読めなくても、履歴と結果は出す
+  const {
+    value: list,
+    error: loadError,
+    reload: load,
+  } = useLatestLoad(milestone, tick, async () => {
+    const [preview, reviews] = await Promise.all([api.reviewPreview(milestone).catch(() => undefined), api.reviews(milestone)]);
+    return { preview, items: reviews.items };
+  });
+  const preview = list?.preview;
+  const items = list?.items;
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const latest = useRef(latestOnly());
 
-  const load = useCallback(async () => {
-    try {
-      const r = await latest.current.run(() => Promise.all([api.reviewPreview(milestone).catch(() => undefined), api.reviews(milestone)]));
-      if (r === STALE) return;
-      setPreview(r[0]);
-      setItems(r[1].items);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError((e as Error).message);
-    }
-  }, [milestone]);
-  useEffect(() => {
-    void load();
-  }, [load, tick]);
   useServerEvents((e) => {
     if (e.type === "milestone-review" && e.milestone === id) void load();
   });
@@ -76,21 +68,15 @@ export function MilestoneReviewPanel({
   const shownId = run ?? lastDone?.run.id;
   const running = newest?.run.status === "running" ? newest : undefined;
 
-  // 出す run の詳細（材料・結果）を読む。取得は run ごとに最後に始めたものだけを使い、出さなくなった run の応答は捨てる
-  const fetches = useRef(new Map<string, ReturnType<typeof latestOnly>>());
-  const stopDetail = (id: string) => fetches.current.get(id)?.cancel();
-  /** poll: 進み具合の読み直し（失敗しても、前に読めた内容を残す） */
-  const loadDetail = async (id: string, poll = false) => {
-    const fetch = fetches.current.get(id) ?? latestOnly();
-    fetches.current.set(id, fetch);
-    try {
-      const d = await fetch.run(() => api.review(milestone, id));
-      if (d === STALE) return;
-      setDetails((cur) => ({ ...cur, [id]: d }));
-      return d;
-    } catch (e) {
-      setDetails((cur) => (poll && cur[id] ? cur : { ...cur, [id]: { error: (e as Error).message } }));
-    }
+  // 出す run の詳細（材料・結果）。run ごとに分け、出さなくなった run の応答は捨てる。
+  // poll: 進み具合の読み直し（失敗しても、前に読めた内容を残す）
+  const { entries, load: loadEntry, stop } = useLatestLoads<ReviewDetailView>();
+  const keyOf = (id: string) => `${milestone}/${id}`;
+  const stopDetail = (id: string) => stop(keyOf(id));
+  const loadDetail = (id: string, poll = false) => loadEntry(keyOf(id), () => api.review(milestone, id), { keep: poll });
+  const detailOf = (id: string): ReviewDetailView | undefined => {
+    const e = entries[keyOf(id)];
+    return e?.error ? { error: e.error.message } : e?.value;
   };
   // 実行中でない run は、選んだとき・状態が変わったときに1回
   const runningId = running?.run.id;
@@ -123,7 +109,7 @@ export function MilestoneReviewPanel({
   if (!items)
     return loadError ? (
       <div className="space-y-2">
-        <Alert>読み込めませんでした: {loadError}</Alert>
+        <Alert>読み込めませんでした: {loadError.message}</Alert>
         <Button onClick={() => void load()}>もう一度読み込む</Button>
       </div>
     ) : (
@@ -161,10 +147,10 @@ export function MilestoneReviewPanel({
   }
 
   const noUnits = !!preview && !preview.units.length;
-  const shown = shownId ? details[shownId] : undefined;
+  const shown = shownId ? detailOf(shownId) : undefined;
   const shownItem = ok.find((x) => x.run.id === shownId);
   const changed = !!preview && !!shownItem && shownItem.inputHash !== preview.hash;
-  const runningDetail = running ? details[running.run.id] : undefined;
+  const runningDetail = running ? detailOf(running.run.id) : undefined;
   const owner = runningDetail && "run" in runningDetail ? runningDetail.owner : undefined;
   const ownerUnknown = owner?.state === "unknown";
 
