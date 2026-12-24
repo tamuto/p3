@@ -11,7 +11,7 @@ export const SPLIT_HINT_TASKS = 6;
 
 /**
  * 直接編集などでできた親子の問題。読み込みでは止めずに一覧・詳細・進捗に出し、完了の判定では通さない。
- *   parent_missing: 親が無い / parent_archived: 親がアーカイブ済み / parent_cycle: 親を辿ると自分に戻る /
+ *   parent_missing: 親が無い / parent_archived: 親がアーカイブ済み / parent_cycle: 親を辿ると自分に戻る（祖先が循環しているときも） /
  *   parent_invalid: 親の ID の形が違う / parent_unreadable: 親のファイルが読めない /
  *   child_missing: 分割の採用で作った子が無い（requests にも .archive にも無い。git のブランチの切り替えなど）。親の詳細にだけ出す知らせで、
  *   完了の判定は止めない
@@ -134,7 +134,7 @@ export class Hierarchy {
         ? issue("parent_archived", `${r.id} の親 ${parent} はアーカイブ済みです`)
         : issue("parent_missing", `${r.id} の親 ${parent} がありません`);
     }
-    // 親を辿って自分に戻れば循環
+    // 親を辿って自分に戻れば循環。自分は輪の外でも、祖先が循環していれば根に着かないので同じ扱い
     const seen = new Set<string>();
     let cur: string | undefined = parent;
     while (cur && !seen.has(cur)) {
@@ -142,6 +142,7 @@ export class Hierarchy {
       seen.add(cur);
       cur = this.byId.get(cur)?.parent;
     }
+    if (cur) return issue("parent_cycle", `${r.id} の祖先 ${cur} の親を辿ると ${cur} に戻ります（循環）`);
     return undefined;
   }
 
@@ -154,8 +155,9 @@ export class Hierarchy {
 
   /** 要望とその祖先・子孫の問題（その要望の判定に関わるもの） */
   issuesAround(id: string): HierarchyIssue[] {
-    const ids = [id, ...this.ancestors(id).map((r) => r.id), ...this.descendants(id).map((r) => r.id)];
-    return ids.flatMap((x) => {
+    // 循環していると、同じ要望が祖先にも子孫にも出る
+    const ids = new Set([id, ...this.ancestors(id).map((r) => r.id), ...this.descendants(id).map((r) => r.id)]);
+    return [...ids].flatMap((x) => {
       const r = this.byId.get(x);
       return r ? (this.issueOf(r) ?? []) : [];
     });

@@ -157,6 +157,30 @@ describe("親子の保存と読み込み", () => {
     await rejectsWith(updateRequest(ctx, c.id, { parent: a.id }), "hierarchy_invalid", "cycle");
   });
 
+  it("循環している要望の下の子も循環として出し、その下には作れず付け替えられない。周りの問題は1件ずつ出す", async () => {
+    const { ctx } = await setup();
+    const a = await createRequest(ctx, { title: "A" });
+    const b = await createRequest(ctx, { title: "B", parent: a.id });
+    const c = await createRequest(ctx, { title: "C", parent: a.id });
+    const other = await createRequest(ctx, { title: "別" });
+    editRequest(ctx.ws.requests.path(a.id), { parent: b.id });
+    await ctx.ws.reloadAll();
+    const h = await hierarchyOf(ctx.ws);
+    const pairs = (l: { request: string; code: string }[]) => l.map((i) => `${i.request} ${i.code}`).sort();
+    const all = [a, b, c].map((r) => `${r.id} parent_cycle`).sort();
+    expect(pairs(h.issues())).toEqual(all);
+    expect(pairs(h.issuesAround(a.id))).toEqual(all);
+    const count = ctx.ws.requests.list().length;
+    await rejectsWith(createRequest(ctx, { title: "D", parent: c.id }), "hierarchy_invalid", "cycle");
+    await rejectsWith(updateRequest(ctx, other.id, { parent: c.id }), "hierarchy_invalid", "cycle");
+    await ctx.ws.reloadAll();
+    expect(ctx.ws.requests.list()).toHaveLength(count);
+    expect([a, b, c, other].map((r) => ctx.ws.requests.require(r.id).parent)).toEqual([b.id, a.id, a.id, undefined]);
+    // 循環を直せば、下の子の問題も消える
+    await updateRequest(ctx, a.id, { parent: undefined });
+    expect((await hierarchyOf(ctx.ws)).issues()).toEqual([]);
+  });
+
   it("読めない親・アーカイブした親は種類を分けて出す", () => {
     const req = (id: string, parent?: string) => ({ id, title: id, status: "active" as const, parent, areas: [], tags: [], rev: 1, createdAt: "", updatedAt: "", body: "" });
     const h = new Hierarchy({ requests: [req("261001-aaaaa", "261001-bbbbb"), req("261001-ccccc", "261001-ddddd")], unreadable: ["261001-bbbbb"], archived: ["261001-ddddd"] });
