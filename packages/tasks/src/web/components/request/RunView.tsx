@@ -180,8 +180,10 @@ export function RunView({
           </Section>
       )}
 
+      {/* 質問の番号は run が違っても同じ（Q1…）なので、run を替えたら入力を持ち越さず作り直す（key は隣の画面資料と重ねない） */}
       {a && onAnswersDirty && (
         <Clarifications
+          key={`clarifications-${run.id}`}
           request={request}
           run={run}
           latest={request.lastPreflight === run.id}

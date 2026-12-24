@@ -23,7 +23,7 @@ import { Family } from "../../../components/request/Family.tsx";
 import { BodyEditor } from "../../../components/request/BodyEditor.tsx";
 import { useRequestDrafts } from "../../../lib/requestDrafts.ts";
 import { latestOnly, STALE } from "../../../lib/latest.ts";
-import { createPulsePoller, latestNotice, shownRunChanged } from "../../../lib/preflightWatch.ts";
+import { createPulsePoller, latestNotice, shownRunChanged, withLog } from "../../../lib/preflightWatch.ts";
 import { PreflightNotice } from "../../../components/request/PreflightNotice.tsx";
 import { DirectTaskLink } from "../../../components/request/DirectTaskLink.tsx";
 
@@ -77,13 +77,16 @@ function RequestPanel({
   const runRef = useRef(run);
   runRef.current = run;
   const runFetch = useRef(latestOnly());
-  const loadRun = (id: string) =>
+  const loadRun = (id: string) => {
+    // 切り替えたあとに終わった保存などからの取り直しは始めない（始めると、今の run の取得のほうを古いものとして捨ててしまう）
+    if (id !== runIdRef.current) return;
     void runFetch.current.run(() => api.run(request.id, id)).then(
       (r) => {
         if (r !== STALE && r.id === runIdRef.current) setRun(r);
       },
       () => undefined,
     );
+  };
   const drafts = useRequestDrafts(request);
   // 本文は「本文を編集」で開いたときだけ入力欄にする（ぼかしただけでは保存しない）
   const [editingBody, setEditingBody] = useState(false);
@@ -163,7 +166,7 @@ function RequestPanel({
   // ログはストリームで追記。状態の変化は SSE が速い経路（確かめも今すぐ1回）
   useServerEvents((e) => {
     if (e.type === "preflight-log" && e.runId === runId) {
-      setRun((r) => (r ? { ...r, log: [...r.log, e.entry] } : r));
+      setRun((r) => withLog(r, e));
     } else if (e.type === "preflight-status") {
       if (e.runId === runId) {
         loadRun(runId);
@@ -226,7 +229,7 @@ function RequestPanel({
   const closed = preflightClosedReason(request.status, runs);
   const notesState = notesPanelState({ hasHistory, running, engineOk: engine?.ok !== false, draft, busy: starting, pending: 0 });
   // 本文を保存したら、表示中の run の評価対象との比較も取り直す
-  const refreshRun = () => runId && void api.run(request.id, runId).then(setRun, () => undefined);
+  const refreshRun = () => runId && loadRun(runId);
   // メモ欄は評価の下（評価を読んでから書くため）。入力中の文はここで持つので、表示が変わっても消えない
   const notes = (
     <Notes

@@ -4,6 +4,7 @@ import { SPLIT_HINT_TASKS } from "../../../shared/hierarchy.ts";
 import type { AdoptionResult, ProposedChild, Request } from "../../../shared/types.ts";
 import { api, ApiError, failureOf, type RunInfo } from "../../lib/api.ts";
 import { type AppCtx } from "../../lib/appCtx.ts";
+import { latestOnly, STALE } from "../../lib/latest.ts";
 import { adoptBlocker, adoptionSummary, editConflict, editDirty, editOf, type ChildEdit } from "../../lib/childDrafts.ts";
 import { Markdown } from "../Markdown.tsx";
 import { Alert, Badge, Button, buttonCls, cx, inputCls, Section } from "@infodb/p3-shared/web/ui.tsx";
@@ -50,16 +51,20 @@ export function ChildDrafts({
     setConfirming(false);
     setResult(null);
     setError(null);
+    setPreview(null);
   }, [request.id, run.id]);
 
   // 確認（案の版・問題）。採否・題を変えたら・外で変わったら読み直す
   const sig = children.map((c) => `${c.key}:${c.include}:${c.title}`).join(",");
+  const previewFetch = useRef(latestOnly());
   useEffect(() => {
-    const runId = run.id;
-    void api.previewMaterialize(request.id, runId).then(
-      (p) => runRef.current === runId && setPreview({ version: p.version, problems: p.problems }),
-      () => runRef.current === runId && setPreview(null),
+    // 最後に始めた確認だけを使う（遅れて届いた前の確認で、問題や版が戻らないように。失敗も同じ）
+    const fetch = previewFetch.current;
+    void fetch.run(() => api.previewMaterialize(request.id, run.id)).then(
+      (p) => p !== STALE && setPreview({ version: p.version, problems: p.problems }),
+      () => setPreview(null),
     );
+    return () => fetch.cancel();
   }, [request.id, run.id, sig, ctx.tick]);
 
   const put = (runId: string, next: ProposedChild) =>
