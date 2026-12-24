@@ -2,7 +2,7 @@ import type { AdoptionResult, InputMatch, PreflightRun, ProposedChild } from "..
 
 /**
  * 子の要望の案（分割の run）の画面の規則。採用を止める理由・編集の下書き・結果の見せ方を、部品（ChildDrafts.tsx）から分けて確かめる。
- * 規則（採用・古さ・版）はサーバ（core/preflight/service.ts の adopt）が決め、画面は見せて頼むだけ
+ * 規則（採用・古さ・版）はサーバ（core/preflight/draftOps.ts の adopt）が決め、画面は見せて頼むだけ
  */
 
 /** 案の編集の下書き（保存するまで案のファイルは変えない）。base は編集を始めたときの題（他で変わったら競合） */
