@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { CONFIG_HOME, p3, repo, initialized, relate } from "./cliHelpers.ts";
-import { git, tempDir } from "./helpers.ts";
+import { git, newRequest, openTestProject, tempDir } from "./helpers.ts";
 
 describe("p3 request", () => {
   it("要望は日付-乱数のフォルダになり、一部の ID でも指せる", async () => {
@@ -109,6 +109,34 @@ describe("p3 のタスク操作（--req で要望を指定）", () => {
     const r = p3(root, ["ls"]);
     expect(r.code).toBe(1);
     expect(r.err).toContain("p3 init --project");
+  });
+});
+
+describe("p3 find", () => {
+  it("状態と含む場所を出し、多ければ件数と --all を知らせる。本文だけの一致で show の対象は決まらない", async () => {
+    const { root, rid } = await initialized();
+    p3(root, ["request", "set", rid, "--body", "withFileLock を外す"]);
+    p3(root, ["request", "set", rid, "status=rejected"], { P3_ACTOR: "human:t" });
+    expect(p3(root, ["find", "withfilelock"]).out).toMatch(new RegExp(`^${rid} +rejected +.+本文に含む$`, "m"));
+    const json = p3(root, ["find", "withfilelock", "--json"]).json();
+    expect(json).toMatchObject({ match: null, total: 1, candidates: [{ ref: rid, status: "rejected", reasons: ["本文に含む"] }] });
+    expect(Object.keys(json.candidates[0]).sort()).toEqual(["reasons", "ref", "score", "status", "title"]);
+    expect(p3(root, ["show", "withfilelock"]).code).toBe(2);
+    expect(p3(root, ["resolve", "withfilelock", "--json"]).json()).toEqual({ match: null, candidates: [] });
+    expect(p3(root, ["find", "どこにも無い語"]).out).toContain("見つかりません");
+  });
+
+  it("21 件以上は 20 件と全部の件数を出し、--all で全部出す", async () => {
+    const { root } = await initialized();
+    const ctx = await openTestProject(join(root, ".p3"));
+    for (let i = 0; i < 21; i++) await newRequest(ctx, { title: `連番 ${i}` });
+    ctx.ws.close();
+    const lines = (args: string[]) => p3(root, ["find", "連番", ...args]).out.trimEnd().split("\n");
+    const cut = lines([]);
+    expect(cut).toHaveLength(21);
+    expect(cut[20]).toBe("21 件のうち 20 件を出しています（全部出すなら --all）");
+    expect(lines(["--all"])).toHaveLength(21);
+    expect(lines(["--all"]).join()).not.toContain("件のうち");
   });
 });
 

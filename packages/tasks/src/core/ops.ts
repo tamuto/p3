@@ -72,7 +72,7 @@ export interface ResolveResult {
   candidates: { ref: string; title: string; score: number; reasons: string[] }[];
 }
 
-/** 参照・タイトル・自然文から対象を特定する。参照の一致 → タイトル部分一致 → 内容類似 */
+/** 参照・タイトルから対象を1つに特定する。参照の一致 → タイトル部分一致。本文は見ない（本文に含むだけの項目を対象にしない。探すのは search） */
 export function resolve(ctx: P3Context, q: string, current?: string): ResolveResult {
   const query = q.trim();
   const exact = query ? resolveRef(ctx, query, current) : undefined;
@@ -88,6 +88,48 @@ export function resolve(ctx: P3Context, q: string, current?: string): ResolveRes
     .map((t) => ({ ref: t.ref, title: t.title, score: 0.9, reasons: ["タイトルに含む"] }));
   const candidates = byTitle.slice(0, 8);
   return { match: candidates.length === 1 ? candidates[0].ref : null, candidates };
+}
+
+/** p3 find で、--all を付けないときに出す件数 */
+export const SEARCH_LIMIT = 20;
+
+export interface SearchResult {
+  /** 対象が1つに決まるか（resolve と同じ。本文・変更の記録の一致では決めない） */
+  match: string | null;
+  /** 上限を当てる前の件数 */
+  total: number;
+  candidates: { ref: string; status: RequestStatus | TaskStatus; title: string; score: number; reasons: string[] }[];
+}
+
+/**
+ * 語句で要望とタスクを探す（p3 find）。参照に一致すればそれだけを返す。空白で分けた語は、1つの項目のどこか（要望はタイトル・本文、
+ * タスクは加えて変更の記録）に全部含むものを候補にする。タイトルに全部含むものが先、その中は項目の更新の新しい順。
+ * アーカイブ・メモ・Preflight の記録は探さない
+ */
+export function search(ctx: P3Context, q: string, opts: { current?: string; all?: boolean } = {}): SearchResult {
+  const { ws } = ctx;
+  const { match } = resolve(ctx, q, opts.current);
+  const exact = resolveRef(ctx, q, opts.current);
+  if (exact) {
+    const status = (ws.task(exact) ?? ws.requests.require(exact)).status;
+    return { match, total: 1, candidates: [{ ref: exact, status, title: titleOf(ctx, exact), score: 1, reasons: ["参照が一致"] }] };
+  }
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return { match, total: 0, candidates: [] };
+  const items = [
+    ...ws.requests.list().map((r) => ({ ref: r.id, status: r.status, title: r.title, updatedAt: r.updatedAt, fields: { タイトル: r.title, 本文: r.body } })),
+    ...ws.allTasks().map((t) => ({ ref: t.ref, status: t.status, title: t.title, updatedAt: t.updatedAt, fields: { タイトル: t.title, 本文: t.body, 変更の記録: t.record ?? "" } })),
+  ];
+  const hits = items
+    .flatMap(({ fields, ...item }) => {
+      const texts = Object.entries(fields).map(([name, text]) => ({ name, text: text.toLowerCase() }));
+      if (!words.every((w) => texts.some((f) => f.text.includes(w)))) return [];
+      const inTitle = words.every((w) => texts[0].text.includes(w));
+      return [{ ...item, score: inTitle ? 0.9 : 0.5, reasons: texts.filter((f) => words.some((w) => f.text.includes(w))).map((f) => `${f.name}に含む`) }];
+    })
+    .sort((a, b) => b.score - a.score || b.updatedAt.localeCompare(a.updatedAt) || a.ref.localeCompare(b.ref));
+  const candidates = (opts.all ? hits : hits.slice(0, SEARCH_LIMIT)).map(({ ref, status, title, score, reasons }) => ({ ref, status, title, score, reasons }));
+  return { match, total: hits.length, candidates };
 }
 
 export function titleOf({ ws }: P3Context, ref: string): string {
