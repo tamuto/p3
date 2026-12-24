@@ -29,6 +29,12 @@ export function specifiers(text: string): string[] {
   return [...text.matchAll(re)].map((m) => m[1] ?? m[2] ?? m[3] ?? m[4]);
 }
 
+/** 道具の tarball に入れてよいもの（bin・src・skills の下と、直下の README・LICENSE・manifest）のほかのファイル */
+export const unexpected = (files: string[]) => files.filter((f) => !/^(bin|src|skills)\//.test(f) && !["README.md", "LICENSE", "package.json"].includes(f));
+
+/** 子に渡す環境（テストの時計を持ち込まず、道具だけの動きを見る） */
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "NODE_OPTIONS"));
+
 const isP3Package = (spec: string) => /^@infodb\/p3(-[a-z0-9-]+)?(\/|$)/.test(spec);
 
 function violations(tool: string): string[] {
@@ -76,35 +82,44 @@ describe("道具（tools/）", () => {
     expect(existsSync(join(TOOLS, tool, "README.md"))).toBe(true);
   });
 
-  it.each(DIRS)("%s の npm の tarball は道具のファイル（bin・src・skills・README）だけで、チェックアウトの外の git のリポジトリで動く", (tool) => {
+  it.each(DIRS)("%s の npm の tarball は道具のファイル（bin・src・skills・README・LICENSE）だけで、チェックアウトの外の git のリポジトリで動く", (tool) => {
     const work = mkdtempSync(join(tmpdir(), `p3-tool-pack-${tool}-`));
     try {
-      const out = execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", work], { cwd: join(TOOLS, tool), encoding: "utf8" });
+      const out = execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", work], { cwd: join(TOOLS, tool), encoding: "utf8", env });
       const [info] = JSON.parse(out) as { filename: string; files: { path: string }[] }[];
       const files = info.files.map((f) => f.path).sort();
       // 道具が置く資材（AI 向けのスキル）は skills/ に入れてよい
-      expect(files.filter((f) => !/^(bin|src|skills)\//.test(f) && !["README.md", "package.json"].includes(f)), "bin/・src/・skills/・README.md・package.json のほか").toEqual([]);
+      expect(unexpected(files), "bin/・src/・skills/・README.md・LICENSE・package.json のほか").toEqual([]);
       expect(files).toContain(`bin/p3-${tool}.mjs`);
       const skills = join(TOOLS, tool, "skills");
       if (existsSync(skills)) {
         const all = readdirSync(skills, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(join(TOOLS, tool), join(e.parentPath, e.name)));
         expect(files, "skills/ の資材が全部入る").toEqual(expect.arrayContaining(all));
       }
-      execFileSync("tar", ["xzf", join(work, info.filename), "-C", work]);
+      execFileSync("tar", ["xzf", join(work, info.filename), "-C", work], { env });
       const pkg = join(work, "package");
+      expect(files).toContain("LICENSE");
+      expect(readFileSync(join(pkg, "LICENSE"), "utf8")).toBe(readFileSync(join(TOOLS, "..", "LICENSE"), "utf8"));
       // 展開した中身に workspace の参照や p3 本体の読み込みが無い（上の検査と同じ規則）
       for (const f of files.filter((x) => /\.(mjs|js|cjs)$/.test(x))) {
         expect(specifiers(readFileSync(join(pkg, f), "utf8")).filter((x) => isP3Package(x) || (x.startsWith(".") && relative(pkg, resolve(dirname(join(pkg, f)), x)).startsWith(".."))), f).toEqual([]);
       }
       expect(readFileSync(join(pkg, "package.json"), "utf8")).not.toMatch(/workspace:/);
       const repo = join(work, "repo");
-      execFileSync("git", ["init", "-q", repo]);
-      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: repo });
-      const run = execFileSync(process.execPath, [join(pkg, "bin", `p3-${tool}.mjs`), "--help"], { cwd: repo, encoding: "utf8" });
+      execFileSync("git", ["init", "-q", repo], { env });
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: repo, env });
+      const run = execFileSync(process.execPath, [join(pkg, "bin", `p3-${tool}.mjs`), "--help"], { cwd: repo, encoding: "utf8", env });
       expect(run).toContain(`p3-${tool}`);
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
+  });
+
+  it("tarball に入れてよいものの一覧は、直下の LICENSE だけを足して通し、ほかのファイルは違反として返す", () => {
+    const allowed = ["LICENSE", "README.md", "bin/x.mjs", "package.json", "skills/a/SKILL.md", "src/x.mjs"];
+    expect(unexpected(allowed)).toEqual([]);
+    const extra = [".env", "test/x.test.mjs", "docs/LICENSE", "LICENSE.md", "binx"];
+    expect(unexpected([...allowed, ...extra])).toEqual(extra);
   });
 
   it("検出のしかた: 相対パスとパッケージ名の両方の参照を見つける", () => {
