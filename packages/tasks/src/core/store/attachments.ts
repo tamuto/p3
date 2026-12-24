@@ -94,14 +94,19 @@ export function zipEntries(buf: Buffer): { name: string; uncompressed: number }[
   if (eocd < 0) return undefined;
   const count = buf.readUInt16LE(eocd + 10);
   let at = buf.readUInt32LE(eocd + 16);
+  // 一覧の終わり（終端の記録より前のはず）。項目はここを越えない
+  const end = at + buf.readUInt32LE(eocd + 12);
+  if (end > eocd) return undefined;
   const entries: { name: string; uncompressed: number }[] = [];
   for (let i = 0; i < count; i++) {
-    if (at + 46 > buf.length || buf.readUInt32LE(at) !== 0x02014b50) return undefined;
+    if (at + 46 > end || buf.readUInt32LE(at) !== 0x02014b50) return undefined;
     const nameLen = buf.readUInt16LE(at + 28);
     const extra = buf.readUInt16LE(at + 30);
     const comment = buf.readUInt16LE(at + 32);
+    const next = at + 46 + nameLen + extra + comment;
+    if (next > end) return undefined;
     entries.push({ name: buf.toString("utf8", at + 46, at + 46 + nameLen), uncompressed: buf.readUInt32LE(at + 24) });
-    at += 46 + nameLen + extra + comment;
+    at = next;
   }
   return entries;
 }
@@ -136,7 +141,7 @@ export function inspectAttachment<F extends FileFormat = (typeof ATTACHMENT_FORM
   }
   if (want === "xlsx") {
     if (data.length > ATTACHMENT_LIMITS.xlsxBytes) throw new AttachmentError(`xlsx が大きすぎます（上限 ${ATTACHMENT_LIMITS.xlsxBytes} バイト）`);
-    if (data.readUInt32LE(0) !== 0x04034b50) throw new AttachmentError(`${name}: xlsx（ZIP）として読めません`);
+    if (data.length < 4 || data.readUInt32LE(0) !== 0x04034b50) throw new AttachmentError(`${name}: xlsx（ZIP）として読めません`);
     const entries = zipEntries(data);
     if (!entries) throw new AttachmentError(`${name}: xlsx（ZIP）の一覧が読めません`);
     if (entries.length > ATTACHMENT_LIMITS.zipEntries) throw new AttachmentError(`${name}: 中のファイルが多すぎます（${entries.length}）`);
