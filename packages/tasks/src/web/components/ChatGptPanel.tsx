@@ -9,7 +9,10 @@ import { Heading, Alert, Badge, Button, inputCls, Section } from "@infodb/p3-sha
  */
 export function ChatGptPanel({ tick }: { tick: number }) {
   const [s, setS] = useState<ChatGptState>();
+  /** 操作の失敗（次の操作まで残す） */
   const [error, setError] = useState<string | null>(null);
+  /** 状態を取れなかった（取れたら消す） */
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [paste, setPaste] = useState("");
   const [notice, setNotice] = useState(false);
@@ -18,17 +21,19 @@ export function ChatGptPanel({ tick }: { tick: number }) {
     api.chatgpt().then(
       (x) => {
         setS(x);
+        setLoadError(null);
         if (x.connected && x.planAllowed && !firstNoticeSeen()) setNotice(true);
       },
-      (e: Error) => setError(e.message),
+      (e: Error) => setLoadError(e.message),
     );
   useEffect(() => void load(), [tick]);
   // 待っている間は、変更通知が届かない場合に備えて読み直す
+  const pending = Boolean(s?.pending);
   useEffect(() => {
-    if (!s?.pending) return;
+    if (!pending) return;
     const t = setInterval(() => void load(), 3000);
     return () => clearInterval(t);
-  }, [s?.pending]);
+  }, [pending]);
 
   async function act(fn: () => Promise<unknown>) {
     setBusy(true);
@@ -47,10 +52,17 @@ export function ChatGptPanel({ tick }: { tick: number }) {
   async function signIn() {
     // ポップアップを止められないよう、クリックの中で先に開いてから URL を入れる
     const win = window.open("", "_blank");
+    // 開いた先のページから、この画面を操作させない（移る前に切る）
+    if (win) win.opener = null;
     await act(async () => {
-      const r = await api.chatgptLogin();
-      if (win) win.location.href = r.url;
-      else window.open(r.url, "_blank");
+      try {
+        const r = await api.chatgptLogin();
+        if (win) win.location.href = r.url;
+        else window.open(r.url, "_blank", "noopener,noreferrer");
+      } catch (e) {
+        win?.close();
+        throw e;
+      }
     });
   }
 
@@ -129,6 +141,7 @@ export function ChatGptPanel({ tick }: { tick: number }) {
 
         {s?.lastError && !s.pending && <Alert live="off">直前のサインイン: {s.lastError}</Alert>}
         {error && <Alert live="off">{error}</Alert>}
+        {loadError && <Alert live="off">接続の状態を取れませんでした: {loadError}</Alert>}
         {s?.engine && (
           <p className="text-base text-fg-4">
             Preflight: {s.engine.ok ? "●" : "✕"} {s.engine.detail}

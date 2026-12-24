@@ -90,6 +90,27 @@ export function createPulsePoller(opts: {
   };
 }
 
+/**
+ * 画面が見えている間だけ確かめ続ける（隠れたら止め、見えたらすぐ1回）。始めたらすぐ1回確かめる。画面を離れるとき stop を呼ぶ
+ */
+export function pollWhileVisible(
+  opts: Parameters<typeof createPulsePoller>[0],
+  doc: Pick<Document, "hidden" | "addEventListener" | "removeEventListener"> = document,
+): Pick<PulsePoller, "now" | "stop"> {
+  const p = createPulsePoller(opts);
+  const onVisibility = () => (doc.hidden ? p.pause() : p.resume());
+  if (doc.hidden) p.pause();
+  doc.addEventListener("visibilitychange", onVisibility);
+  p.start();
+  return {
+    now: () => p.now(),
+    stop() {
+      doc.removeEventListener("visibilitychange", onVisibility);
+      p.stop();
+    },
+  };
+}
+
 /** run の状態の見せ方（実行中を評価済みに見せない） */
 export function runStateLabel(p: RunPulse): { label: string; tone: "indigo" | "emerald" | "rose" | "amber" | "slate" } {
   if (p.state === "pending") return { label: "保存中", tone: "slate" };

@@ -21,6 +21,7 @@ import {
   syncNote,
   type NoteDraft,
 } from "./lib/releaseNoteDraft.ts";
+import { newerGeneration } from "./lib/generation.ts";
 import { Heading, Alert, Button, buttonCls, cx, inputCls } from "@infodb/p3-shared/web/ui.tsx";
 import { MaterialView, Warnings } from "./MaterialView.tsx";
 import { CompleteRequests } from "./CompleteRequests.tsx";
@@ -68,12 +69,10 @@ export function ReleaseNotePanel({ milestone, id: mid, name, onDirtyChange }: { 
   }, [load, tick]);
 
   // 最後の生成（serve のメモリにある分）。生成の状態が変わったら取り直す
+  const takeGen = useCallback((g: ReleaseGeneration | null) => setGen((cur) => newerGeneration(cur, g)), []);
   const loadGen = useCallback(
-    async (id?: string) => {
-      const g = id ? await api.releaseGeneration(id).catch(() => null) : ((await api.releaseGenerations(milestone).catch(() => []))[0] ?? null);
-      setGen(g);
-    },
-    [milestone],
+    async (id?: string) => takeGen(id ? await api.releaseGeneration(id).catch(() => null) : ((await api.releaseGenerations(milestone).catch(() => []))[0] ?? null)),
+    [milestone, takeGen],
   );
   useEffect(() => {
     void loadGen();
@@ -98,7 +97,7 @@ export function ReleaseNotePanel({ milestone, id: mid, name, onDirtyChange }: { 
   function generate() {
     setMsg(null);
     // 始められなくても（Codex を使えない・材料が上限を超えるなど）、本文は手で書いて保存できる（もう一度押せる）
-    void once.start(() => api.generateReleaseNote(milestone), setGen, (e) => setMsg({ ok: false, text: `${e.message}。${MANUAL_NOTE}` }));
+    void once.start(() => api.generateReleaseNote(milestone), takeGen, (e) => setMsg({ ok: false, text: `${e.message}。${MANUAL_NOTE}` }));
   }
 
   function takeGenerated() {
@@ -159,7 +158,7 @@ export function ReleaseNotePanel({ milestone, id: mid, name, onDirtyChange }: { 
       </div>
 
       <div className="grid gap-6 xl:grid-cols-2">
-        <GenerationView gen={gen} currentHash={detail.material.hash} hasSources={hasSources} starting={once.pending} onGenerate={generate} onTake={takeGenerated} />
+        <GenerationView gen={gen} currentHash={detail.material.hash} hasSources={hasSources} starting={once.pending} onGenerate={generate} onTake={takeGenerated} onRefresh={loadGen} />
         <NoteEditor
           milestone={milestone}
           detail={detail}
@@ -190,6 +189,7 @@ function GenerationView({
   starting,
   onGenerate,
   onTake,
+  onRefresh,
 }: {
   gen: ReleaseGeneration | null;
   currentHash: string;
@@ -198,8 +198,26 @@ function GenerationView({
   starting: boolean;
   onGenerate: () => void;
   onTake: () => void;
+  /** その生成の状態を取り直す */
+  onRefresh: (id: string) => Promise<void>;
 }) {
   const running = gen?.status === "running";
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelNote, setCancelNote] = useState<{ id: string; ok: boolean; text: string } | null>(null);
+  async function cancel(id: string) {
+    setCancelling(true);
+    setCancelNote(null);
+    try {
+      const r = await api.cancelReleaseGeneration(id);
+      // 押したときには終わっていた
+      if (!r.cancelled) setCancelNote({ id, ok: true, text: "取り消しませんでした。生成はもう終わっています。" });
+      await onRefresh(id);
+    } catch (e) {
+      setCancelNote({ id, ok: false, text: `取り消せませんでした: ${(e as Error).message}` });
+    } finally {
+      setCancelling(false);
+    }
+  }
   // 生成のあとで（生成中も）材料が変わったか。終わったときの判定（materialChanged）に加えて、今の材料と比べる
   const stale = !!gen && gen.materialHash !== currentHash;
   return (
@@ -257,13 +275,16 @@ function GenerationView({
           </Button>
         )}
         {running ? (
-          <Button onClick={() => void api.cancelReleaseGeneration(gen.id)}>生成を取り消す</Button>
+          <Button disabled={cancelling} onClick={() => void cancel(gen.id)}>
+            生成を取り消す
+          </Button>
         ) : (
           <Button variant={gen?.status === "completed" ? "secondary" : "primary"} disabled={!hasSources || starting} onClick={onGenerate}>
             {starting ? STARTING_LABEL : gen?.status === "failed" || gen?.status === "cancelled" ? "もう一度生成する" : gen ? "生成し直す" : "機能の要約を生成"}
           </Button>
         )}
       </div>
+      {cancelNote && cancelNote.id === gen?.id && <Alert tone={cancelNote.ok ? "plain" : "danger"} live={cancelNote.ok ? "status" : "alert"}>{cancelNote.text}</Alert>}
     </section>
   );
 }
