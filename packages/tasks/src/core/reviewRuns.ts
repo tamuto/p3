@@ -278,6 +278,8 @@ export async function pickReviewer<E extends string, S>(reviewers: Partial<Recor
  */
 export class ReviewRunner<R extends RunLike, Res, Rec extends { run: R }> {
   private local = new Map<string, { key: string; abort: AbortController; done: Promise<void> }>();
+  /** 始めている途中（登録する前）の対象（reserving） */
+  private reserved = new Set<string>();
   readonly control: RunControl<R, Res>;
 
   constructor(
@@ -285,6 +287,20 @@ export class ReviewRunner<R extends RunLike, Res, Rec extends { run: R }> {
     private opts: { timeoutMs: number; probe?: OwnerProbe; pollMs?: number; emit: (r: R) => void },
   ) {
     this.control = new RunControl(store, this.local, opts.probe, (_k, r) => opts.emit(r));
+  }
+
+  /**
+   * 同じ対象の開始を1つだけ進める（確かめてから登録するまでの間に、もう1つ始めない）。最初の待ちより前に取り、終わるか失敗したら外す。
+   * 開始の途中なら、待たずに busy が返すエラーを投げる（run はまだ無いので ID は無い）
+   */
+  async reserving<T>(key: string, work: () => Promise<T>, busy: () => Error): Promise<T> {
+    if (this.reserved.has(key)) throw busy();
+    this.reserved.add(key);
+    try {
+      return await work();
+    } finally {
+      this.reserved.delete(key);
+    }
   }
 
   /** 実行中の run が無いことを確かめてから create を呼ぶ（あれば busy が返すエラーを投げ、何も作らない） */
