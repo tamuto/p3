@@ -15,7 +15,7 @@ import type {
 import type { Summarizer } from "../../../core/preflight/engine.ts";
 import { classifyAiFailure, pickReviewer, ReviewRunner, startedNow } from "../../../core/reviewRuns.ts";
 import { claimRunId } from "../../../core/runIds.ts";
-import { LOCAL_INSTRUCTIONS_FILE, LocalResultError, linkProblems, localInstructionsDoc, localNext, localWriteScope, waitingMessage, type LocalPrepared, type LocalWaits } from "../../../core/localRun.ts";
+import { LOCAL_INSTRUCTIONS_FILE, LocalResultError, linkProblems, localInstructionsDoc, localNext, localWriteScope, waitingMessage, type LocalPrepared, type LocalWaiting, type LocalWaits } from "../../../core/localRun.ts";
 import type { Workspace } from "../../../core/store/workspace.ts";
 import { milestoneName } from "../../../core/milestones.ts";
 import { extractMaterial } from "./material.ts";
@@ -161,15 +161,15 @@ export class ReleaseGenerator {
   /** 実行中の生成（このプロセス）か、手元のエージェントの結果を待っている run があれば、その案内 */
   private async busy(mid: string): Promise<string | undefined> {
     if ([...this.jobs.values()].some((j) => j.milestone === mid && j.status === "running")) return `${this.name(mid)} の要約は生成中です（終わるのを待つか取り消してください）`;
-    return this.waits?.find(mid);
+    return (await this.waits?.find(mid))?.message;
   }
 
   /** 手元のエージェントの結果を待っている要約の run（LocalWaits に足す。レビューも見る） */
-  private async waitingLocal(mid: string): Promise<string | undefined> {
+  private async waitingLocal(mid: string): Promise<LocalWaiting | undefined> {
     if (!(await this.ws.releaseGenerations.hasHistory(mid).catch(() => false))) return undefined;
     for (const id of await this.ws.releaseGenerations.runIds(mid)) {
       const r = await this.ws.releaseGenerations.readRun(mid, id).catch(() => undefined);
-      if (r?.status === "running") return waitingMessage(`${this.name(mid)} の要約`, `p3 release-notes generate ${this.name(mid)}`, r.id);
+      if (r?.status === "running") return { run: r.id, message: waitingMessage(`${this.name(mid)} の要約`, `p3 release-notes generate ${this.name(mid)}`, r.id) };
     }
     return undefined;
   }
