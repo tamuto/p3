@@ -1,4 +1,4 @@
-import { createRootRoute, Link, Outlet, useLocation } from "@tanstack/react-router";
+import { createRootRoute, Link, Outlet, useLocation, type ErrorComponentProps } from "@tanstack/react-router";
 import { Logo } from "@infodb/p3-tasks/web/components/Logo.tsx";
 import { Alert, Button, buttonCls, cx, Empty } from "@infodb/p3-shared/web/ui.tsx";
 import { useAppCtx } from "@infodb/p3-tasks/web/lib/appCtx.ts";
@@ -21,12 +21,30 @@ import { useClientOutdated } from "@infodb/p3-shared/web/version.ts";
  */
 export const Route = createRootRoute({
   component: Layout,
+  errorComponent: RenderFailed,
   notFoundComponent: () => (
     <div className="mx-auto max-w-xl p-10">
       <Empty>ページが見つかりません</Empty>
     </div>
   ),
 });
+
+/**
+ * 画面を描いている途中で例外が起きたとき。外枠（Layout）も失敗しているかもしれないので、それに頼らずに理由と復帰の操作を出す。
+ * ページを読み直すので、プロジェクトの基点も今の URL もそのまま
+ */
+function RenderFailed({ error }: ErrorComponentProps) {
+  return (
+    <div className="mx-auto max-w-xl space-y-3 p-10">
+      <Alert box className="space-y-1">
+        <p className="font-medium">画面を表示できませんでした</p>
+        <p className="break-words">{error instanceof Error && error.message ? error.message : String(error)}</p>
+      </Alert>
+      <p className="text-fg-3">ページを読み直すと、同じ画面を開き直します。繰り返すときは、ほかのページへ移るか、p3 serve のログを確かめてください。</p>
+      <Button onClick={() => location.reload()}>ページを再読み込み</Button>
+    </div>
+  );
+}
 
 const NAV = [
   { to: "/", label: "進捗", hint: "要望ごとの状況" },

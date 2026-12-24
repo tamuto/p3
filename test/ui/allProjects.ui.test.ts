@@ -147,6 +147,34 @@ describe.skipIf(!inject("chromium").available)("プロジェクトを跨ぐ serv
     });
   });
 
+  it("画面を描く途中で例外が起きたら理由と再読み込みを出し、直ったあとに押すと同じプロジェクトの同じ URL が開く", async () => {
+    const { page, step } = s;
+    const failed = page.getByRole("alert").filter({ hasText: "画面を表示できませんでした" });
+    const reload = page.getByRole("button", { name: "ページを再読み込み" });
+    const keys = "**/api/projects/second/observer/keys*";
+    await step("観測の一覧が想定外の形で返ると、理由と操作が出る", async () => {
+      await page.route(keys, (r) => r.fulfill({ contentType: "application/json", body: '{"keys":[],"unreadable":[],"milestoneChoices":null}' }));
+      await page.goto("/projects/second/observer?m=none");
+      await until.visible(failed);
+      expect(await failed.innerText()).toMatch(/null/);
+    });
+    await step("直らないうちは、押しても同じ案内が出る", async () => {
+      await reload.click();
+      await until.visible(failed);
+    });
+    await step("直ったあとに押すと、元の画面が開く", async () => {
+      await page.unroute(keys);
+      await reload.click();
+      await until.visible(page.getByRole("heading", { name: "観測", level: 1 }));
+      expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe("/projects/second/observer?m=none");
+    });
+    await step("無いページの案内は変わらない", async () => {
+      await page.goto("/projects/second/nothing-here");
+      await until.visible(page.getByText("ページが見つかりません"));
+      expect(await failed.count()).toBe(0);
+    });
+  });
+
   it("送っている保存があれば、保存待ちを（登録が変わった警告とは別に）出して選ぶ欄を止め、終わってから切り替える", async () => {
     const { page, step } = s;
     const switcher = page.getByLabel("プロジェクト", { exact: true });
