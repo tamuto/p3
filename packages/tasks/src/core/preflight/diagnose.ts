@@ -58,7 +58,7 @@ export interface LaunchDiagnosis {
 }
 
 /** 要約に出す行: エラーらしい最後の行（docker の「Run 'docker run --help'…」のような案内の行は避ける）。無ければ最後の行 */
-const lastLine = (s: string) => {
+export const lastLine = (s: string): string | undefined => {
   const lines = s
     .split("\n")
     .map((l) => l.trim())

@@ -39,7 +39,7 @@ import type { PreflightEngine, PreflightJob } from "./engine.ts";
 import { LOCAL_OUTPUTS, localInstructions } from "./instructions.ts";
 import { claimRunId } from "../runIds.ts";
 import { LOCAL_INSTRUCTIONS_FILE, LocalResultError, LocalRunError, linkProblems, localNext, waitingMessage, type LocalPrepared } from "../localRun.ts";
-import { renderManuscripts, unrenderedManuscripts, type Renderer } from "./uiRender.ts";
+import { applyStaged, renderManuscripts, stagedProblem, stageUi, unrenderedManuscripts, unstageUi, type Renderer } from "./uiRender.ts";
 import { acquireRerenderLock, RerenderBusyError } from "./rerenderLock.ts";
 import { observeMaterialize } from "../systemObservations.ts";
 import { repoTargetProblem } from "../../shared/workTarget.ts";
@@ -929,7 +929,7 @@ export class PreflightService {
    * 判定と確認事項を評価のファイル（assessment.json）の元の値から決め直す（描画の失敗で go から clarify にしたものは、足りれば go に戻る）。
    * 要望のステータス・評価のファイル・案・添付は変えない。描けなくても例外にせず、結果（描けた・描けなかった理由・判定）を返す。
    * 描き直せない run は RerenderRefusedError、同じ run の描き直しが別に動いていれば RerenderBusyError（何も変えない）。
-   * 保存の前に読み直し、その間にタスク化された・最新でなくなった run には書かない
+   * 一時の出力に描き、保存の前に run を読み直して、その間にタスク化された・最新でなくなった run なら画像も一覧も変えない
    */
   async rerenderUi(requestId: string, runId: string | undefined, opts: { actor?: string; signal?: AbortSignal } = {}): Promise<UiRerenderResult> {
     this.requireId(requestId);
@@ -967,11 +967,13 @@ export class PreflightService {
       } catch (e) {
         settingsError = hideConfigPath(e);
       }
-      const summary = await renderManuscripts(runDir, { pathMap, settingsError, log, render: this.renderOpts.render, signal: opts.signal, retry: true });
+      // 描くのも、読み直して確かめるのも一時の出力で行い、反映は最後の確かめの後にする
+      const stage = await stageUi(runDir);
+      const summary = await renderManuscripts(stage, { pathMap, settingsError, log, render: this.renderOpts.render, signal: opts.signal, retry: true });
       // 判定と確認事項は評価のファイルの元の値から決め直す（ほかの項目は取り込んだときのまま）
       const before = run.assessment?.verdict;
       const assessment: PreflightAssessment = { ...(run.assessment ?? original), verdict: original.verdict, questions: [...original.questions] };
-      const loaded = await loadUiMaterials(runDir, run.id, [...run.drafts, ...(run.children ?? [])].map((d) => d.key));
+      const loaded = await loadUiMaterials(stage, run.id, [...run.drafts, ...(run.children ?? [])].map((d) => d.key));
       const ui = withCurrent(applyUiShortage(assessment, loaded), run);
       const restored = !!run.ui?.verdictAdjusted && !ui.verdictAdjusted && assessment.verdict === "go";
       log({
@@ -987,16 +989,18 @@ export class PreflightService {
       await this.ws.requests.reload(requestId);
       const current = await this.ws.preflight.get(requestId, id);
       if (!current) throw new NotFoundError(id);
-      const late = await this.rerenderProblem(requestId, current);
+      const late = (await this.rerenderProblem(requestId, current)) ?? (await stagedProblem(runDir, summary.rendered));
       if (late) throw new RerenderRefusedError(`描き直している間に run が変わったので、結果を記録しません: ${late}`);
       current.assessment = assessment;
       current.ui = ui;
       for (const e of logs) this.log(current, e);
-      await this.ws.preflight.save(current);
+      await applyStaged(runDir, summary.rendered, () => this.ws.preflight.save(current));
       this.ws.emit({ type: "changed", kind: "preflight", request: requestId });
       this.ws.emit({ type: "changed", kind: "request", request: requestId });
       return { run: current, rendered: summary.rendered, failed: summary.failed, verdict: assessment.verdict, restored };
     } finally {
+      // 消せずに残っても、次の描き直しが作り直す（終わった描き直しの結果は変えない）
+      await unstageUi(runDir).catch(() => undefined);
       await release();
     }
   }
