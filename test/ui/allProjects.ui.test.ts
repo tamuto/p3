@@ -131,6 +131,27 @@ describe.skipIf(!inject("chromium").available)("プロジェクトを跨ぐ serv
       await switcher.selectOption("uitest");
       await until.visible(dialog);
     });
+    await step("確かめが開いている間は選ぶ欄に触れず、続けてキーを押しても、もう一度開こうとしない", async () => {
+      await dialog.getByRole("button", { name: "このプロジェクトに残る" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      await page.evaluate(() => {
+        const w = window as unknown as { opens: string[] };
+        w.opens = [];
+        const d = document.querySelector<HTMLDialogElement>('dialog[aria-labelledby="switch-title"]')!;
+        const show = d.showModal.bind(d);
+        d.showModal = () => {
+          w.opens.push(d.open ? "開いている" : "閉じている");
+          show();
+        };
+      });
+      await switcher.focus();
+      await Promise.all(["u", "s", "u"].map((k) => page.keyboard.press(k)));
+      await until.visible(dialog);
+      await switcher.evaluate((e: HTMLSelectElement) => e.focus());
+      expect(await switcher.evaluate((e) => e === document.activeElement)).toBe(false);
+      expect(await page.evaluate(() => (window as unknown as { opens: string[] }).opens)).toEqual(["閉じている"]);
+      expect(await page.locator("dialog[open]").count()).toBe(1);
+    });
     await step("「このプロジェクトに残る」で入力が残り、選択も戻る", async () => {
       await dialog.getByRole("button", { name: "このプロジェクトに残る" }).click();
       await dialog.waitFor({ state: "hidden" });
