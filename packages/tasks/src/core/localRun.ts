@@ -90,21 +90,27 @@ ${prompt}
 `;
 }
 
+/** 手元のエージェントの結果を待っている run（message は、取り込む・やめるコマンドの案内） */
+export interface LocalWaiting {
+  run: string;
+  message: string;
+}
+
 /**
  * 同じ対象（マイルストーン）で手元のエージェントの結果を待っている run を、機能をまたいで探す（レビューと要約のどちらかが待っていれば、
- * どちらも新しく始めない）。各機能が自分の探し方を足し、互いの core は参照しない。探し方は案内の文（無ければ undefined）を返す
+ * どちらも新しく始めない）。各機能が自分の探し方を足し、互いの core は参照しない。探し方は、待っている run（無ければ undefined）を返す
  */
 export class LocalWaits {
-  private finders: ((key: string) => Promise<string | undefined>)[] = [];
+  private finders: ((key: string) => Promise<LocalWaiting | undefined>)[] = [];
 
-  add(find: (key: string) => Promise<string | undefined>): void {
+  add(find: (key: string) => Promise<LocalWaiting | undefined>): void {
     this.finders.push(find);
   }
 
-  async find(key: string): Promise<string | undefined> {
+  async find(key: string): Promise<LocalWaiting | undefined> {
     for (const f of this.finders) {
-      const m = await f(key);
-      if (m) return m;
+      const w = await f(key);
+      if (w) return w;
     }
     return undefined;
   }

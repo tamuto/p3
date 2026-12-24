@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ReviewRecord, ReviewResult, ReviewRun } from "../shared/milestoneReview.ts";
 import { writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
-import { LOCAL_INSTRUCTIONS_FILE, LocalResultError, LocalWaits, linkProblems, localInstructionsDoc, localNext, localWriteScope, waitingMessage, type LocalPrepared } from "../../../core/localRun.ts";
+import { LOCAL_INSTRUCTIONS_FILE, LocalResultError, LocalWaits, type LocalWaiting, linkProblems, localInstructionsDoc, localNext, localWriteScope, waitingMessage, type LocalPrepared } from "../../../core/localRun.ts";
 import { currentOwner, type OwnerProbe, type OwnerState } from "../../../core/preflight/owner.ts";
 import { classifyAiFailure, pickReviewer, ReviewCancelRefused, ReviewRunner, startedNow } from "../../../core/reviewRuns.ts";
 import type { Summarizer } from "../../../core/preflight/engine.ts";
@@ -97,7 +97,7 @@ export class MilestoneReviewService {
     }
     // ほかの機能（リリースノートの要約）が同じマイルストーンで手元のエージェントを待っていれば始めない
     const waiting = await this.waits?.find(mid);
-    if (waiting) throw new ReviewRejected("running", waiting);
+    if (waiting) throw new ReviewRejected("running", waiting.message, waiting.run);
     const code = (input.code ?? []).filter((c) => c.status === "ok");
     // マウント・指示に出すのは、材料を取り出したときに読めた参照先だけ
     const readable = refs.filter((r) => r.status === "ok" && r.local && code.some((c) => c.name === r.name));
@@ -242,11 +242,11 @@ export class MilestoneReviewService {
   }
 
   /** 手元のエージェントの結果を待っている run（同じマイルストーンのほかの機能が始めないように。LocalWaits に足す） */
-  private async waitingLocal(mid: string): Promise<string | undefined> {
+  private async waitingLocal(mid: string): Promise<LocalWaiting | undefined> {
     if (!(await this.store.hasHistory(mid).catch(() => false))) return undefined;
     for (const id of await this.store.runIds(mid)) {
       const r = await this.store.readRun(mid, id).catch(() => undefined);
-      if (r?.status === "running" && r.engine === "local") return waitingMessage(`${this.name(mid)} のレビュー`, `p3 milestone review ${this.name(mid)}`, r.id);
+      if (r?.status === "running" && r.engine === "local") return { run: r.id, message: waitingMessage(`${this.name(mid)} のレビュー`, `p3 milestone review ${this.name(mid)}`, r.id) };
     }
     return undefined;
   }
