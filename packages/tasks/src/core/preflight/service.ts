@@ -118,10 +118,10 @@ export class PreflightService {
   private starting = new Set<string>();
 
   /**
-   * 実行は終わったが、終わりを記録できなかった run（ID → 要望と理由）。このプロセスは生きているので、プロセスの判定では回復できない。
+   * 実行は終わったが、終わりを記録できなかった run（ID → 要望と理由。error は、始める前に失敗していたときの run の理由）。このプロセスは生きているので、プロセスの判定では回復できない。
    * 次の開始・中断・回復のときに記録し直し、できたら外す（recoverRequest）
    */
-  private unrecorded = new Map<string, { requestId: string; reason: string }>();
+  private unrecorded = new Map<string, { requestId: string; reason: string; error?: string }>();
 
   /** 最後に分かった既定のエンジン */
   private lastDefault: PreflightEngine["name"];
@@ -270,13 +270,22 @@ export class PreflightService {
   private async prepareReserved(requestId: string, opts: { actor?: string }): Promise<LocalPrepared<PreflightRun>> {
     const opened = await this.open(await this.fix(requestId), "local", opts.actor);
     const { run, runDir } = opened;
-    run.local = { before: opened.before };
-    await this.extractAttachments(run, runDir);
     const instructions = join(runDir, LOCAL_INSTRUCTIONS_FILE);
-    await writeFileAtomic(instructions, localInstructions(this.job(opened)));
     const next = localNext(`p3 preflight ${requestId}`, run.id);
-    this.log(run, { kind: "info", text: `手元のエージェントの評価を待っています（指示: ${LOCAL_INSTRUCTIONS_FILE}。取り込みは ${next.complete}）` });
-    await this.ws.preflight.save(run);
+    try {
+      await this.extractAttachments(run, runDir);
+      await writeFileAtomic(instructions, localInstructions(this.job(opened)));
+      this.log(run, { kind: "info", text: `手元のエージェントの評価を待っています（指示: ${LOCAL_INSTRUCTIONS_FILE}。取り込みは ${next.complete}）` });
+      await this.ws.preflight.save(run);
+    } catch (e) {
+      // 渡す指示がそろわない run を待たせない（失敗にして要望を戻し、準備し直せるようにする）
+      run.status = "failed";
+      run.error = `手元の評価を準備できませんでした: ${redact((e as Error).message)}`;
+      run.ui = withCurrent({ status: "missing", reason: "評価を始められなかったので、画面資料を取り込んでいません", targets: [], items: [], problems: [] }, run);
+      this.log(run, { kind: "error", text: run.error });
+      await this.finish(run, opened.before);
+      throw e;
+    }
     this.ws.emit({ type: "changed", kind: "preflight", request: requestId });
     return { run, runDir, instructions, outputs: LOCAL_OUTPUTS.map((o) => join(runDir, o)), next };
   }
@@ -522,7 +531,7 @@ export class PreflightService {
         if (!run && existsSync(this.ws.preflight.runDir(requestId, runId))) throw new Error("run.json を読めません");
         if (run?.status === "running") {
           run.status = "failed";
-          run.error = `評価の結果を記録できませんでした（${u.reason}）`;
+          run.error = u.error ?? `評価の結果を記録できませんでした（${u.reason}）`;
           run.ui = withCurrent({ status: "missing", reason: "評価の結果を記録できなかったので、画面資料を取り込んでいません", targets: [], items: [], problems: [] }, run);
           this.log(run, { kind: "error", text: run.error });
           await this.finalize(run, run.before);
@@ -650,6 +659,7 @@ export class PreflightService {
       ui: { status: "generating", targets: [], items: [], problems: [] },
       input,
       before: request.status,
+      ...(engine === "local" ? { local: { before: request.status } } : {}),
     };
     // 実行しているプロセスの記録（codex / mock）。手元のエージェントの run はプロセスを跨いで待つので記録しない
     const owner = engine === "local" ? undefined : currentOwner();
@@ -789,10 +799,10 @@ export class PreflightService {
     try {
       await this.finalize(run, before);
     } catch (e) {
-      if (!this.active.has(run.id)) return; // 終えた後に失敗した
+      if (run.engine !== "local" && !this.active.has(run.id)) return; // 終えた後に失敗した（local は実行中の一覧に載らない）
       // 別の p3 がデータの形を上げたときも同じ（書き込みは dataFs が断るので、新しい p3 が回復する）
       const reason = redact((e as Error).message);
-      this.unrecorded.set(run.id, { requestId: run.requestId, reason });
+      this.unrecorded.set(run.id, { requestId: run.requestId, reason, ...(run.engine === "local" ? { error: run.error } : {}) });
       this.active.delete(run.id);
       console.error(`[preflight] ${run.requestId}/${run.id}: 結果を記録できません: ${reason}`);
       this.ws.emit({ type: "changed", kind: "preflight", request: run.requestId });
@@ -1135,9 +1145,9 @@ export class PreflightService {
 
   /** running の run を実行しているプロセスの今の状態（画面の「中止」の出し分け。書かない）。local は待っている（waiting） */
   liveness(run: PreflightRun): RunLiveness {
-    if (run.engine === "local") return { state: "waiting" };
-    if (this.active.has(run.id)) return { state: "alive" };
     const u = this.unrecorded.get(run.id);
+    if (!u && run.engine === "local") return { state: "waiting" };
+    if (this.active.has(run.id)) return { state: "alive" };
     if (u) return { state: "dead", reason: `評価は終わりましたが、結果を記録できませんでした: ${u.reason}` };
     return ownerState(run.owner, this.probe);
   }
