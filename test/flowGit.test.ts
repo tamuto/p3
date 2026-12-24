@@ -125,7 +125,7 @@ describe("手順の git を実際に動かす", () => {
     expect(a.git("rev-parse", "HEAD")).toBe(tip(STAGE));
     const theirs = tip(STAGE);
     expect(a.sh(MERGE).code).toBe(0);
-    expect(a.check()).toMatchObject({ code: 0, text: expect.stringContaining("コミット 1 件、対象外 0 件") });
+    expect(a.check()).toMatchObject({ code: 0, text: expect.stringContaining("コミット 2 件、対象外 0 件") });
     expect(a.sh(PUSH).code).toBe(0);
     expect([a.read(".p3/t"), a.read("f"), a.read("note")]).toEqual(["doing\n", "x\nlocal\n", "mine\n"]);
     expect(tip(STAGE)).toBe(a.git("rev-parse", "HEAD"));
@@ -203,6 +203,7 @@ describe("手順の git を実際に動かす", () => {
     expect(code(() => (a.git("rm", "-q", ".p3/t"), a.write(".p3/u", "1\n"), a.git("add", "."), a.git("commit", "-q", "-m", "記録の削除")))).toBe(0);
     expect(code(() => a.commit("外", "f", "y\n"))).toBe(1);
     expect(code(() => a.commit("似た名前", ".p3x/t"))).toBe(1);
+    expect(code(() => a.commit("空白で始まる名前", " .p3/t"))).toBe(1);
     expect(code(() => (a.git("mv", "f", ".p3/f"), a.git("commit", "-q", "-m", "外から移す")))).toBe(1);
     expect(code(() => a.git("commit", "-q", "--allow-empty", "-m", "空"))).toBe(1);
     mkdirSync(join(root, "data"));
@@ -231,6 +232,41 @@ describe("手順の git を実際に動かす", () => {
     a.git("commit", "-q", "--amend", "-m", `Merge branch 'work${ID}'`);
     expect(a.check()).toMatchObject({ code: 1, text: expect.stringContaining(`Merge branch 'work${ID}'`) });
     expect(existsSync(join(a.dir, "b"))).toBe(true);
+  }, 60_000);
+
+  it("公開するコミットが無ければ、HEAD が公開済みの別の要望のマージでも通る", () => {
+    const { a } = setup();
+    a.git("switch", "-q", "-c", `req/${OTHER}-x`, `origin/${STAGE}`, "--no-track");
+    a.commit(`${OTHER}/T001`, "z");
+    a.git("switch", "-q", "-C", STAGE, `origin/${STAGE}`);
+    a.git("merge", "-q", "--no-ff", "-m", `Merge ${OTHER}: req/${OTHER}-x`, `req/${OTHER}-x`);
+    a.git("push", "-q", "origin", STAGE);
+    expect(a.check()).toMatchObject({ code: 0, text: expect.stringContaining("コミット 0 件、対象外 0 件") });
+  }, 60_000);
+
+  it("途中のマージも末尾のマージも、メッセージの要望 ID で1回ずつ確かめる（両親の側のコミットも1回ずつ数える）", () => {
+    const { a } = setup();
+    a.git("switch", "-q", "-c", REQ, `origin/${STAGE}`, "--no-track");
+    const start = a.git("rev-parse", "HEAD");
+    /** 要望ブランチの途中か末尾に、このメッセージのマージを置く */
+    const merged = (message: string, last: boolean) => {
+      a.git("switch", "-q", "-C", "side", start);
+      a.commit(`${ID}/T001`, "side");
+      a.git("switch", "-q", "-C", REQ, start);
+      a.commit(`${ID}/T002`, "main");
+      a.git("merge", "-q", "--no-ff", "-m", message, "side");
+      const sha = a.git("rev-parse", "--short", "HEAD");
+      if (!last) a.commit(`${ID}/T003`, "after");
+      return { r: a.check(), sha };
+    };
+    for (const last of [true, false]) {
+      for (const message of [`Merge ${ID}: x`, `Merge ${ID}: req/${ID}-x`]) expect(merged(message, last).r, message).toMatchObject({ code: 0, text: expect.stringContaining(`コミット ${last ? 3 : 4} 件、対象外 0 件`) });
+      for (const message of [`Merge ${OTHER}: x`, `Merge ${ID}: ${OTHER}`, "Merge side"]) {
+        const { r, sha } = merged(message, last);
+        expect(r.code, message).toBe(1);
+        expect(r.text.match(/^対象外: .*$/gm), message).toEqual([expect.stringContaining(sha)]);
+      }
+    }
   }, 60_000);
 
   /** 手順の外す・入れ直すを動かし、記録する範囲と公開の確認を確かめて push する。返すのは足したコミット */

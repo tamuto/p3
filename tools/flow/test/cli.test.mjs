@@ -100,6 +100,35 @@ describe("p3-flow skill", () => {
     expect(read(d, "AGENTS.md")).toBe(text);
   });
 
+  const EXAMPLE = "## 開発フロー（p3-flow）\n\n例\n\n# 例の見出し\n";
+  // 開始の囲みと、閉じない行（違う記号・短い同じ記号・後ろに文字のある同じ記号）、閉じる行（同じ長さか、より長い）
+  const FENCES = /** @type {const} */ ([
+    ["````md", "~~~~~\n```\n```` x", "````"],
+    ["````md", "~~~~", "``````  "],
+    ["~~~~", "`````\n~~~\n~~~~ x", "~~~~"],
+    ["~~~~", "```", "~~~~~~"],
+  ]);
+
+  it.each(FENCES)("コードの囲み（%s）の中の見出しは節にも境界にも数えず、--force で外側の節だけを更新する", (open, not, close) => {
+    const code = `${open}\n${not}\n${EXAMPLE}${close}\n`;
+    const d = project();
+    const before = `# 前\n\n${code}\n`;
+    const after = `## 検証\n\n${code}pnpm check\n`;
+    writeFileSync(join(d, "AGENTS.md"), `${before}## 開発フロー（p3-flow）\n\n古い文\n\n${code}\n${after}`);
+    expect(run(["skill", "claude", "--force"], d).code).toBe(0);
+    expect(read(d, "AGENTS.md")).toBe(`${before}${sectionText(["claude"])}\n${after}`);
+  });
+
+  it.each(FENCES)("対象の見出しがコードの囲み（%s）の中にしか無い・外側で重なるときは、--force でも変えない", (open, not, close) => {
+    const code = `${open}\n${not}\n${EXAMPLE}${close}\n`;
+    for (const text of [`# 前\n\n${code}\n後\n`, `${sectionText(["claude"])}\n${code}\n${sectionText(["claude"])}`]) {
+      const d = project();
+      writeFileSync(join(d, "AGENTS.md"), text);
+      expect(run(["skill", "claude", "--force"], d).text).toContain("保護  AGENTS.md");
+      expect(read(d, "AGENTS.md")).toBe(text);
+    }
+  });
+
   it("置けない先はエラーにして終了コード 2。ほかの先は置き、節に載せない", () => {
     const d = project();
     writeFileSync(join(d, ".claude"), "ファイルなのでフォルダを作れない");
