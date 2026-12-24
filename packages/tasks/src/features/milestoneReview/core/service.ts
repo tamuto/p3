@@ -109,6 +109,7 @@ export class MilestoneReviewService {
   private busy(mid: string) {
     return ({ run: r, owner: o }: { run: ReviewRun; owner: { state: "local" } | OwnerState }) => {
       if (r.engine === "local") return new ReviewRejected("running", waitingMessage(`${this.name(mid)} のレビュー`, `p3 milestone review ${this.name(mid)}`, r.id), r.id);
+      if (o.state === "dead") return new ReviewRejected("running", `${this.name(mid)} のレビュー（${r.id}）は実行を終えましたが、${o.reason}。原因を除いてから、もう一度実行してください`, r.id);
       const hint =
         o.state === "unknown"
           ? `。実行しているプロセスを確かめられません（${o.reason}）。止まっていると確かめたら p3 milestone review-cancel ${this.name(mid)} ${r.id} --acknowledge-stopped で中断できます`

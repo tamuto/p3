@@ -100,7 +100,7 @@ describe("実行中の run の監視", () => {
     let stopped = false;
     const ending = w.stop().then(async () => {
       stopped = true;
-      await w.control.end("k", "a", { status: "cancelled", log: w.log });
+      await w.control.end("k", run("a"), { status: "cancelled", log: w.log });
     });
     await w.tick(3);
     expect(stopped).toBe(false); // 進んでいる書き足しを待つ
