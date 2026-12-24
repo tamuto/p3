@@ -336,7 +336,8 @@ export class PreflightService {
    *     止まらなければ requested（中断を頼んだ。まだ running）。acknowledgeStopped は断る（動いているので）
    *   - 動いているか確かめられない（以前の run・別の環境）: 中断を頼んだうえで、acknowledgeStopped（人が止まっていることを確かめた）が
    *     あるときだけ中断にする。無ければ requested と、確かめて中断にする方法を返す（確かめずに中断したことにしない）
-   * 完了した run は断る（CancelRefusedError）。中断・失敗済みなら already。プロセスやコンテナを kill しない
+   * 完了した run は断る（CancelRefusedError）。中断・失敗済みなら already。待つ間に終わったときも、記録された終わり方で同じに決める
+   * （中断より先に完了・失敗したものを、中断したことにしない）。プロセスやコンテナを kill しない
    */
   async cancelRun(
     requestId: string,
@@ -354,16 +355,23 @@ export class PreflightService {
       const r = await this.cancelLocal(requestId, runId);
       return { state: r.already ? "already" : "cancelled", run: r.run, message: r.already ? `${runId} は取り消し済みです` : `${runId} を取り消しました（成果物のファイルは run のフォルダに残します）` };
     }
-    if (found.status === "completed") throw new CancelRefusedError("completed", `${runId} は完了しています（中断にはしません）`);
-    if (found.status !== "running") return { state: "already", run: found, message: `${runId} は既に終わっています（${found.error ?? found.status}）` };
-    const waitMs = opts.waitMs ?? CANCEL_WAIT_MS;
+    /** 終わった run の応答: 完了は断り、中断なら cancelled（how は中断の言い方）、ほかの失敗は already */
+    const ended = (run: PreflightRun, how: string) => {
+      if (run.status === "completed") throw new CancelRefusedError("completed", `${runId} は完了しています（中断にはしません）`);
+      if (run.error === PREFLIGHT_CANCELLED || run.interrupted) return { state: "cancelled" as const, run, message: `${runId} を${how}` };
+      return { state: "already" as const, run, message: `${runId} は既に終わっています（${run.error ?? run.status}）` };
+    };
+    if (found.status !== "running") return { ...ended(found, "中止しました"), state: "already", message: `${runId} は既に終わっています（${found.error ?? found.status}）` };
+    // 待つのは全部で waitMs まで（終わりの通知と、記録の確かめで期限を分け合う）
+    const until = Date.now() + (opts.waitMs ?? CANCEL_WAIT_MS);
+    const left = () => Math.max(0, until - Date.now());
+    /** 期限まで、記録が終わるのを待つ。最後に読んだ記録を返す */
     const settled = async () => {
-      const until = Date.now() + waitMs;
       for (;;) {
-        const now = await this.ws.preflight.get(requestId, runId);
-        if (now && now.status !== "running") return now;
-        if (Date.now() >= until) return undefined;
-        await new Promise((r) => setTimeout(r, Math.min(200, waitMs)));
+        const last = left() === 0;
+        const now = (await this.ws.preflight.get(requestId, runId)) ?? found;
+        if (now.status !== "running" || last) return now;
+        await new Promise((r) => setTimeout(r, Math.min(200, left())));
       }
     };
     // このプロセスで実行中
@@ -371,25 +379,28 @@ export class PreflightService {
     if (mine) {
       if (opts.acknowledgeStopped) throw new CancelRefusedError("alive", `${runId} はこの serve で実行中です（--acknowledge-stopped は使えません。そのまま中止できます）`);
       mine.abort.abort();
-      await Promise.race([mine.done, new Promise((r) => setTimeout(r, waitMs))]);
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([mine.done, new Promise((r) => (timer = setTimeout(r, left())))]);
+      clearTimeout(timer);
       const again = await this.recordAgain(requestId, runId);
       if (again) return again;
       const now = await settled();
-      return now ? { state: "cancelled", run: now, message: `${runId} を中止しました` } : { state: "requested", run: (await this.ws.preflight.get(requestId, runId)) ?? found, message: `${runId} を止めています（まだ終わっていません）` };
+      return now.status === "running" ? { state: "requested", run: now, message: `${runId} を止めています（まだ終わっていません）` } : ended(now, "中止しました");
     }
     const owner = ownerState(found.owner, this.probe);
     if (owner.state === "dead") {
       await this.ws.requests.reload(requestId);
       await this.recoverRequest(requestId);
       const now = (await this.ws.preflight.get(requestId, runId)) ?? found;
-      return { state: now.status === "running" ? "requested" : "cancelled", run: now, message: `${runId} を中断にしました（${owner.reason}）` };
+      return now.status === "running" ? { state: "requested", run: now, message: `${runId} をまだ中断にできていません（${owner.reason}）` } : ended(now, `中断にしました（${owner.reason}）`);
     }
     if (owner.state === "alive" && opts.acknowledgeStopped) {
       throw new CancelRefusedError("alive", `${runId} は別のプロセスで動いています（--acknowledge-stopped は使えません。--cancel だけで中断を頼めます）`);
     }
     if (owner.state === "unknown" && opts.acknowledgeStopped) {
       const run = await this.ws.preflight.get(requestId, runId);
-      if (!run || run.status !== "running") return { state: "already", run: run ?? found, message: `${runId} は既に終わっています` };
+      if (!run) return { state: "already", run: found, message: `${runId} は既に終わっています` };
+      if (run.status !== "running") return { ...ended(run, "中止しました"), state: "already" };
       await this.ws.requests.reload(requestId);
       run.status = "failed";
       run.error = `中断しました: 止まっていることを人が確かめました（${owner.reason}）`;
@@ -398,14 +409,13 @@ export class PreflightService {
       this.log(run, { kind: "error", text: `${run.error}${opts.actor ? `（${opts.actor}）` : ""}` });
       await this.finalize(run, run.before);
       const now = (await this.ws.preflight.get(requestId, runId)) ?? found;
-      return { state: "cancelled", run: now, message: `${runId} を中断にしました（止まっていることを確かめた記録を残しました。プロセスやコンテナは止めていません）` };
+      return ended(now, "中断にしました（止まっていることを確かめた記録を残しました。プロセスやコンテナは止めていません）");
     }
     // 動いている・確かめられない: 中断を頼む（そのプロセスが見て止める）
     await this.ws.preflight.requestCancel(requestId, runId, opts.actor);
     this.ws.emit({ type: "changed", kind: "preflight", request: requestId });
-    const now = await settled();
-    if (now) return { state: "cancelled", run: now, message: `${runId} を中止しました` };
-    const current = (await this.ws.preflight.get(requestId, runId)) ?? found;
+    const current = await settled();
+    if (current.status !== "running") return ended(current, "中止しました");
     return {
       state: "requested",
       run: current,
