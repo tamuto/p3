@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { milestoneRecordId } from "../../../core/milestones.ts";
+import { milestoneName, milestoneRecordId } from "../../../core/milestones.ts";
 import { resolve as resolvePath } from "node:path";
 import type { ReleaseGeneration, ReleaseMaterial, ReleaseSummaryItem, ReleaseWarning, RequestCompletionPlan } from "../../../shared/types.ts";
 import { exportReleaseNote, prepareGeneration, releaseNoteDetail, releaseOverview, saveReleaseNote, startGeneration } from "../core/service.ts";
@@ -46,10 +46,11 @@ export async function releaseNotesCommand(env: CommandEnv): Promise<number> {
     }
 
     case "show": {
-      const d = await releaseNoteDetail(ctx, need());
+      const id = need();
+      const d = await releaseNoteDetail(ctx, id);
       return out.result(d, () => {
         const lines = [`${mid}  ${d.material.milestone.title}${d.material.milestone.done ? "（リリース済み）" : ""}`, ""];
-        lines.push(...materialLines(d.material), "", ...completionLines(d.completion), "");
+        lines.push(...materialLines(d.material), "", ...completionLines(d.completion, milestoneName(ctx.ws, id)), "");
         if (d.noteError) lines.push(`ノート: 読めません（${d.noteError}）`, "  直すまで新しく保存できません。frontmatter を直すか、本文を退避してファイルを消してください");
         else if (!d.note) lines.push("ノート: まだありません（p3 release-notes generate → save）");
         else {
@@ -129,7 +130,7 @@ export async function releaseNotesCommand(env: CommandEnv): Promise<number> {
       } catch (e) {
         if (!(e instanceof CompletionRejected)) throw e;
         if (out.json) out.result({ error: e.message, code: e.code, plan: e.plan }, () => "");
-        else process.stderr.write(`${[e.message, ...completionLines(e.plan)].join("\n")}\n`);
+        else process.stderr.write(`${[e.message, ...completionLines(e.plan, milestoneName(ctx.ws, id))].join("\n")}\n`);
         return e.code === "material_changed" ? 3 : 1;
       }
     }
@@ -158,7 +159,8 @@ function materialLines(m: ReleaseMaterial): string[] {
 }
 
 /** 要望を一括で完了済にできるか（show と、頼めなかったとき） */
-function completionLines(p: RequestCompletionPlan): string[] {
+/** version: 案内のコマンドに出す版（計画の milestone は内部の ID で、コマンドは受け付けない） */
+function completionLines(p: RequestCompletionPlan, version: string): string[] {
   const head = !p.ready
     ? "要望の一括完了: できません（見送り以外の全要望が、全タスク完了の対応済か完了済になってから）"
     : p.targets.length
@@ -168,7 +170,7 @@ function completionLines(p: RequestCompletionPlan): string[] {
     head,
     ...p.blockers.map((b) => `  ✕ ${b.target}: ${b.reason}`),
     ...p.targets.map((t) => `  → ${t.id}  ${t.title}`),
-    ...(p.ready && p.targets.length ? [`  実行: p3 release-notes complete-requests ${shellArg(p.milestone)} --based-on ${p.basedOn}`] : []),
+    ...(p.ready && p.targets.length ? [`  実行: p3 release-notes complete-requests ${shellArg(version)} --based-on ${p.basedOn}`] : []),
   ];
 }
 
