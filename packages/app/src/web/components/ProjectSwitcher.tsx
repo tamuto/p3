@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { PROJECT_CHANGED_EVENT } from "@infodb/p3-tasks/web/lib/api.ts";
 import { CHOOSER_URL, currentScope, projectPath } from "@infodb/p3-tasks/web/lib/scope.ts";
-import { hasUnsaved, savesInFlight, savesSettled } from "@infodb/p3-tasks/web/lib/unsaved.ts";
+import { hasUnsaved, PROJECT_CHANGED_EVENT, savesInFlight, savesSettled } from "@infodb/p3-shared/web/unsaved.ts";
 import { fetchProjects, type ProjectListing } from "./ProjectChooser.tsx";
 import { Alert, Button, buttonCls, Heading } from "@infodb/p3-shared/web/ui.tsx";
 

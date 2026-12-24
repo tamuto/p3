@@ -31,7 +31,7 @@ async function boot(): Promise<BootState> {
   const info = await getJson<{ mode: string }>("/api/mode");
   if (info.mode !== "all-projects") {
     fixScope({ mode: "single" });
-    fixObserverScope({ apiBase: "/api/observer", headers: {} });
+    fixObserverScope({ apiBase: "/api/observer", headers: {}, allProjects: false });
     return { kind: "app" };
   }
   const listing = await getJson<ProjectListing>("/api/projects");
@@ -55,7 +55,7 @@ async function boot(): Promise<BootState> {
     return { kind: "chooser", listing, requested, problem: (e as Error).message };
   }
   fixScope({ mode: "all-projects", project: requested, generation: p.generation });
-  fixObserverScope({ apiBase: `/api${projectPath(requested)}/observer`, headers: { "x-p3-project-generation": p.generation } });
+  fixObserverScope({ apiBase: `/api${projectPath(requested)}/observer`, headers: { "x-p3-project-generation": p.generation }, allProjects: true });
   return { kind: "app" };
 }
 
