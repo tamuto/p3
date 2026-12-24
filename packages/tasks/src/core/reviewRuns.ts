@@ -158,8 +158,12 @@ export class RunControl<R extends RunLike, Res> {
       if (r?.status !== "running" || this.local.has(r.id)) continue;
       const o = this.ownerOf(r);
       if (o.state !== "dead") continue;
-      const fin = await this.store.finish(key, id, { status: "failed", failure: "crashed", error: `実行していたプロセスが途中で終わりました（${o.reason}）` } as RunEnd<R>);
-      this.onChange(key, fin);
+      const fin = await this.store.finish(key, id, { status: "failed", failure: "crashed", error: `実行していたプロセスが途中で終わりました（${o.reason}）` } as RunEnd<R>).catch((e: unknown) => {
+        // 確かめた後に、ほかの回復や人の中断が先に終わりを書いた（その記録を保つ）
+        if (e instanceof ReviewStoreError && e.code === "finished") return undefined;
+        throw e;
+      });
+      if (fin) this.onChange(key, fin);
     }
   }
 
@@ -216,17 +220,22 @@ export class RunControl<R extends RunLike, Res> {
    */
   watch(key: string, run: string, log: readonly PreflightLogEntry[], abort: AbortController, pollMs = 1000): () => Promise<void> {
     let flushed = 0;
-    let tick: Promise<unknown> = Promise.resolve();
+    const poll = async () => {
+      const cur = await this.store.readRun(key, run);
+      if (cur.status !== "running") return abort.abort(new Error("ended"));
+      if (cur.cancelRequested) abort.abort(new Error("cancelled"));
+      // 書けた分だけ進める（書けなければ次にもう一度書く。書いている間に足した分は次に書く）
+      const lines = [...log];
+      if (lines.length === flushed) return;
+      await this.store.updateRunning(key, run, (r) => ({ ...r, log: lines }));
+      flushed = lines.length;
+    };
+    // 前の分が終わるまで次を始めない（遅い書き足しが、後の書き足しや終わりの記録を上書きしない）
+    let tick: Promise<void> | undefined;
     const timer = setInterval(() => {
-      tick = (async () => {
-        const cur = await this.store.readRun(key, run);
-        if (cur.status !== "running") return abort.abort(new Error("ended"));
-        if (cur.cancelRequested) abort.abort(new Error("cancelled"));
-        if (log.length !== flushed) {
-          flushed = log.length;
-          await this.store.updateRunning(key, run, (r) => ({ ...r, log: [...log] }));
-        }
-      })().catch(() => undefined);
+      tick ??= poll()
+        .catch(() => undefined)
+        .finally(() => (tick = undefined));
     }, pollMs);
     timer.unref?.();
     return async () => {
