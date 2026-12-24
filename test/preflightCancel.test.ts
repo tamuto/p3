@@ -2,7 +2,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { EngineOutcome, PreflightEngine } from "../packages/tasks/src/core/preflight/engine.ts";
 import { MockEngine } from "../packages/tasks/src/core/preflight/mockEngine.ts";
 import type { OwnerProbe } from "../packages/tasks/src/core/preflight/owner.ts";
@@ -11,6 +11,7 @@ import { NotFoundError } from "../packages/tasks/src/core/store/collection.ts";
 import { CANCEL_REQUEST_FILE } from "../packages/tasks/src/core/store/preflightStore.ts";
 import { Workspace } from "../packages/tasks/src/core/store/workspace.ts";
 import { apiRoutes } from "../packages/tasks/src/server/api/routes.ts";
+import { PREFLIGHT_CANCELLED } from "../packages/tasks/src/shared/directTask.ts";
 import type { PreflightRun, RunOwner } from "../packages/tasks/src/shared/types.ts";
 import { gitInit, makeRepo, tempDir } from "./helpers.ts";
 
@@ -25,6 +26,7 @@ beforeAll(() => {
 });
 const children: ChildProcess[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const c of children.splice(0)) if (c.exitCode === null) c.kill("SIGKILL");
 });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -124,6 +126,107 @@ describe("run の中断（cancelRun）", () => {
     expect((await b.service.cancelRun(b.rid, r1.id, { waitMs: 50 })).state).toBe("requested");
     patchRun(b.dataDir, b.rid, r1.id, { owner: { ...me(), pid: 800, start: "1" } });
     expect(await b.service.cancelRun(b.rid, r1.id)).toMatchObject({ state: "cancelled", run: { status: "failed", interrupted: { reason: expect.stringContaining("800") } } });
+  });
+
+  /** 中断を受けても終わらないエンジン（release で終わる。ok なら評価を書いて成功、でなければ失敗） */
+  function stubborn(ok = true) {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const engine: PreflightEngine = {
+      name: "mock",
+      status: async () => ({ name: "mock", ok: true, detail: "" }),
+      run: async (job, log) => {
+        await gate;
+        if (!ok) throw new Error("エンジンの失敗");
+        return new MockEngine({ delay: 0 }).run(job, log, new AbortController().signal);
+      },
+    };
+    return { engine, release };
+  }
+  const took = async <T>(f: () => Promise<T>) => {
+    const t = performance.now();
+    const v = await f();
+    return { v, ms: performance.now() - t };
+  };
+
+  it("待つのは全部で waitMs まで: 終わらない run は、通知と状態の確かめを合わせて期限で requested", async () => {
+    const { engine, release } = stubborn();
+    const { service, rid } = await project(engine, probe({}));
+    const run = await service.start(rid);
+    const { v, ms } = await took(() => service.cancelRun(rid, run.id, { waitMs: 1500 }));
+    expect(v).toMatchObject({ state: "requested", run: { status: "running" } });
+    expect(ms).toBeGreaterThanOrEqual(1490);
+    expect(ms).toBeLessThan(2700); // 二重に待てば 3000
+    release();
+    await service.settle();
+  });
+
+  it("途中で終わりの通知が来ても、残りの時間だけを使う", async () => {
+    const { engine } = stubborn();
+    const { service, rid, ws } = await project(engine, probe({}));
+    const run = await service.start(rid);
+    // 通知は 1200ms で来るが、記録は running のまま見える
+    const active = (service as unknown as { active: Map<string, { done: Promise<void> }> }).active.get(run.id)!;
+    active.done = new Promise((r) => setTimeout(r, 1200));
+    const { v, ms } = await took(() => service.cancelRun(rid, run.id, { waitMs: 1500 }));
+    expect(v.state).toBe("requested");
+    expect(ms).toBeLessThan(2400); // 通知の後に期限を取り直せば 2700
+    expect((await ws.preflight.get(rid, run.id))?.status).toBe("running");
+  });
+
+  it("中断より先に完了した run は、自分・別のプロセス・回復のどれでも中断したと言わずに断り、完了の記録を保つ", async () => {
+    // 自分のプロセス: 頼んだ後にエンジンが評価を書き終えた
+    const { engine, release } = stubborn();
+    const a = await project(engine, probe({}));
+    const run = await a.service.start(a.rid);
+    setTimeout(release, 50);
+    await expect(a.service.cancelRun(a.rid, run.id, { waitMs: 3000 })).rejects.toMatchObject({ code: "completed" });
+    expect((await a.ws.preflight.get(a.rid, run.id))?.status).toBe("completed");
+
+    // 別のプロセス: 待つ間に完了を記録した / 待たずに（期限 0 で）読み直したら完了していた
+    for (const [waitMs, delay] of [[1000, 50], [0, 0]] as const) {
+      const b = await project(new MockEngine({ delay: 0 }), probe({ 700: "1" }));
+      const r = await b.service.start(b.rid);
+      await b.service.wait(b.rid, r.id);
+      patchRun(b.dataDir, b.rid, r.id, { status: "running", owner: { ...me(), pid: 700, start: "1" } });
+      const finish = () => patchRun(b.dataDir, b.rid, r.id, { status: "completed" });
+      if (delay) setTimeout(finish, delay);
+      else {
+        // 1回目の確かめの後に完了する
+        const get = b.ws.preflight.get.bind(b.ws.preflight);
+        let n = 0;
+        vi.spyOn(b.ws.preflight, "get").mockImplementation(async (x, y) => {
+          const v = await get(x, y);
+          if (++n === 1) finish();
+          return v;
+        });
+      }
+      await expect(b.service.cancelRun(b.rid, r.id, { waitMs }), `waitMs ${waitMs}`).rejects.toMatchObject({ code: "completed" });
+    }
+
+    // 回復: 持ち主は終わっていると分かったが、読み直したら完了していた
+    const c = await project(new MockEngine({ delay: 0 }), probe({ 800: null }));
+    const r = await c.service.start(c.rid);
+    await c.service.wait(c.rid, r.id);
+    patchRun(c.dataDir, c.rid, r.id, { status: "running", owner: { ...me(), pid: 800, start: "1" } });
+    const reload = c.ws.requests.reload.bind(c.ws.requests);
+    vi.spyOn(c.ws.requests, "reload").mockImplementationOnce(async (id) => {
+      patchRun(c.dataDir, c.rid, r.id, { status: "completed" });
+      return reload(id);
+    });
+    await expect(c.service.cancelRun(c.rid, r.id)).rejects.toMatchObject({ code: "completed" });
+    expect((await c.ws.preflight.get(c.rid, r.id))?.status).toBe("completed");
+  });
+
+  it("待つ間に、中断ではなく自分で失敗して終わった別のプロセスの run は already", async () => {
+    const b = await project(new MockEngine({ delay: 0 }), probe({ 700: "1" }));
+    const r = await b.service.start(b.rid);
+    await b.service.wait(b.rid, r.id);
+    for (const [error, state] of [["Codex に接続できません", "already"], [PREFLIGHT_CANCELLED, "cancelled"]] as const) {
+      patchRun(b.dataDir, b.rid, r.id, { status: "running", error: undefined, owner: { ...me(), pid: 700, start: "1" } });
+      setTimeout(() => patchRun(b.dataDir, b.rid, r.id, { status: "failed", error }), 50);
+      expect(await b.service.cancelRun(b.rid, r.id, { waitMs: 1000 }), error).toMatchObject({ state, run: { status: "failed", error } });
+    }
   });
 
   it("API: 状態を返し、無い run は 404、完了した run は 409", async () => {

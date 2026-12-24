@@ -64,7 +64,7 @@ const failing = (name: PreflightEngine["name"], message: string): PreflightEngin
 /** 前の run の終わりを、まだ記録できない（recordUnrecorded） */
 class UnrecordedError extends Error {}
 
-/** 同じ要望の Preflight が実行中（エンジンを使えないのとは別） */
+/** 同じ要望の Preflight が実行中か、ほかの操作（取り込み・採用・タスク化）の途中（エンジンを使えないのとは別） */
 export class PreflightBusyError extends Error {}
 
 /** タスク化した後の要望なので始めない（409 code: preflight_closed。shared/preflightClosed.ts） */
@@ -114,14 +114,14 @@ export { RerenderBusyError };
 export class PreflightService {
   private active = new Map<string, { run: PreflightRun; abort: AbortController; done: Promise<void> }>();
 
-  /** 始めている途中（run を登録する前）の要望。最初の待ちより前に取り、登録し終えるか失敗したら外す（同じ要望を二重に始めない） */
-  private starting = new Set<string>();
+  /** 開始（run を登録するまで）・準備・取り込み・子の採用・タスク化の途中の要望。最初の待ちより前に取り、終わるか失敗したら外す（reserving） */
+  private reserved = new Set<string>();
 
   /**
-   * 実行は終わったが、終わりを記録できなかった run（ID → 要望と理由）。このプロセスは生きているので、プロセスの判定では回復できない。
+   * 実行は終わったが、終わりを記録できなかった run（ID → 要望と理由。error は、始める前に失敗していたときの run の理由）。このプロセスは生きているので、プロセスの判定では回復できない。
    * 次の開始・中断・回復のときに記録し直し、できたら外す（recoverRequest）
    */
-  private unrecorded = new Map<string, { requestId: string; reason: string }>();
+  private unrecorded = new Map<string, { requestId: string; reason: string; error?: string }>();
 
   /** 最後に分かった既定のエンジン */
   private lastDefault: PreflightEngine["name"];
@@ -209,14 +209,16 @@ export class PreflightService {
     return this.reserving(requestId, () => this.startReserved(requestId, opts));
   }
 
-  /** 要望ごとに1つだけ始める。ほかの start / prepare が始めている途中なら、待たずに PreflightBusyError */
-  private async reserving<T>(requestId: string, begin: () => Promise<T>): Promise<T> {
-    if (this.starting.has(requestId)) throw new PreflightBusyError(`${requestId} の preflight を始めているところです`);
-    this.starting.add(requestId);
+  /** 要望ごとに1つだけ進める（二重に始めない・取り込まない・作らない）。ほかの操作の途中なら、待たずに PreflightBusyError */
+  private async reserving<T>(requestId: string, work: () => Promise<T>): Promise<T> {
+    if (this.reserved.has(requestId)) {
+      throw new PreflightBusyError(`${requestId} の preflight のほかの操作（開始・取り込み・採用・タスク化）の途中です。終わってからもう一度実行してください`);
+    }
+    this.reserved.add(requestId);
     try {
-      return await begin();
+      return await work();
     } finally {
-      this.starting.delete(requestId);
+      this.reserved.delete(requestId);
     }
   }
 
@@ -270,13 +272,22 @@ export class PreflightService {
   private async prepareReserved(requestId: string, opts: { actor?: string }): Promise<LocalPrepared<PreflightRun>> {
     const opened = await this.open(await this.fix(requestId), "local", opts.actor);
     const { run, runDir } = opened;
-    run.local = { before: opened.before };
-    await this.extractAttachments(run, runDir);
     const instructions = join(runDir, LOCAL_INSTRUCTIONS_FILE);
-    await writeFileAtomic(instructions, localInstructions(this.job(opened)));
     const next = localNext(`p3 preflight ${requestId}`, run.id);
-    this.log(run, { kind: "info", text: `手元のエージェントの評価を待っています（指示: ${LOCAL_INSTRUCTIONS_FILE}。取り込みは ${next.complete}）` });
-    await this.ws.preflight.save(run);
+    try {
+      await this.extractAttachments(run, runDir);
+      await writeFileAtomic(instructions, localInstructions(this.job(opened)));
+      this.log(run, { kind: "info", text: `手元のエージェントの評価を待っています（指示: ${LOCAL_INSTRUCTIONS_FILE}。取り込みは ${next.complete}）` });
+      await this.ws.preflight.save(run);
+    } catch (e) {
+      // 渡す指示がそろわない run を待たせない（失敗にして要望を戻し、準備し直せるようにする）
+      run.status = "failed";
+      run.error = `手元の評価を準備できませんでした: ${redact((e as Error).message)}`;
+      run.ui = withCurrent({ status: "missing", reason: "評価を始められなかったので、画面資料を取り込んでいません", targets: [], items: [], problems: [] }, run);
+      this.log(run, { kind: "error", text: run.error });
+      await this.finish(run, opened.before);
+      throw e;
+    }
     this.ws.emit({ type: "changed", kind: "preflight", request: requestId });
     return { run, runDir, instructions, outputs: LOCAL_OUTPUTS.map((o) => join(runDir, o)), next };
   }
@@ -288,6 +299,10 @@ export class PreflightService {
    */
   async complete(requestId: string, runId: string): Promise<{ run: PreflightRun; already: boolean }> {
     this.requireId(requestId);
+    return this.reserving(requestId, () => this.completeReserved(requestId, runId));
+  }
+
+  private async completeReserved(requestId: string, runId: string): Promise<{ run: PreflightRun; already: boolean }> {
     const run = await this.localRun(requestId, runId);
     if (run.status === "completed") return { run, already: true };
     if (run.status !== "running") {
@@ -327,7 +342,8 @@ export class PreflightService {
    *     止まらなければ requested（中断を頼んだ。まだ running）。acknowledgeStopped は断る（動いているので）
    *   - 動いているか確かめられない（以前の run・別の環境）: 中断を頼んだうえで、acknowledgeStopped（人が止まっていることを確かめた）が
    *     あるときだけ中断にする。無ければ requested と、確かめて中断にする方法を返す（確かめずに中断したことにしない）
-   * 完了した run は断る（CancelRefusedError）。中断・失敗済みなら already。プロセスやコンテナを kill しない
+   * 完了した run は断る（CancelRefusedError）。中断・失敗済みなら already。待つ間に終わったときも、記録された終わり方で同じに決める
+   * （中断より先に完了・失敗したものを、中断したことにしない）。プロセスやコンテナを kill しない
    */
   async cancelRun(
     requestId: string,
@@ -345,16 +361,23 @@ export class PreflightService {
       const r = await this.cancelLocal(requestId, runId);
       return { state: r.already ? "already" : "cancelled", run: r.run, message: r.already ? `${runId} は取り消し済みです` : `${runId} を取り消しました（成果物のファイルは run のフォルダに残します）` };
     }
-    if (found.status === "completed") throw new CancelRefusedError("completed", `${runId} は完了しています（中断にはしません）`);
-    if (found.status !== "running") return { state: "already", run: found, message: `${runId} は既に終わっています（${found.error ?? found.status}）` };
-    const waitMs = opts.waitMs ?? CANCEL_WAIT_MS;
+    /** 終わった run の応答: 完了は断り、中断なら cancelled（how は中断の言い方）、ほかの失敗は already */
+    const ended = (run: PreflightRun, how: string) => {
+      if (run.status === "completed") throw new CancelRefusedError("completed", `${runId} は完了しています（中断にはしません）`);
+      if (run.error === PREFLIGHT_CANCELLED || run.interrupted) return { state: "cancelled" as const, run, message: `${runId} を${how}` };
+      return { state: "already" as const, run, message: `${runId} は既に終わっています（${run.error ?? run.status}）` };
+    };
+    if (found.status !== "running") return { ...ended(found, "中止しました"), state: "already", message: `${runId} は既に終わっています（${found.error ?? found.status}）` };
+    // 待つのは全部で waitMs まで（終わりの通知と、記録の確かめで期限を分け合う）
+    const until = Date.now() + (opts.waitMs ?? CANCEL_WAIT_MS);
+    const left = () => Math.max(0, until - Date.now());
+    /** 期限まで、記録が終わるのを待つ。最後に読んだ記録を返す */
     const settled = async () => {
-      const until = Date.now() + waitMs;
       for (;;) {
-        const now = await this.ws.preflight.get(requestId, runId);
-        if (now && now.status !== "running") return now;
-        if (Date.now() >= until) return undefined;
-        await new Promise((r) => setTimeout(r, Math.min(200, waitMs)));
+        const last = left() === 0;
+        const now = (await this.ws.preflight.get(requestId, runId)) ?? found;
+        if (now.status !== "running" || last) return now;
+        await new Promise((r) => setTimeout(r, Math.min(200, left())));
       }
     };
     // このプロセスで実行中
@@ -362,25 +385,28 @@ export class PreflightService {
     if (mine) {
       if (opts.acknowledgeStopped) throw new CancelRefusedError("alive", `${runId} はこの serve で実行中です（--acknowledge-stopped は使えません。そのまま中止できます）`);
       mine.abort.abort();
-      await Promise.race([mine.done, new Promise((r) => setTimeout(r, waitMs))]);
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([mine.done, new Promise((r) => (timer = setTimeout(r, left())))]);
+      clearTimeout(timer);
       const again = await this.recordAgain(requestId, runId);
       if (again) return again;
       const now = await settled();
-      return now ? { state: "cancelled", run: now, message: `${runId} を中止しました` } : { state: "requested", run: (await this.ws.preflight.get(requestId, runId)) ?? found, message: `${runId} を止めています（まだ終わっていません）` };
+      return now.status === "running" ? { state: "requested", run: now, message: `${runId} を止めています（まだ終わっていません）` } : ended(now, "中止しました");
     }
     const owner = ownerState(found.owner, this.probe);
     if (owner.state === "dead") {
       await this.ws.requests.reload(requestId);
       await this.recoverRequest(requestId);
       const now = (await this.ws.preflight.get(requestId, runId)) ?? found;
-      return { state: now.status === "running" ? "requested" : "cancelled", run: now, message: `${runId} を中断にしました（${owner.reason}）` };
+      return now.status === "running" ? { state: "requested", run: now, message: `${runId} をまだ中断にできていません（${owner.reason}）` } : ended(now, `中断にしました（${owner.reason}）`);
     }
     if (owner.state === "alive" && opts.acknowledgeStopped) {
       throw new CancelRefusedError("alive", `${runId} は別のプロセスで動いています（--acknowledge-stopped は使えません。--cancel だけで中断を頼めます）`);
     }
     if (owner.state === "unknown" && opts.acknowledgeStopped) {
       const run = await this.ws.preflight.get(requestId, runId);
-      if (!run || run.status !== "running") return { state: "already", run: run ?? found, message: `${runId} は既に終わっています` };
+      if (!run) return { state: "already", run: found, message: `${runId} は既に終わっています` };
+      if (run.status !== "running") return { ...ended(run, "中止しました"), state: "already" };
       await this.ws.requests.reload(requestId);
       run.status = "failed";
       run.error = `中断しました: 止まっていることを人が確かめました（${owner.reason}）`;
@@ -389,14 +415,13 @@ export class PreflightService {
       this.log(run, { kind: "error", text: `${run.error}${opts.actor ? `（${opts.actor}）` : ""}` });
       await this.finalize(run, run.before);
       const now = (await this.ws.preflight.get(requestId, runId)) ?? found;
-      return { state: "cancelled", run: now, message: `${runId} を中断にしました（止まっていることを確かめた記録を残しました。プロセスやコンテナは止めていません）` };
+      return ended(now, "中断にしました（止まっていることを確かめた記録を残しました。プロセスやコンテナは止めていません）");
     }
     // 動いている・確かめられない: 中断を頼む（そのプロセスが見て止める）
     await this.ws.preflight.requestCancel(requestId, runId, opts.actor);
     this.ws.emit({ type: "changed", kind: "preflight", request: requestId });
-    const now = await settled();
-    if (now) return { state: "cancelled", run: now, message: `${runId} を中止しました` };
-    const current = (await this.ws.preflight.get(requestId, runId)) ?? found;
+    const current = await settled();
+    if (current.status !== "running") return ended(current, "中止しました");
     return {
       state: "requested",
       run: current,
@@ -522,7 +547,7 @@ export class PreflightService {
         if (!run && existsSync(this.ws.preflight.runDir(requestId, runId))) throw new Error("run.json を読めません");
         if (run?.status === "running") {
           run.status = "failed";
-          run.error = `評価の結果を記録できませんでした（${u.reason}）`;
+          run.error = u.error ?? `評価の結果を記録できませんでした（${u.reason}）`;
           run.ui = withCurrent({ status: "missing", reason: "評価の結果を記録できなかったので、画面資料を取り込んでいません", targets: [], items: [], problems: [] }, run);
           this.log(run, { kind: "error", text: run.error });
           await this.finalize(run, run.before);
@@ -650,6 +675,7 @@ export class PreflightService {
       ui: { status: "generating", targets: [], items: [], problems: [] },
       input,
       before: request.status,
+      ...(engine === "local" ? { local: { before: request.status } } : {}),
     };
     // 実行しているプロセスの記録（codex / mock）。手元のエージェントの run はプロセスを跨いで待つので記録しない
     const owner = engine === "local" ? undefined : currentOwner();
@@ -789,10 +815,10 @@ export class PreflightService {
     try {
       await this.finalize(run, before);
     } catch (e) {
-      if (!this.active.has(run.id)) return; // 終えた後に失敗した
+      if (run.engine !== "local" && !this.active.has(run.id)) return; // 終えた後に失敗した（local は実行中の一覧に載らない）
       // 別の p3 がデータの形を上げたときも同じ（書き込みは dataFs が断るので、新しい p3 が回復する）
       const reason = redact((e as Error).message);
-      this.unrecorded.set(run.id, { requestId: run.requestId, reason });
+      this.unrecorded.set(run.id, { requestId: run.requestId, reason, ...(run.engine === "local" ? { error: run.error } : {}) });
       this.active.delete(run.id);
       console.error(`[preflight] ${run.requestId}/${run.id}: 結果を記録できません: ${reason}`);
       this.ws.emit({ type: "changed", kind: "preflight", request: run.requestId });
@@ -1135,9 +1161,9 @@ export class PreflightService {
 
   /** running の run を実行しているプロセスの今の状態（画面の「中止」の出し分け。書かない）。local は待っている（waiting） */
   liveness(run: PreflightRun): RunLiveness {
-    if (run.engine === "local") return { state: "waiting" };
-    if (this.active.has(run.id)) return { state: "alive" };
     const u = this.unrecorded.get(run.id);
+    if (!u && run.engine === "local") return { state: "waiting" };
+    if (this.active.has(run.id)) return { state: "alive" };
     if (u) return { state: "dead", reason: `評価は終わりましたが、結果を記録できませんでした: ${u.reason}` };
     return ownerState(run.owner, this.probe);
   }
@@ -1192,6 +1218,10 @@ export class PreflightService {
    */
   async adopt(requestId: string, runId: string, actor = "preflight", opts: { version?: string } = {}): Promise<AdoptionResult> {
     this.requireId(requestId);
+    return this.reserving(requestId, () => this.adoptReserved(requestId, runId, actor, opts));
+  }
+
+  private async adoptReserved(requestId: string, runId: string, actor: string, opts: { version?: string }): Promise<AdoptionResult> {
     const run = await this.ws.preflight.get(requestId, runId);
     if (!run || run.status !== "completed") throw new Error("完了した preflight のみ採用できます");
     if (!run.children) throw new Error(`${runId} は子の案の run ではありません（タスク案は p3 accept でタスク化します）`);
@@ -1295,6 +1325,10 @@ export class PreflightService {
    */
   async materialize(requestId: string, runId: string, actor = "preflight"): Promise<MaterializeResult> {
     this.requireId(requestId);
+    return this.reserving(requestId, () => this.materializeReserved(requestId, runId, actor));
+  }
+
+  private async materializeReserved(requestId: string, runId: string, actor: string): Promise<MaterializeResult> {
     const run = await this.ws.preflight.get(requestId, runId);
     if (!run || run.status !== "completed") throw new Error("完了した preflight のみタスク化できます");
     if (run.children) throw new Error(`${runId} は子の要望の案の run です（タスクではなく子を作ります。p3 accept で採用します）`);
@@ -1309,6 +1343,14 @@ export class PreflightService {
     const standards = quality?.state === "set" ? quality.config : undefined;
     const drafts = resuming ? run.drafts.filter((d) => d.key in run.materialization!.created || d.include) : run.drafts.filter((d) => d.include);
     if (!drafts.length) throw new Error("採用したタスク案がありません");
+    // 作った記録と依存はキーで引くので、重なっていれば何も書かずに断る（手で足した案のファイルなど）
+    const repeated = [...new Set(drafts.map((d) => d.key))].map((key) => drafts.filter((d) => d.key === key)).filter((same) => same.length > 1);
+    if (repeated.length) {
+      throw new Error(
+        `タスク案のキーが重なっています: ${repeated.map((same) => `${same[0].key}（${same.map((d) => d.title).join(" / ")}）`).join("、")}。` +
+          `${join(this.ws.preflight.runDir(requestId, runId), "drafts")} の案の key を直してからタスク化してください`,
+      );
+    }
 
     // 基準が読めない案はタスク化しない（まだ作っていない案だけ。直してからやり直す）
     const unreadable = drafts.filter((d) => d.acceptanceProblems?.length && !(resuming && d.key in run.materialization!.created));
@@ -1341,8 +1383,8 @@ export class PreflightService {
 
     for (const d of drafts) {
       const marker = `> preflight: ${runId} / ${d.key}`;
-      // やり直しでは、前回作ったタスク（本文の印で分かる）を使う
-      const made = tasks.get(state.created[d.key] ?? "") ?? tasks.list().find((t) => t.body.includes(marker));
+      // やり直しでは、前回作ったタスク（本文の印で分かる。D1 と D10 を取り違えないよう行ごとに比べる）を使う
+      const made = tasks.get(state.created[d.key] ?? "") ?? tasks.list().find((t) => t.body.split("\n").some((line) => line.trimEnd() === marker));
       const t =
         made ??
         (await tasks.create(
@@ -1371,9 +1413,8 @@ export class PreflightService {
     for (const d of drafts) {
       const id = keyToId.get(d.key)!;
       const cur = tasks.require(id);
-      const deps: Relation[] = d.dependsOn
-        .map((k) => keyToId.get(k))
-        .filter((t): t is string => !!t && !cur.relations.some((r) => r.type === "depends_on" && r.target === t))
+      const deps: Relation[] = [...new Set(d.dependsOn.map((k) => keyToId.get(k)))]
+        .filter((t): t is string => !!t && t !== id && !cur.relations.some((r) => r.type === "depends_on" && r.target === t))
         .map((target) => ({ type: "depends_on", target, origin: "preflight" }));
       if (deps.length) {
         const t = await tasks.update(id, { relations: [...cur.relations, ...deps] }, { actor });
