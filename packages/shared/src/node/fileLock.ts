@@ -1,4 +1,4 @@
-import { randomInt } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { hostname } from "node:os";
 import { createExclusive, dataFs, nowIso } from "./fsutil.ts";
@@ -9,22 +9,36 @@ const LOCK_STALE_MS = 60_000;
 
 /**
  * データのフォルダの読み書きを、ロックのファイル path で1つずつにする（同じプロセスの呼び出し同士も待つ）。作れなければ待ち、
- * 持ち主のプロセスが無い・古すぎるロックは残ったものとして外す。待ちきれなければ busy が返すエラーを投げる
+ * 持ち主のプロセスが無い・古すぎるロックは残ったものとして外す。待ちきれなければ（残ったロックを消せないときも）busy が返すエラーを投げる。
+ * 終わったら、取ったときの印（token）のままのときだけ外す（処理の間に残ったものとみなされ、ほかの持ち主のロックになっていれば触らない）
  */
 export async function withFileLock<T>(path: string, fn: () => Promise<T>, busy: () => Error): Promise<T> {
   const deadline = Date.now() + LOCK_WAIT_MS;
-  while (!(await createExclusive(path, JSON.stringify({ pid: process.pid, host: hostname(), at: nowIso() }) + "\n"))) {
-    if (await staleLock(path)) {
-      await dataFs.unlink(path).catch(() => {});
-      continue;
-    }
+  const token = randomBytes(8).toString("hex");
+  while (!(await createExclusive(path, JSON.stringify({ pid: process.pid, host: hostname(), at: nowIso(), token }) + "\n"))) {
+    if ((await staleLock(path)) && (await removed(path))) continue;
     if (Date.now() > deadline) throw busy();
     await new Promise((r) => setTimeout(r, 20 + randomInt(30)));
   }
   try {
     return await fn();
   } finally {
-    await dataFs.unlink(path).catch(() => {});
+    if ((await tokenOf(path)) === token) await removed(path);
+  }
+}
+
+const removed = (path: string): Promise<boolean> =>
+  dataFs.unlink(path).then(
+    () => true,
+    () => false,
+  );
+
+/** ロックの印（読めない・印の無い以前の形なら undefined） */
+async function tokenOf(path: string): Promise<unknown> {
+  try {
+    return (JSON.parse(await readFile(path, "utf8")) as { token?: unknown } | null)?.token;
+  } catch {
+    return undefined;
   }
 }
 
