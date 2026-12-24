@@ -22,6 +22,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mapHostPath, movePath } from "./hostPathMap.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const args = process.argv.slice(2);
@@ -74,11 +75,9 @@ async function renderContainersDuring(f) {
 /** 外側の準備: このマシンのパス → ホストのパス（検証する p3 の設定には使わない） */
 function outerHostPath(p) {
   const given = option("host-work");
-  if (given) return { host: given + p.slice(work.length), how: "--host-work" };
-  for (const pair of (process.env.P3_CODEX_PATH_MAP ?? "").split(",").map((x) => x.trim()).filter(Boolean)) {
-    const [from, to] = pair.split("=");
-    if (p === from || p.startsWith(`${from}/`)) return { host: to + p.slice(from.length), how: "P3_CODEX_PATH_MAP" };
-  }
+  if (given) return { host: movePath(p, base, given), how: "--host-work" };
+  const mapped = mapHostPath(p, process.env.P3_CODEX_PATH_MAP);
+  if (mapped !== undefined) return { host: mapped, how: "P3_CODEX_PATH_MAP" };
   const out = runLocal(["user-config", "paths", p, "--json"], join(work, "config-outer"));
   const r = JSON.parse(out.stdout).paths[0];
   check(r.ok, `外側の準備: ${p} のホストのパスが分かりません（--host-work で渡してください）: ${r.detail}`);

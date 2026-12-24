@@ -22,6 +22,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mapHostPath } from "./hostPathMap.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const args = process.argv.slice(2);
@@ -57,13 +58,7 @@ const sh = (cmd, argv, opts = {}) => execFileSync(cmd, argv, { encoding: "utf8",
 const docker = (...argv) => sh("docker", argv).trim();
 
 /** このマシンのパス → Docker のホストのパス（P3_CODEX_PATH_MAP の a=b,c=d。無ければそのまま） */
-const hostPath = (p) => {
-  for (const pair of (process.env.P3_CODEX_PATH_MAP ?? "").split(",").map((x) => x.trim()).filter(Boolean)) {
-    const [from, to] = pair.split("=");
-    if (p === from || p.startsWith(`${from}/`)) return to + p.slice(from.length);
-  }
-  return p;
-};
+const hostPath = (p) => mapHostPath(p, process.env.P3_CODEX_PATH_MAP) ?? p;
 
 // 個人設定とプロジェクト（このマシンの p3 で作る。パスはコンテナの中でも同じ）
 const config = join(work, "config");
