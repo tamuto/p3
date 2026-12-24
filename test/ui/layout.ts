@@ -62,7 +62,9 @@ export function pageOverflow(page: Page): Promise<string[]> {
 
 /**
  * 枠からのはみ出し: 枠（container）の中の要素と文字が枠の外に出ていない。枠の中で切る / スクロールする要素の中身は、
- * その要素が枠の中にあればよい（局所スクロール）
+ * その要素が枠の中にあればよい（局所スクロール）。
+ * 文字の上下は行の高さで比べる: 文字の矩形の高さはフォントの上下の幅で決まり、日本語のフォントでは行の高さより大きいので、
+ * 行が枠に収まっていてもはみ出して見える（測る結果をフォントで変えない）
  */
 export function escapes(container: Locator): Promise<string[]> {
   return container.evaluate((root) => {
@@ -83,7 +85,15 @@ export function escapes(container: Locator): Promise<string[]> {
         if (!n.data.trim() || !n.parentElement || clippedWithin(n.parentElement)) continue;
         const range = document.createRange();
         range.selectNodeContents(n);
-        const r = range.getBoundingClientRect();
+        // 行（矩形）ごとに、フォントの幅が行の高さを超える分を上下から等しく除く（文字は行の上下の中央に置かれる）
+        const lineHeight = parseFloat(getComputedStyle(n.parentElement).lineHeight); // normal なら NaN（そのまま比べる）
+        const lines = [...range.getClientRects()].map((l) => {
+          const over = Math.max(0, (l.height - lineHeight) / 2) || 0;
+          return { left: l.left, right: l.right, top: l.top + over, bottom: l.bottom - over };
+        });
+        if (!lines.length) continue; // 描いていない文字
+        const [left, top] = [Math.min(...lines.map((l) => l.left)), Math.min(...lines.map((l) => l.top))];
+        const r = new DOMRect(left, top, Math.max(...lines.map((l) => l.right)) - left, Math.max(...lines.map((l) => l.bottom)) - top);
         if (r.width && out(r)) problems.push(`文字「${n.data.trim().slice(0, 40)}」が枠の外（${where(r)}、${frame}）`);
       } else if (n instanceof Element) {
         const style = getComputedStyle(n);
