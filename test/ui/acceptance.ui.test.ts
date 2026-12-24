@@ -334,6 +334,7 @@ describe.skipIf(!inject("chromium").available)("受け入れ基準と証拠", ()
   it("幅 375: 長い証拠・パス・リンクがはみ出さず、キーボードで証拠の編集と保存に届く", async () => {
     // 前のテストで変えた A1 に、長いパス・リンクの証拠を入れ直す
     await s.env.p3(["evidence", "T001", "A1", "met", "--body", "-", "--req", ids.tasks], `- ${LONG_PATH}\n- https://example.com/${"long-path-segment/".repeat(8)}result\n`);
+    await s.pickUp();
     const page = await s.open({ width: 375, height: 700 });
     await s.step(
       "375 のタスク詳細",

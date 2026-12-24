@@ -12,7 +12,7 @@ export const UI_TIMEOUT = 15_000;
 
 /**
  * 画面の「再読み込み」。テストが CLI などで外からデータを変えた後は、これで確かめる（ページを読み直すだけでは、サーバがファイルの監視で
- * 変更を拾っていないと古いままになる。監視は通知を保証しない）
+ * 変更を拾っていないと古いままになる。監視は通知を保証しない）。これからページを開くなら、開く前に Scenario の pickUp を呼ぶ
  */
 export const reloadData = (page: Page) => page.getByRole("button", { name: "再読み込み", exact: true }).click();
 
@@ -37,6 +37,11 @@ export interface Scenario {
   page: Page;
   /** 手順。失敗したら、どのシナリオのどの手順か・画面の画像の場所・サーバのログの末尾を付けて投げ直す（画像は on の画面。既定は page） */
   step: <T>(name: string, fn: () => Promise<T>, on?: Page) => Promise<T>;
+  /**
+   * サーバに、外（CLI・ファイル）での変更を読み直させる。外で変えてすぐページを開くときは、開く前に呼ぶ。
+   * 呼ばないと、開いたときの読み込みが監視より先になり、その後の知らせも接続がつながる前に出て届かず、古いままになることがある
+   */
+  pickUp: () => Promise<void>;
   /** 幅とテーマを変えた別の画面（同じサーバ。閉じるのは close でまとめて） */
   open: (o: { width: number; height?: number; colorScheme?: "light" | "dark" }) => Promise<Page>;
   close: () => Promise<void>;
@@ -74,6 +79,10 @@ export async function openScenario(
         } catch (e) {
           throw new Error(await describeFailure(name, stepName, e, on, s), { cause: e });
         }
+      },
+      async pickUp() {
+        const r = await fetch(new URL("/api/reload", s.url), { method: "POST" });
+        if (!r.ok) throw new Error(`サーバに読み直させられません（${r.status}）: ${await r.text()}`);
       },
       async open(o) {
         const c = await b.newContext({ baseURL: s.url, viewport: { width: o.width, height: o.height ?? 800 }, colorScheme: o.colorScheme ?? "light", locale: "ja-JP" });

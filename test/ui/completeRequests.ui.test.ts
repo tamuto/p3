@@ -152,6 +152,7 @@ describe.skipIf(!inject("chromium").available)("リリースノート: 要望の
         async () => {
           // v1 に未完了の要望を足して、理由が出る状態にする
           const extra = (JSON.parse(await s.env.p3(["request", "new", `長い題の未完了の要望 ${width}：領収書の画像の添付・差し戻し・再申請・承認の履歴`, "--milestone", "v1", "--json"])) as { id: string }).id;
+          await s.pickUp();
           await page.goto("/release-notes?tab=notes&m=v1");
           const region = page.getByRole("region", { name: "要望の一括完了" });
           await until.visible(region.getByText("一括で完了済にできません"));
