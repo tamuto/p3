@@ -91,9 +91,13 @@ function placeSkill(file, source, force) {
 function findSections(lines) {
   /** @type {{ line: number, level: number, mark: boolean }[]} */
   const heads = [];
-  let fence = false;
+  let fence = ""; // 開いている囲みの記号の並び（閉じるのは、同じ記号で同じ長さ以上の、後ろに何も無い行だけ）
   lines.forEach((l, i) => {
-    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    const mark = /^\s*(`{3,}|~{3,})(.*)$/.exec(l);
+    if (mark && !fence) {
+      // ` の囲みの始まりの行には、後ろに ` を書けない（書いてあれば、行の中のコード）
+      if (mark[1][0] === "~" || !mark[2].includes("`")) fence = mark[1];
+    } else if (mark && mark[1].startsWith(fence) && !mark[2].trim()) fence = "";
     const m = fence ? null : /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
     if (m) heads.push({ line: i, level: m[1].length, mark: m[2] === SECTION_TITLE });
   });
