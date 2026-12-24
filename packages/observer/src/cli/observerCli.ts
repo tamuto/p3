@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { UsageError } from "@infodb/p3-shared/node/usage.ts";
+import { parseRev, UsageError } from "@infodb/p3-shared/node/usage.ts";
 import { observerStatus } from "../core/status.ts";
 import { MetricError, MetricStore, milestoneChoices, milestoneLabels, milestoneRef, type MetricErrorCode } from "../core/metricStore.ts";
 import { directionOf, formatGuide, formatValue, METRIC_AGGREGATE_LABEL, METRIC_DIRECTION_LABEL, METRIC_TYPE_LABEL, parseValueText, type KeySummary, type MetricKey, type MetricValue, type Problem } from "../shared/metric.ts";
@@ -118,9 +118,8 @@ export async function observerCommand(args: string[], opts: ObserverCliOptions =
 }
 
 function revOf(rev: string | undefined): number {
-  const n = Number(rev);
-  if (rev === undefined || !Number.isInteger(n)) throw new UsageError("--rev <今の版> を指定してください（p3 observer show <キー> で確かめる）");
-  return n;
+  if (rev === undefined) throw new UsageError("--rev <今の版> を指定してください（p3 observer show <キー> で確かめる）");
+  return parseRev(rev);
 }
 
 /** 目安: 指定した項目だけを今の目安に重ねる（空の値はその項目を外す） */
