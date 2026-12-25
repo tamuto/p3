@@ -1,6 +1,6 @@
 /**
  * Preflight の確認事項（clarify）と、その回答の規則。CLI・API・画面・Preflight で同じものを使う
- * （保存は core/requestOps.ts と core/preflight/service.ts がこれで確かめる）。
+ * （保存は core/requestOps.ts と core/preflight/inputs.ts がこれで確かめる）。
  *
  *   - 回答は要望の clarifyAnswers に残す（過去の run と評価は書き換えない）。持つのは元の run と確認事項の ID・質問の写し・回答・回答した人・日だけ。
  *     次の run の同じ質問へ文字の一致で移さず、元の組のまま資料として渡す

@@ -11,7 +11,7 @@ import { loadUserConfig, setProjectNode, updateUserConfig, UserConfigError, user
 import { readTheme, ThemeInputError, writeTheme } from "../packages/tasks/src/features/settings/core/userTheme.ts";
 import { makeProject, tempDir, writeConnection } from "./helpers.ts";
 
-const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
 
 /** 個人設定の置き場所（XDG_CONFIG_HOME）をテストごとに分ける */
 let home = "";

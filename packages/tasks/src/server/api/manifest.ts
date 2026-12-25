@@ -173,7 +173,7 @@ export const AI_MANIFEST = {
       desc:
         "run を中断する {acknowledgeStopped?: boolean}（最新でなくてもよい）→ {state: cancelled|requested|already, message, run, acknowledgeable?}。" +
         "requested は中断を頼んだ（まだ running。実行しているプロセスが止める）。acknowledgeable は動いているか確かめられない run で、" +
-        "止まっていることを人が確かめたら acknowledgeStopped: true で中断にできる。無い run は 404、完了した run・動いている run への確認は 409（code: completed|alive）",
+        "止まっていることを人が確かめたら acknowledgeStopped: true で中断にできる。無い run は 404、完了した run・動いている run への確認は 409（code: completed|alive）。終わりを記録できなかった run をまだ記録できなければ 409（code: unrecorded）",
     },
     {
       method: "PATCH",

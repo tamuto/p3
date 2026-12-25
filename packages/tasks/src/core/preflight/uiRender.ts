@@ -1,5 +1,6 @@
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { dataFs } from "@infodb/p3-shared/node/fsutil.ts";
 import { writeJsonRecord } from "../store/jsonRecord.ts";
 import type { PreflightLogEntry } from "../../shared/types.ts";
 import { RENDER_LIMITS, RenderError, renderHtml, type RenderJob, type RenderOptions } from "./render.ts";
@@ -32,6 +33,54 @@ async function readIndex(uiDir: string): Promise<{ index: { items: unknown[] }; 
   }
   if (!index || typeof index !== "object" || !Array.isArray(index.items)) return undefined;
   return { index: index as { items: unknown[] }, items: index.items.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") };
+}
+
+/** 描き直しの一時の出力（run のフォルダの中。描画のコンテナに渡せる場所にするため） */
+const RERENDER_STAGE = ".rerender";
+
+/** ui/ を一時の出力に写す（強制終了で前のものが残っていれば作り直す）。返すフォルダを run のフォルダとして描画と取り込みに渡す */
+export async function stageUi(runDir: string): Promise<string> {
+  await unstageUi(runDir);
+  await dataFs.copyDir(join(runDir, UI_DIR), join(runDir, RERENDER_STAGE, UI_DIR));
+  return join(runDir, RERENDER_STAGE);
+}
+
+export async function unstageUi(runDir: string): Promise<void> {
+  await dataFs.rm(join(runDir, RERENDER_STAGE), { recursive: true, force: true });
+}
+
+/** 一時の出力を反映できない理由（描いている間に、ui/・一覧・出力先がふつうのフォルダ・ファイルでなくなった） */
+export async function stagedProblem(runDir: string, rendered: readonly string[]): Promise<string | undefined> {
+  const uiDir = join(runDir, UI_DIR);
+  if (!(await lstat(uiDir).catch(() => undefined))?.isDirectory()) return "ui/ がふつうのフォルダではありません";
+  for (const name of stagedFiles(rendered)) {
+    const st = await lstat(join(uiDir, name)).catch(() => undefined);
+    if (st && !st.isFile()) return `出力先 ${name} がふつうのファイルではありません`;
+  }
+  return undefined;
+}
+
+/** 反映するファイル（画像の後に一覧。一覧が指す画像はいつも在る） */
+const stagedFiles = (rendered: readonly string[]) => [...rendered.map((id) => `${id}.png`), UI_INDEX];
+
+/** 一時の出力（描けた画像と一覧）を run に反映してから save を呼ぶ。途中で失敗したら、元のファイルに戻して投げ直す */
+export async function applyStaged(runDir: string, rendered: readonly string[], save: () => Promise<void>): Promise<void> {
+  const stage = join(runDir, RERENDER_STAGE);
+  const undo: (() => Promise<void>)[] = [];
+  try {
+    await dataFs.mkdir(join(stage, "before"));
+    for (const name of stagedFiles(rendered)) {
+      const [to, before] = [join(runDir, UI_DIR, name), join(stage, "before", name)];
+      const existed = !!(await lstat(to).catch(() => undefined));
+      if (existed) await dataFs.copyFile(to, before);
+      undo.unshift(() => (existed ? dataFs.rename(before, to) : dataFs.rm(to, { force: true })));
+      await dataFs.rename(join(stage, UI_DIR, name), to);
+    }
+    await save();
+  } catch (e) {
+    for (const back of undo) await back().catch(() => undefined);
+    throw e;
+  }
 }
 
 /**
@@ -99,7 +148,7 @@ export async function renderManuscripts(runDir: string, opts: RenderOptions & { 
     try {
       // 個人設定（パスの対応）を読めないときは、空の対応で描かずに理由を残す
       if (opts.settingsError) throw new RenderError(`個人設定を読めないので描画しません（Docker は起動していません）: ${opts.settingsError}`, "paths");
-      const results = await (opts.render ?? renderHtml)(jobs, uiDir, uiDir, opts);
+      const results = await (opts.render ?? renderHtml)(jobs, uiDir, uiDir, { ...opts, onCleanup: (text) => opts.log({ kind: "error", text }) });
       for (const r of results) {
         const item = byId.get(r.id)!;
         if (r.ok) {

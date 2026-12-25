@@ -8,6 +8,7 @@ import { apiRoutes } from "../packages/tasks/src/server/api/routes.ts";
 import { archiveTask, createTask, updateTask } from "../packages/tasks/src/core/requestOps.ts";
 import { inspectAttachment } from "../packages/tasks/src/core/store/attachments.ts";
 import { NotFoundError } from "../packages/tasks/src/core/store/collection.ts";
+import { RepoTargetError } from "../packages/tasks/src/core/workTargets.ts";
 import { EvidenceFileError } from "../packages/tasks/src/features/requirements/shared/evidenceFiles.ts";
 import { ATTACHMENT_FILE_LIMITS, EVIDENCE_FILE_FORMAT_LIST } from "../packages/tasks/src/shared/types.ts";
 import { makeProject, newRequest, tempDir } from "./helpers.ts";
@@ -96,6 +97,40 @@ describe("足す・読む・外す", () => {
     expect(await files()).toEqual([later.evidenceFiles![0].id]);
   });
 
+  it("作業先・成果物の参照先が使えない・版が古いときは、今回の原本を残さず、前からの原本とタスクを変えない", async () => {
+    const { ctx, rid, tid, files } = await setup();
+    const kept = (await updateTask(ctx, rid, tid, { files: { add: [{ data: pdf, name: "前から.pdf" }] } }, { actor })).task.evidenceFiles![0];
+    const path = ctx.ws.tasksOf(rid).path(tid);
+    const saved = await readFile(path, "utf8");
+    const add = [{ data: Buffer.from("今回"), name: "今回.txt" }];
+    await expect(updateTask(ctx, rid, tid, { repo: "無い参照先", files: { add } }, { actor })).rejects.toThrow(RepoTargetError);
+    await expect(updateTask(ctx, rid, tid, { repoOutputs: [{ repo: "無い参照先", output: "x" }], files: { add } }, { actor })).rejects.toThrow(RepoTargetError);
+    await expect(updateTask(ctx, rid, tid, { files: { add } }, { actor, expectedRev: 1 })).rejects.toThrow("rev conflict");
+    expect(await files()).toEqual([kept.id]);
+    expect(await readFile(path, "utf8")).toBe(saved);
+    expect((await evidenceFileContent(ctx, rid, tid, kept.id)).data).toEqual(pdf);
+  });
+
+  it("同じ更新で足した基準に付けられ、同じ更新で消す・直す基準は変えた後の内容で確かめる", async () => {
+    const { ctx, rid, tid, files } = await setup();
+    const add = (criterionId: string) => ({ add: [{ data: pdf, name: "a.pdf", criterionId }] });
+    await updateTask(ctx, rid, tid, { acceptance: [{ op: "add", text: "後から足した" }], files: add("A3") }, { actor });
+    await ctx.ws.tasksOf(rid).reload(tid);
+    const t = ctx.ws.tasksOf(rid).require(tid);
+    expect(t.evidenceFiles).toMatchObject([{ criterionId: "A3", criterionText: "後から足した" }]);
+    expect(t.acceptanceCriteria?.find((c) => c.id === "A3")?.text).toBe("後から足した");
+    expect((await evidenceFileContent(ctx, rid, tid, t.evidenceFiles![0].id)).data).toEqual(pdf);
+
+    const edited = (await updateTask(ctx, rid, tid, { acceptance: [{ op: "edit", id: "A2", text: "直した文" }], files: add("A2") }, { actor })).task;
+    expect(edited.evidenceFiles?.[1]).toMatchObject({ criterionId: "A2", criterionText: "直した文" });
+
+    const path = ctx.ws.tasksOf(rid).path(tid);
+    const [saved, before] = [await readFile(path, "utf8"), (await files()).sort()];
+    await expect(updateTask(ctx, rid, tid, { acceptance: [{ op: "remove", id: "A1" }], files: add("A1") }, { actor })).rejects.toThrow("受け入れ基準 A1 はありません");
+    expect(await readFile(path, "utf8")).toBe(saved);
+    expect((await files()).sort()).toEqual(before);
+  });
+
   it("順に足しても件数の上限を超えず、一覧と取り出せる原本が合う", async () => {
     const { ctx, rid, tid, files } = await setup();
     const add = (i: number) => updateTask(ctx, rid, tid, { files: { add: Array.from({ length: 5 }, (_, j) => ({ data: Buffer.from(`${i}-${j}`), name: `${i}-${j}.txt` })) } }, { actor });
@@ -152,7 +187,7 @@ describe("要望の添付との分離", () => {
 });
 
 describe("CLI（evidence-file と move --attach-evidence）", () => {
-  const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+  const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
   const p3 = (dataDir: string, args: string[], cwd: string) => {
     const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("P3_"))), XDG_CONFIG_HOME: tempDir("p3-config-"), P3_ACTOR: "ai:test" };
     const r = spawnSync(process.execPath, [BIN, "--dir", dataDir, ...args], { encoding: "utf8", env, cwd });

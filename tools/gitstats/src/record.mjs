@@ -1,6 +1,6 @@
 // p3 の観測への記録（--record。README.md「p3 の観測に記録する」）。p3 のコードは読まず、外から p3 observer のコマンドを呼ぶ
 import { spawnSync } from "node:child_process";
-import { total } from "./stats.mjs";
+import { total, UsageError } from "./stats.mjs";
 
 export const DEFAULT_P3 = "pnpx @infodb/p3";
 
@@ -57,13 +57,41 @@ export function entriesOf(s, repo) {
 }
 
 /**
- * p3 を呼ぶ関数を作る（コマンドは空白で区切り、シェルを通さずに起動する。値は引数としてそのまま渡す）
+ * --p3 のコマンドを引数に分ける。空白で区切り、' か " で囲んだ中の空白は残す（囲みは語の途中でもよい）。
+ * シェルではないので、変数・\\ などの特殊文字はそのまま文字として扱う
+ * @param {string} command
+ */
+export function splitCommand(command) {
+  /** @type {string[]} */
+  const out = [];
+  /** @type {string | undefined} */
+  let word;
+  let quote = "";
+  for (const c of command) {
+    if (quote) {
+      if (c === quote) quote = "";
+      else word += c;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+      word ??= "";
+    } else if (/\s/.test(c)) {
+      if (word !== undefined) out.push(word);
+      word = undefined;
+    } else word = (word ?? "") + c;
+  }
+  if (quote) throw new UsageError(`--p3 の引用符 ${quote} が閉じていません: ${command}`);
+  if (word !== undefined) out.push(word);
+  return out;
+}
+
+/**
+ * p3 を呼ぶ関数を作る（コマンドは splitCommand で分け、シェルを通さずに起動する。値は引数としてそのまま渡す）
  * @param {string} command
  * @param {string} cwd
  * @returns {(args: string[]) => unknown}
  */
 export function p3Runner(command, cwd) {
-  const [bin, ...base] = command.trim().split(/\s+/);
+  const [bin, ...base] = splitCommand(command);
   if (!bin) throw new RecordError("--p3 のコマンドが空です");
   return (args) => {
     const full = [...base, ...args, "--json"];

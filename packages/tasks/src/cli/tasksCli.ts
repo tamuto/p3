@@ -9,7 +9,7 @@ import { VIA_LABEL } from "../core/store/locate.ts";
 import { table } from "./format.ts";
 import { cliExit } from "../core/errorOutcome.ts";
 import { config, currentRequest, locateHere, repoCommand, resolveActor } from "../features/settings/cli/projectSettings.ts";
-import { UsageError } from "@infodb/p3-shared/node/usage.ts";
+import { parseRev, UsageError } from "@infodb/p3-shared/node/usage.ts";
 import { appVersion } from "@infodb/p3-shared/node/appInfo.ts";
 import { DATA_FORMAT, readDataFormat, UPDATE_HINT, type DataFormatState } from "@infodb/p3-shared/node/dataFormat.ts";
 import { sortMilestones } from "../shared/milestoneOrder.ts";
@@ -47,7 +47,7 @@ export async function runTasksCommand(r: TasksRun): Promise<number> {
   const ctx = await openProject(target.dataDir, { repos: target.repos, settings, projectName: target.name });
   const actor = resolveActor(o.actor ?? process.env.P3_ACTOR, cwd);
   const current = currentRequest(ctx, o.req ?? o.request ?? process.env.P3_REQUEST, cwd);
-  const expectedRev = o.rev !== undefined ? Number(o.rev) : undefined;
+  const expectedRev = o.rev !== undefined ? parseRev(o.rev) : undefined;
 
   /** 要望の引数（省略時は今の要望） */
   const requestArg = (raw: string | undefined): string => {
@@ -97,10 +97,15 @@ export async function runTasksCommand(r: TasksRun): Promise<number> {
       const version = appVersion();
       const format = readDataFormat(target.dataDir);
       const dataFormat = { recorded: format.recorded ?? null, effective: format.effective, supported: DATA_FORMAT, writable: format.writable, ...(format.unreadable ? { unreadable: true } : {}) };
-      return out.result({ project: target.name ?? null, dataDir: target.dataDir, via: target.via, here: here.repos, branch: here.branch ?? null, actor, request: current ?? null, version, dataFormat, preflight, agents }, () =>
+      // プロジェクトの説明と方針（作業の前に読む前提。未設定は空文字で持つので null にする）
+      const description = ctx.ws.project.description || null;
+      const instructions = ctx.ws.project.preflight.instructions || null;
+      return out.result({ project: target.name ?? null, dataDir: target.dataDir, via: target.via, here: here.repos, branch: here.branch ?? null, actor, request: current ?? null, version, dataFormat, preflight, agents, description, instructions }, () =>
         [
           `p3 の版       ${version}`,
           `プロジェクト  ${target.name ?? "（未登録）"}  ${target.dataDir}`,
+          ...(description ? [labeled("説明          ", description)] : []),
+          ...(instructions ? [labeled("方針          ", instructions)] : []),
           ...formatLines(format),
           `決まり方      ${target.via}（${VIA_LABEL[target.via]}）`,
           `今いる参照先  ${here.repos.length ? here.repos.join(", ") : "（どの参照先の中でもない。p3 repo ls）"}${here.branch ? `  ブランチ ${here.branch}` : ""}`,
@@ -170,6 +175,9 @@ export async function runTasksCommand(r: TasksRun): Promise<number> {
 
 /** エラーを標準エラーに出し、終了コードを返す（競合 3・見つからない 2・ほか 1。対応の表は core/errorOutcome.ts） */
 export const reportError = (e: unknown): number => cliExit(e, (t) => process.stderr.write(t));
+
+/** 見出しを付けた値（複数行の値は、2行目からも値の位置にそろえる） */
+const labeled = (label: string, value: string) => label + value.trim().split("\n").join("\n              ");
 
 /** whoami のデータの形の行（書けなければ更新の案内を続ける） */
 function formatLines(f: DataFormatState): string[] {

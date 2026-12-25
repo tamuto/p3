@@ -100,6 +100,35 @@ describe("p3-flow skill", () => {
     expect(read(d, "AGENTS.md")).toBe(text);
   });
 
+  const EXAMPLE = "## 開発フロー（p3-flow）\n\n例\n\n# 例の見出し\n";
+  // 開始の囲みと、閉じない行（違う記号・短い同じ記号・後ろに文字のある同じ記号）、閉じる行（同じ長さか、より長い）
+  const FENCES = /** @type {const} */ ([
+    ["````md", "~~~~~\n```\n```` x", "````"],
+    ["````md", "~~~~", "``````  "],
+    ["~~~~", "`````\n~~~\n~~~~ x", "~~~~"],
+    ["~~~~", "```", "~~~~~~"],
+  ]);
+
+  it.each(FENCES)("コードの囲み（%s）の中の見出しは節にも境界にも数えず、--force で外側の節だけを更新する", (open, not, close) => {
+    const code = `${open}\n${not}\n${EXAMPLE}${close}\n`;
+    const d = project();
+    const before = `# 前\n\n${code}\n`;
+    const after = `## 検証\n\n${code}pnpm check\n`;
+    writeFileSync(join(d, "AGENTS.md"), `${before}## 開発フロー（p3-flow）\n\n古い文\n\n${code}\n${after}`);
+    expect(run(["skill", "claude", "--force"], d).code).toBe(0);
+    expect(read(d, "AGENTS.md")).toBe(`${before}${sectionText(["claude"])}\n${after}`);
+  });
+
+  it.each(FENCES)("対象の見出しがコードの囲み（%s）の中にしか無い・外側で重なるときは、--force でも変えない", (open, not, close) => {
+    const code = `${open}\n${not}\n${EXAMPLE}${close}\n`;
+    for (const text of [`# 前\n\n${code}\n後\n`, `${sectionText(["claude"])}\n${code}\n${sectionText(["claude"])}`]) {
+      const d = project();
+      writeFileSync(join(d, "AGENTS.md"), text);
+      expect(run(["skill", "claude", "--force"], d).text).toContain("保護  AGENTS.md");
+      expect(read(d, "AGENTS.md")).toBe(text);
+    }
+  });
+
   it("置けない先はエラーにして終了コード 2。ほかの先は置き、節に載せない", () => {
     const d = project();
     writeFileSync(join(d, ".claude"), "ファイルなのでフォルダを作れない");
@@ -129,6 +158,23 @@ describe("p3-flow skill", () => {
     },
   );
 
+  it.each([[["check"]], [["check", "a", "b", "c"]], [["check", "a", "b", "c", "d", "e"]]])("check の引数の過不足 %j は、使い方を出して終了コード 1", (argv) => {
+    const r = run(argv, project());
+    expect(r.code).toBe(1);
+    expect(r.text).toContain("check <集約ブランチ> <基準ブランチ> <要望ID> <データフォルダ>");
+  });
+
+  it("check は git で確かめられなければ終了コード 1", () => {
+    const r = run(["check", "stage/1.5.0", "main", "261222-j03n6", "."], project());
+    expect(r.code).toBe(1);
+    expect(r.text).toContain("確かめられません");
+  });
+
+  it("手順書に確認のプログラムの本文は無く、コマンドで呼ぶ", () => {
+    expect(source).toContain("pnpx @infodb/p3-flow check stage/1.5.0 main 261222-j03n6 .p3");
+    expect(source).not.toMatch(/input-type=module|execFileSync/);
+  });
+
   it("--help は使い方を出して終了コード 0", () => {
     const r = run(["--help"], project());
     expect(r.code).toBe(0);
@@ -145,13 +191,27 @@ describe("スキルの手順", () => {
     expect(skill).not.toMatch(/git push origin (main|master)\b|git branch -d|push origin --delete|p3-flow (merge|review)|p3flowTarget/);
   });
 
-  it("マイルストーンあり・なしの両方で、push の後に GitStats（--repo つき）と flow.request を記録し、欠けたら未完了にする", () => {
-    for (const s of ["git merge --no-ff -m", "git push -u origin req/", "--record --repo app --since 'HEAD^1'", "--record --repo app --since <分岐元>", "observer value add flow.request -", "1つでも欠けていれば未完了", "足りない記録だけを足す"]) expect(flat).toContain(s);
+  it("マイルストーンあり・なしの両方で、push の後に GitStats（--repo つき）を記録し、欠けたら未完了にする", () => {
+    for (const s of ["git merge --no-ff -m", "git push -u origin req/", "--record --repo app --since 'HEAD^1'", "--record --repo app --since <分岐元>", "GitStats が p3 に記録されている", "1つでも欠けていれば未完了", "足りない記録だけを足す"]) expect(flat).toContain(s);
   });
 
-  it("flow.request の例は JSON として読め、成否の欄が無い", () => {
-    const json = JSON.parse(/<<'JSON'\n([\s\S]*?)\n\s*JSON\n/.exec(skill)?.[1] ?? "");
-    expect(Object.keys(json)).toEqual(["repo", "milestone", "request", "baseBranch", "integrationBranch", "requestBranch", "branchPoint", "tasks", "mergeCommit", "push"]);
-    expect(Object.keys(json.push)).toEqual(["branch", "commit"]);
+  it("開発の過程（flow.request）は登録も記録もしない", () => {
+    expect(skill).not.toMatch(/flow\.request|開発の過程|observer (key|value) add/);
+  });
+
+  /** 見出しで始まる節の本文（次の見出しの前まで。空白はならす） */
+  const section = (/** @type {string} */ heading) => {
+    const rest = skill.slice(skill.indexOf(`\n${heading}`) + 1);
+    const next = rest.slice(1).search(/\n##+ /);
+    return (next < 0 ? rest : rest.slice(0, next + 1)).replace(/\s+/g, "");
+  };
+
+  it.each([
+    ["### 4. 検証する", ["まず原因を確かめる", "今の要望の変更が原因", "直して流し直す。全部通れば、止まらずに先へ進む", "何も直さず回し直すと通る失敗", "回し直して全部通っても先へ進まず、止まる", "集約ブランチへマージする前", "要望ブランチをpushする前"]],
+    ["### 5a.", ["失敗の扱いは4と同じ", "回し直して通ってもpushせず、止まる"]],
+    ["## 衝突したとき", ["解決したら検証を全部通す**（失敗の扱いは4と同じ）"]],
+    ["## 止まるとき", ["最後のタスクに理由を付ける", "失敗したテスト・原因を調べた内容・回し直しの結果"]],
+  ])("検証の失敗: %s に、続行と停止の条件がある", (heading, expected) => {
+    for (const s of expected) expect(section(heading)).toContain(s.replace(/\s+/g, ""));
   });
 });

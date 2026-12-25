@@ -3,6 +3,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type MiddlewareHandler } from "hono";
 import { existsSync } from "node:fs";
 import { relative } from "node:path";
+import { failed } from "@infodb/p3-tasks/server/api/failure.ts";
 import { apiRoutes } from "@infodb/p3-tasks/server/api/routes.ts";
 import { projectsRoutes } from "./api/projectsRoutes.ts";
 import { chatgptAccount } from "@infodb/p3-tasks/core/chatgpt.ts";
@@ -46,6 +47,7 @@ export interface RunningServer {
  */
 export function singleProjectApp(ctx: P3Context, products: readonly Product[] = ["tasks"]) {
   const app = new Hono();
+  app.onError(failed);
   app.get("/mode", (c) => c.json({ mode: "single", project: ctx.projectName ?? null, products }));
   app.route("/", apiRoutes(ctx));
   // 無い API は画面（index.html）に流さない
@@ -75,9 +77,13 @@ export function versionCheck(version: () => string = appVersion): MiddlewareHand
   };
 }
 
-/** ブラウザ用のローカルサーバ。ファイルを監視して画面へ流すビューア兼エディタ */
+/**
+ * ブラウザ用のローカルサーバ。ファイルを監視して画面へ流すビューア兼エディタ。待ち受けを始めてから返す。
+ * 待ち受けられなければ（ポートが使われているなど）、開いたプロジェクト・監視を閉じてから、元のエラー（code 付き）で失敗する
+ */
 export async function startServer(opts: ServeOptions): Promise<RunningServer> {
   const app = new Hono();
+  app.onError(failed);
   // 製品は常に全部（tasks・observer）を付ける（製品ごとの ON/OFF は無い）
   const products = PRODUCTS;
   let ctx: P3Context | undefined;
@@ -107,42 +113,63 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     app.get("*", serveStatic({ path: `${root}/index.html` }));
   }
 
-  const server: ServerType = serve({ fetch: app.fetch, port: opts.port, hostname: opts.host }, () => {
-    if (registry) {
-      const l = registry.list();
-      console.log("p3: プロジェクトを跨ぐ serve（--all-projects）");
-      console.log(`  projects ${l.projects.map((p) => p.name).join(", ") || "（登録なし。p3 init / p3 join で登録して、画面の一覧を読み直す）"}`);
-      if (l.configError) console.log(`  ⚠ ${l.configError}`);
-      for (const i of l.invalid) console.log(`  ⚠ 使えない登録 ${i.name}: ${i.reason}`);
-    } else if (ctx) {
-      console.log(`p3: ${ctx.ws.project.name}`);
-      console.log(`  data     ${opts.dataDir}`);
-      console.log(`  repos    ${ctx.ws.project.repos.map((r) => r.name).join(", ") || "（なし）"}`);
-      console.log(`  engines  ${ctx.preflight.availableEngines().join(", ")} (default: ${ctx.preflight.defaultEngine})`);
-    }
-    console.log(`  products ${products.join(", ")}`);
-    console.log(`  listen   http://${opts.host}:${opts.port}${opts.webDir ? "" : "  (api only)"}`);
-    if (opts.webDir && !existsSync(`${opts.webDir}/index.html`)) {
-      console.log(`  ⚠ 画面がビルドされていません（${opts.webDir}）。リポジトリのルートで \`pnpm build\` を実行してください`);
-    }
-  });
+  /** 実行中のものを取り消して終わるまで待ち（timeoutMs まで）、監視を外す。待ちきれなかった実行の数 */
+  const closeProjects = async (timeoutMs: number): Promise<number> => {
+    if (registry) return (await registry.close({ timeoutMs })).pending;
+    if (!ctx) return 0;
+    const c = ctx;
+    const settle = Promise.all([c.preflight.settle({ cancel: true }), c.releaseGenerator.settle({ cancel: true }), c.milestoneReview.settle({ cancel: true })]).then(() => false);
+    const timedOut = await Promise.race([settle, new Promise<boolean>((r) => setTimeout(() => r(true), timeoutMs).unref())]);
+    c.ws.close();
+    return timedOut ? c.preflight.running() + c.releaseGenerator.running() + c.milestoneReview.running() : 0;
+  };
+
+  let server: ServerType;
+  try {
+    server = await listen(app.fetch, opts.port, opts.host);
+  } catch (e) {
+    // 後始末の失敗で、待ち受けられなかった理由を隠さない
+    await closeProjects(10_000).catch((err: Error) => console.error(`p3: 開いたプロジェクトを閉じられません: ${err.message}`));
+    throw e;
+  }
+
+  if (registry) {
+    const l = registry.list();
+    console.log("p3: プロジェクトを跨ぐ serve（--all-projects）");
+    console.log(`  projects ${l.projects.map((p) => p.name).join(", ") || "（登録なし。p3 init / p3 join で登録して、画面の一覧を読み直す）"}`);
+    if (l.configError) console.log(`  ⚠ ${l.configError}`);
+    for (const i of l.invalid) console.log(`  ⚠ 使えない登録 ${i.name}: ${i.reason}`);
+  } else if (ctx) {
+    console.log(`p3: ${ctx.ws.project.name}`);
+    console.log(`  data     ${opts.dataDir}`);
+    console.log(`  repos    ${ctx.ws.project.repos.map((r) => r.name).join(", ") || "（なし）"}`);
+    console.log(`  engines  ${ctx.preflight.availableEngines().join(", ")} (default: ${ctx.preflight.defaultEngine})`);
+  }
+  console.log(`  products ${products.join(", ")}`);
+  console.log(`  listen   http://${opts.host}:${opts.port}${opts.webDir ? "" : "  (api only)"}`);
+  if (opts.webDir && !existsSync(`${opts.webDir}/index.html`)) {
+    console.log(`  ⚠ 画面がビルドされていません（${opts.webDir}）。リポジトリのルートで \`pnpm build\` を実行してください`);
+  }
 
   return {
     async close({ timeoutMs = 10_000 } = {}) {
       // 新しい接続を断り、開いている接続（SSE）を閉じる
       const closed = new Promise<void>((r) => server.close(() => r()));
       (server as { closeAllConnections?: () => void }).closeAllConnections?.();
-      let pending = 0;
-      if (registry) pending = (await registry.close({ timeoutMs })).pending;
-      else if (ctx) {
-        const c = ctx;
-        const settle = Promise.all([c.preflight.settle({ cancel: true }), c.releaseGenerator.settle({ cancel: true }), c.milestoneReview.settle({ cancel: true })]).then(() => false);
-        const timedOut = await Promise.race([settle, new Promise<boolean>((r) => setTimeout(() => r(true), timeoutMs).unref())]);
-        c.ws.close();
-        pending = timedOut ? c.preflight.running() + c.releaseGenerator.running() + c.milestoneReview.running() : 0;
-      }
+      const pending = await closeProjects(timeoutMs);
       await Promise.race([closed, new Promise<void>((r) => setTimeout(r, 1000).unref())]);
       return { pending };
     },
   };
+}
+
+/** 待ち受けを始める。始まれば server、始められなければ元のエラーで失敗する（起動のときだけの error の受け取りは残さない） */
+function listen(fetch: Hono["fetch"], port: number, hostname: string): Promise<ServerType> {
+  return new Promise((resolve, reject) => {
+    const server = serve({ fetch, port, hostname }, () => {
+      server.off("error", reject);
+      resolve(server);
+    });
+    server.once("error", reject);
+  });
 }

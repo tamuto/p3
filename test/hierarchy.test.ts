@@ -34,6 +34,25 @@ const rejectsWith = async (p: Promise<unknown>, code: string, reason?: string) =
 };
 
 describe("親子の保存と読み込み", () => {
+  it("要望を作る入力に p3 が管理する項目・以前の版の項目があっても、単独でも子でも保存しない。ほかの項目と親からの継承は変わらない", async () => {
+    const { ctx } = await setup();
+    const parent = await createRequest(ctx, { title: "親", due: "2026-12-01", milestone: "v1", tags: ["feature"] });
+    // 型の無い入力（API の本文など）を通す
+    const direct: object = { clarifyAnswers: [{ id: "Q1", answer: "はい" }], requirementProblems: ["直接"], requirementSources: ["直接"], premiseChanges: ["直接"], checkedAt: "2026-01-01" };
+    const solo = await createRequest(ctx, { ...direct, title: "単独", body: "本文", tags: ["infra"] });
+    const child = await createRequest(ctx, { ...direct, title: "子", body: "本文", parent: parent.id });
+    await ctx.ws.reloadAll();
+    for (const r of [solo, child]) {
+      const { data } = parseFrontmatter(readFileSync(ctx.ws.requests.path(r.id), "utf8"));
+      for (const key of Object.keys(direct)) {
+        expect(r, key).not.toHaveProperty(key);
+        expect(data, key).not.toHaveProperty(key);
+      }
+    }
+    expect(ctx.ws.requests.require(solo.id)).toMatchObject({ title: "単独", body: "本文\n", tags: ["infra"] });
+    expect(ctx.ws.requests.require(child.id)).toMatchObject({ title: "子", body: "本文\n", parent: parent.id, due: "2026-12-01", milestone: "v1", tags: ["feature"] });
+  });
+
   it("親の無い今までのファイルはそのまま読め、parent を書かない", async () => {
     const { ctx } = await setup();
     const r = await createRequest(ctx, { title: "単独" });
@@ -136,6 +155,30 @@ describe("親子の保存と読み込み", () => {
     // 循環の中へは付けない
     const c = await createRequest(ctx, { title: "C" });
     await rejectsWith(updateRequest(ctx, c.id, { parent: a.id }), "hierarchy_invalid", "cycle");
+  });
+
+  it("循環している要望の下の子も循環として出し、その下には作れず付け替えられない。周りの問題は1件ずつ出す", async () => {
+    const { ctx } = await setup();
+    const a = await createRequest(ctx, { title: "A" });
+    const b = await createRequest(ctx, { title: "B", parent: a.id });
+    const c = await createRequest(ctx, { title: "C", parent: a.id });
+    const other = await createRequest(ctx, { title: "別" });
+    editRequest(ctx.ws.requests.path(a.id), { parent: b.id });
+    await ctx.ws.reloadAll();
+    const h = await hierarchyOf(ctx.ws);
+    const pairs = (l: { request: string; code: string }[]) => l.map((i) => `${i.request} ${i.code}`).sort();
+    const all = [a, b, c].map((r) => `${r.id} parent_cycle`).sort();
+    expect(pairs(h.issues())).toEqual(all);
+    expect(pairs(h.issuesAround(a.id))).toEqual(all);
+    const count = ctx.ws.requests.list().length;
+    await rejectsWith(createRequest(ctx, { title: "D", parent: c.id }), "hierarchy_invalid", "cycle");
+    await rejectsWith(updateRequest(ctx, other.id, { parent: c.id }), "hierarchy_invalid", "cycle");
+    await ctx.ws.reloadAll();
+    expect(ctx.ws.requests.list()).toHaveLength(count);
+    expect([a, b, c, other].map((r) => ctx.ws.requests.require(r.id).parent)).toEqual([b.id, a.id, a.id, undefined]);
+    // 循環を直せば、下の子の問題も消える
+    await updateRequest(ctx, a.id, { parent: undefined });
+    expect((await hierarchyOf(ctx.ws)).issues()).toEqual([]);
   });
 
   it("読めない親・アーカイブした親は種類を分けて出す", () => {

@@ -4,18 +4,36 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { checkHtml, diagnoseRender, RENDER_IMAGE_DIR, RENDER_LIMITS, renderArgs, renderHtml, RENDER_IMAGE_FILES, renderImageTag } from "../packages/tasks/src/core/preflight/render.ts";
+import { DOCKER_LIMITS } from "../packages/tasks/src/core/preflight/docker.ts";
 import { tempDir } from "./helpers.ts";
+import { waitUntil } from "./waitUntil.ts";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-render-docker.mjs", import.meta.url));
 
-async function fakeDocker(mode = "ok") {
+async function fakeDocker(mode = "ok", delay = 0) {
   const dir = tempDir();
   const log = join(dir, "docker.log");
   const docker = join(dir, "docker");
-  writeFileSync(docker, `#!/bin/sh\nFAKE_DOCKER_MODE=${mode} FAKE_DOCKER_LOG=${log} exec "${process.execPath}" "${FAKE}" "$@"\n`);
+  const ready = join(dir, "ready");
+  writeFileSync(docker, `#!/bin/sh\nFAKE_DOCKER_READY=${ready} FAKE_DOCKER_DELAY=${delay} FAKE_DOCKER_MODE=${mode} FAKE_DOCKER_LOG=${log} exec "${process.execPath}" "${FAKE}" "$@"\n`);
   await chmod(docker, 0o755);
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]) : []);
-  return { docker, calls, work: tempDir() };
+  /** 描画を始め、偽の docker run が待機に入ってから取り消して、結果（失敗ならその例外）を返す */
+  const cancelled = async (html: string, work: string) => {
+    const ac = new AbortController();
+    let ended = false;
+    const p = renderHtml([{ id: "U1", html, width: 800 }], work, join(work, "ui"), { docker, signal: ac.signal })
+      .catch((e) => e)
+      .finally(() => (ended = true));
+    try {
+      await waitUntil("描画のコンテナの待機", () => existsSync(ready), { failed: () => (ended ? "描画が先に終わりました" : undefined) });
+    } finally {
+      ac.abort();
+      await p;
+    }
+    return p;
+  };
+  return { docker, calls, cancelled, work: tempDir() };
 }
 
 const PAGE = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><style>body{font-family:sans-serif} .logo{background:url(data:image/png;base64,iVBORw0KGgo=)}</style></head>
@@ -151,7 +169,7 @@ describe("描画のコンテナ", () => {
 
     const noimage = await fakeDocker("noimage");
     await renderHtml([{ id: "A", html: PAGE, width: 800 }], noimage.work, join(noimage.work, "ui"), { docker: noimage.docker });
-    expect(noimage.calls().map((c) => c[0])).toEqual(["version", "image", "build", "run"]);
+    expect(noimage.calls().map((c) => c[0])).toEqual(["version", "image", "build", "run", "rm"]);
   });
 
   it("マウントの失敗はパスの対応の直し方を添え、一時のフォルダを消す", async () => {
@@ -164,13 +182,9 @@ describe("描画のコンテナ", () => {
     expect(diagnoseRender("Unable to find image 'x'", [])).toContain("p3 render --update");
   });
 
-  it("取消ではコンテナを止めてから終わり、一時のフォルダを消す", async () => {
-    const { docker, calls, work } = await fakeDocker("sleep");
-    const ac = new AbortController();
-    const p = renderHtml([{ id: "U1", html: PAGE, width: 800 }], work, join(work, "ui"), { docker, signal: ac.signal }).catch((e) => e);
-    await new Promise((r) => setTimeout(r, 300));
-    ac.abort();
-    const err = await p;
+  it.each([0, 600])("取消ではコンテナを止めてから終わり、一時のフォルダを消す（待機に入るのが %d ミリ秒遅れても）", async (delay) => {
+    const { calls, cancelled, work } = await fakeDocker("sleep", delay);
+    const err = await cancelled(PAGE, work);
     expect(err.step).toBe("cancel");
     const name = calls().find((c) => c[0] === "run")![calls().find((c) => c[0] === "run")!.indexOf("--name") + 1];
     expect(calls()).toContainEqual(["kill", name]);
@@ -190,6 +204,65 @@ describe("描画のコンテナ", () => {
     } finally {
       Object.assign(limits, saved);
     }
+  });
+
+  it("起動を試みたコンテナを、終わり方によらず名前で消す。ラベルで見分けられる", async () => {
+    const one = [{ id: "U1", html: PAGE, width: 800 }];
+    for (const mode of ["ok", "fail", "noreport", "sleep"]) {
+      const { docker, calls, cancelled, work } = await fakeDocker(mode);
+      if (mode === "sleep") await cancelled(PAGE, work);
+      else await renderHtml(one, work, join(work, "ui"), { docker }).catch(() => undefined);
+      const run = calls().find((c) => c[0] === "run")!;
+      expect(run[run.indexOf("--label") + 1]).toBe("infodb.p3=render");
+      expect(calls().filter((c) => c[0] === "rm"), mode).toEqual([["rm", "-f", run[run.indexOf("--name") + 1]]]);
+    }
+    // 起動の前に止まったら、何も消さない
+    const { docker, calls, work } = await fakeDocker("buildfail");
+    await renderHtml(one, work, join(work, "ui"), { docker }).catch(() => undefined);
+    expect(calls().map((c) => c[0])).toEqual(["version", "image", "build"]);
+  });
+
+  it("止める指示が返らなくても期限が来たら消すほうへ進み、取消と時間切れを分けて返す", async () => {
+    const limits = RENDER_LIMITS as { baseTimeoutMs: number; perPageTimeoutMs: number };
+    const saved = [{ ...limits }, DOCKER_LIMITS.killMs] as const;
+    DOCKER_LIMITS.killMs = 200;
+    try {
+      for (const step of ["cancel", "timeout"]) {
+        const { docker, calls, cancelled, work } = await fakeDocker("sleep,killhang");
+        if (step === "timeout") Object.assign(limits, { baseTimeoutMs: 300, perPageTimeoutMs: 0 });
+        const err = step === "cancel" ? await cancelled(PAGE, work) : await renderHtml([{ id: "U1", html: PAGE, width: 800 }], work, join(work, "ui"), { docker }).catch((e) => e);
+        expect(err.step).toBe(step);
+        expect(calls().slice(-2).map((c) => c[0])).toEqual(["kill", "rm"]);
+        expect(readdirSync(work)).toEqual([]);
+      }
+    } finally {
+      Object.assign(limits, saved[0]);
+      DOCKER_LIMITS.killMs = saved[1];
+    }
+  });
+
+  it("消せなかったことは知らせるだけで、描画の結果もエラーも変えない。もう無い・消えるところなら知らせない", async () => {
+    const run = async (mode: string) => {
+      const { docker, work } = await fakeDocker(mode);
+      const told: string[] = [];
+      const r = await renderHtml([{ id: "U1", html: PAGE, width: 800 }], work, join(work, "ui"), { docker, onCleanup: (t) => told.push(t) }).catch((e) => e);
+      return { r, told };
+    };
+    const bad = await run("fail,rmfail");
+    expect(bad.r).toMatchObject({ step: "run", message: expect.stringContaining("マウントできません") });
+    expect(bad.told).toEqual([expect.stringMatching(/コンテナ p3-render-\w+ を消せませんでした.*device busy/)]);
+    const good = await run("ok,rmfail");
+    expect(good.r).toMatchObject([{ id: "U1", ok: true }]);
+    expect(good.told).toHaveLength(1);
+    for (const mode of ["ok", "ok,rmbusy", "fail"]) expect((await run(mode)).told, mode).toEqual([]);
+  });
+
+  it("イメージを作れない失敗は描画の失敗と分かり、原因を残してパスを伏せる", async () => {
+    const { docker, work } = await fakeDocker("buildfail");
+    const err = await renderHtml([{ id: "U1", html: PAGE, width: 800 }], work, join(work, "ui"), { docker }).catch((e) => e);
+    expect(err.step).toBe("image");
+    expect(err.message).toMatch(/^描画のイメージを作れません: .*no space left on device$/);
+    expect(err.message).not.toContain(RENDER_IMAGE_DIR.replace(/\/$/, ""));
   });
 
   it("結果を返さなければ失敗にする", async () => {

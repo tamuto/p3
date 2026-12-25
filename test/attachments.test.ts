@@ -2,7 +2,7 @@ import { readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { apiRoutes } from "../packages/tasks/src/server/api/routes.ts";
-import { ATTACHMENT_LIMITS, AttachmentError, inspectAttachment, safeFileName } from "../packages/tasks/src/core/store/attachments.ts";
+import { ATTACHMENT_LIMITS, AttachmentError, inspectAttachment, safeFileName, zipEntries } from "../packages/tasks/src/core/store/attachments.ts";
 import { makeRepo, newRequest, openTestProject, tempDir } from "./helpers.ts";
 import { jpeg, png } from "./imageFixture.ts";
 import { makeXlsx } from "./zipFixture.ts";
@@ -31,6 +31,40 @@ describe("添付の確かめ", () => {
       [png(5000, 10), "a.png", "上限"],
     ];
     for (const [data, name, want] of bad) expect(() => inspectAttachment(data, name), name).toThrow(want);
+  });
+
+  it("短い xlsx と、一覧の範囲を越える ZIP の項目は、読めないものとして断る。ちょうど終わる一覧は読める", () => {
+    const good = makeXlsx([{ name: "xl/media/最後.bin", data: "x" }]);
+    const eocd = good.length - 22;
+    const start = good.readUInt32LE(eocd + 16);
+    const last = good.lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    expect(eocd - start).toBe(good.readUInt32LE(eocd + 12));
+    expect(zipEntries(good)!.at(-1)).toEqual({ name: "xl/media/最後.bin", uncompressed: 1 });
+    expect(zipEntries(good)).toHaveLength(5);
+    expect(inspectAttachment(good, "a.xlsx")).toEqual({ format: "xlsx" });
+
+    for (const n of [0, 1, 2, 3]) {
+      expect(() => inspectAttachment(good.subarray(0, n), "a.xlsx"), `${n} バイト`).toThrow(AttachmentError);
+    }
+    const change = (edit: (b: Buffer) => void) => {
+      const b = Buffer.from(good);
+      edit(b);
+      return b;
+    };
+    const longer = (at: number, by: number) => change((b) => b.writeUInt16LE(b.readUInt16LE(last + at) + by, last + at));
+    const bad: Record<string, Buffer> = {
+      "固定部が収まらない（件数が1つ多い）": change((b) => b.writeUInt16LE(6, eocd + 10)),
+      "名前が1バイト越える": longer(28, 1),
+      "追加領域が1バイト越える": longer(30, 1),
+      "コメントが1バイト越える": longer(32, 1),
+      "コメントがファイルの終わりも越える": longer(32, 60_000),
+      "一覧の大きさだけが短い": change((b) => b.writeUInt32LE(eocd - start - 1, eocd + 12)),
+      "一覧が終端の記録に重なる": change((b) => b.writeUInt32LE(eocd - start + 1, eocd + 12)),
+    };
+    for (const [what, data] of Object.entries(bad)) {
+      expect(zipEntries(data), what).toBeUndefined();
+      expect(() => inspectAttachment(data, "a.xlsx"), what).toThrow(AttachmentError);
+    }
   });
 
   it("ダウンロードの名前からパスの区切り・制御文字を外す", () => {

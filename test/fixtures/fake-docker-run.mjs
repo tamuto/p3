@@ -6,7 +6,7 @@
 //   midrun    initialize には答え、次の要求で stderr に書いて終わる（途中で終わる）
 //   hang      何も答えない（P3 が止めるまで）
 //   flood     stderr を大量に書いて終わる（上限と省略の印）
-import { writeSync } from "node:fs";
+import { writeFileSync, writeSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const mode = process.argv[2];
@@ -63,5 +63,7 @@ switch (mode) {
   case "hang":
     process.stdin.resume();
     setInterval(() => {}, 1000);
+    // 待機に入った合図（FAKE_READY のファイル。FAKE_DELAY ミリ秒だけ遅らせられる）
+    setTimeout(() => process.env.FAKE_READY && writeFileSync(process.env.FAKE_READY, ""), Number(process.env.FAKE_DELAY ?? 0));
     break;
 }

@@ -1,14 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { main } from "../src/cli.mjs";
-import { entriesOf, p3Runner, record, RecordError, requestIdOf, shaOfNote } from "../src/record.mjs";
+import { entriesOf, p3Runner, record, RecordError, requestIdOf, shaOfNote, splitCommand } from "../src/record.mjs";
 
-/** このリポジトリの開発中の p3（記録のテストで、一時のデータのフォルダに書く） */
-const P3_BIN = fileURLToPath(new URL("../../../packages/p3/bin/p3.mjs", import.meta.url));
+/** このリポジトリの開発中の p3（テストの時計つき。記録のテストで、一時のデータのフォルダに書く） */
+const P3_BIN = fileURLToPath(new URL("../../../test/p3.mjs", import.meta.url));
 
 /** @type {string[]} */
 const dirs = [];
@@ -179,6 +179,40 @@ describe("--repo（リポジトリの区別）", () => {
   });
 });
 
+describe("項目キーの長さの上限（100 文字）", () => {
+  /** 拡張子だけ違うファイルを1つずつ持つリポジトリ */
+  const withExts = (/** @type {string[]} */ ...exts) => {
+    const r = repo();
+    for (const e of exts) writeFileSync(join(r.dir, `x.${e}`), "1\n");
+    execFileSync("git", ["add", "-A"], { cwd: r.dir });
+    execFileSync("git", ["commit", "-q", "-m", "exts"], { cwd: r.dir });
+    return r;
+  };
+
+  it("--repo ありは、100 文字なら記録し、101 文字が混ざれば1つも書かずに終了コード 1", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const type = "z".repeat(100 - "code.loc.app.".length);
+    const ok = fakeP3();
+    expect(await main(["--record", "--repo", "app"], { cwd: withExts(type).dir, p3: ok.fn })).toBe(0);
+    expect(ok.calls.some((c) => c[2] === "add" && c[3] === `code.loc.app.${type}` && c[3].length === 100)).toBe(true);
+    const ng = fakeP3();
+    expect(await main(["--record", "--repo", "app"], { cwd: withExts(`${type}z`).dir, p3: ng.fn })).toBe(1);
+    expect(ng.calls).toEqual([]);
+    expect(err.mock.calls.join("\n")).toMatch(/長すぎます（100 文字まで）/);
+  });
+
+  it("--repo なしは、100 文字までの拡張子をそのまま使い、超えるものは other に数える", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const p3 = fakeP3();
+    expect(await main(["--record"], { cwd: withExts("y".repeat(91), "z".repeat(92)).dir, p3: p3.fn })).toBe(0);
+    const keys = p3.calls.filter((c) => c[1] === "key").map((c) => c[3]);
+    expect(keys).toContain(`code.loc.${"y".repeat(91)}`);
+    expect(keys).toContain("code.loc.other");
+    expect(Math.max(...keys.map((k) => k.length))).toBe(100);
+  });
+});
+
 describe("無くなった種別の 0", () => {
   const head = "a".repeat(40);
   const old = "b".repeat(40);
@@ -238,6 +272,29 @@ describe("p3 の呼び出し", () => {
     writeFileSync(echo, "console.log(JSON.stringify(process.argv.slice(2)))");
     const run = p3Runner(`node ${echo} -s p3`, d);
     expect(run(["observer", "value", "add", "k", "1", "--note", "a b; $(x)"])).toEqual(["-s", "p3", "observer", "value", "add", "k", "1", "--note", "a b; $(x)", "--json"]);
+  });
+
+  it("引用符で囲んだ中の空白は残し、シェルの特殊文字は展開しない。閉じていなければ理由を出して断る", () => {
+    expect(splitCommand(`  "/a b/node"  '/c d/p3.mjs' --project "x y"z '' `)).toEqual(["/a b/node", "/c d/p3.mjs", "--project", "x yz", ""]);
+    expect(splitCommand(`p3 "it's" '$HOME;$(id)' $HOME a\\b *`)).toEqual(["p3", "it's", "$HOME;$(id)", "$HOME", "a\\b", "*"]);
+    expect(() => splitCommand(`node "/a b`)).toThrow(/引用符 " が閉じていません/);
+  });
+
+  it("空白を含むパスの p3 を、--p3 の引用符で呼べる。閉じていない引用符は p3 を起動せずに終了コード 1", async () => {
+    const r = repo();
+    const d = tmp("gitstats p3 ");
+    const bin = join(d, "my p3.mjs");
+    const seen = join(d, "seen");
+    writeFileSync(bin, `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(seen)}, JSON.stringify(process.argv.slice(2)) + "\\n");\nconsole.log(JSON.stringify({ keys: [], unreadable: [], values: [] }));\n`);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await main(["--record", "--p3", `node "${bin}`], { cwd: r.dir })).toBe(1);
+    expect(err.mock.calls.join("\n")).toContain("閉じていません");
+    expect(existsSync(seen)).toBe(false);
+    expect(await main(["--record", "--p3", `node "${bin}" --project '$HOME x'`], { cwd: r.dir })).toBe(0);
+    const calls = readFileSync(seen, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(calls[0]).toEqual(["--project", "$HOME x", "observer", "list", "--json"]);
+    expect(calls.every((c) => c[1] === "$HOME x" && c.at(-1) === "--json")).toBe(true);
   });
 
   it("失敗したら、コマンドと元の標準出力・標準エラーを出して止める（終了コード 2）", async () => {

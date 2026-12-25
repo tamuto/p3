@@ -18,9 +18,19 @@ const Ctx = createContext<RequestData | undefined>(undefined);
 
 /**
  * 要望ごとに作り直す（呼ぶ側で key に要望 ID を渡す）。取り直しに失敗しても、消えても、表示中の画面は外さない
- * （入力中のメモ・下書きを失わない。lib/requestLoad.ts）。
+ * （入力中のメモ・下書きを失わない。lib/requestLoad.ts）。frame: 最初に読めるまでの表示（読み込み中・失敗・見つからない）を入れる枠
  */
-export function RequestDataProvider({ requestId, children, fallback }: { requestId: string; children: ReactNode; fallback: ReactNode }) {
+export function RequestDataProvider({
+  requestId,
+  children,
+  fallback,
+  frame = (content) => content,
+}: {
+  requestId: string;
+  children: ReactNode;
+  fallback: ReactNode;
+  frame?: (content: ReactNode) => ReactNode;
+}) {
   const { tick } = useAppData();
   const [state, setState] = useState<LoadState<RequestDetail>>(initialLoad);
   const latest = useRef(latestOnly());
@@ -43,17 +53,19 @@ export function RequestDataProvider({ requestId, children, fallback }: { request
 
   const { data, gone, error } = state;
   if (data === undefined)
-    return error ? (
-      <div className="space-y-2 p-8">
-        <Alert live="off">読み込めませんでした: {error}</Alert>
-        <Button variant="link" onClick={() => void reload()}>
-          もう一度読み込む
-        </Button>
-      </div>
-    ) : (
-      <div className="p-8 text-fg-4">Loading…</div>
+    return frame(
+      error ? (
+        <div className="space-y-2 p-8">
+          <Alert live="off">読み込めませんでした: {error}</Alert>
+          <Button variant="link" onClick={() => void reload()}>
+            もう一度読み込む
+          </Button>
+        </div>
+      ) : (
+        <div className="p-8 text-fg-4">Loading…</div>
+      ),
     );
-  if (data === null) return <>{fallback}</>;
+  if (data === null) return frame(fallback);
   return <Ctx.Provider value={{ ...data, reload: reloadNow, gone, loadError: error }}>{children}</Ctx.Provider>;
 }
 

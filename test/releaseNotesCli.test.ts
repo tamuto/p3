@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { gitInit, tempDir } from "./helpers.ts";
 
 /** p3 release-notes を別プロセスで動かす（個人設定はテストごとに分け、このマシンの P3_* は効かせない） */
-const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
 let CONFIG_HOME = "";
 beforeEach(() => {
   CONFIG_HOME = tempDir("p3-config-");
@@ -130,6 +130,38 @@ describe("p3 release-notes", () => {
     expect(none.code).toBe(0);
     expect(none.out).toContain("完了済にする要望はありません");
   });
+
+  it("要望の一括完了の案内は、そのまま実行できる（内部の ID ではなく版を出す）", () => {
+    // 案内の行からコマンドを取り出し、引数を組み直さずにシェルで動かす
+    const command = (text: string) => text.split("\n").find((l) => l.includes("実行: p3 release-notes"))?.replace(/^\s*実行: /, "");
+    const sh = (cwd: string, line: string) => spawnSync("sh", ["-c", `p3() { "${process.execPath}" "${BIN}" "$@"; }; ${line}`], { cwd, encoding: "utf8", env: env() });
+    const { root, a, b } = setup();
+    const id = p3(root, ["milestone", "show", "v1", "--json"]).json().id as string;
+    expect(id).not.toBe("v1");
+    const show = () => p3(root, ["release-notes", "show", "v1"]).out;
+    // 一括完了できない（b が途中）: コマンドを出さない
+    expect(show()).toContain("一括完了: できません");
+    expect(command(show())).toBeUndefined();
+    const blocked = p3(root, ["release-notes", "complete-requests", "v1", "--based-on", "x"]);
+    expect(blocked.code).not.toBe(0);
+    expect(command(blocked.err)).toBeUndefined();
+
+    expect(p3(root, ["request", "set", b, "status=rejected"]).code).toBe(0);
+    const old = command(show())!;
+    expect(old).not.toContain(id);
+    // 見た後で材料が変わった: 古い照合値は断り、今の版と新しい照合値の案内を出す
+    expect(p3(root, ["request", "set", a, "title=検索と一覧"]).code).toBe(0);
+    const stale = sh(root, old);
+    expect(stale.status, stale.stderr).toBe(3);
+    const again = command(stale.stderr)!;
+    expect(again).not.toBe(old);
+    const ok = sh(root, again);
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(p3(root, ["request", "show", a, "--json"]).json().item.status).toBe("done");
+    // 対象がない: コマンドを出さない
+    expect(show()).toContain("完了済にする要望はありません");
+    expect(command(show())).toBeUndefined();
+  }, 60_000);
 
   it("候補・材料が無いマイルストーンは生成を断り、手で書いて保存できる。未知の ID は 2、使えない ID は 1", () => {
     const { root } = setup();

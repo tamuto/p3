@@ -5,39 +5,15 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { chatgptAccount } from "../packages/tasks/src/core/chatgpt.ts";
 import { CodexWorkspaceEngine, type HostMount } from "../packages/tasks/src/core/preflight/codexEngine.ts";
-import type { HostPathProbe, InspectedContainer } from "../packages/tasks/src/core/preflight/hostPaths.ts";
+import type { HostPathProbe } from "../packages/tasks/src/core/preflight/hostPaths.ts";
 import { RenderError, renderHtml } from "../packages/tasks/src/core/preflight/render.ts";
 import type { ResolvedRef } from "../packages/tasks/src/core/repoRefs.ts";
+import { devcontainer, ID } from "./devcontainerProbe.ts";
 import { makeRepo, newRequest, openTestProject, tempDir } from "./helpers.ts";
 
-const ID = "c".repeat(64);
 const FAKE_RUN = fileURLToPath(new URL("./fixtures/fake-docker-run.mjs", import.meta.url));
 const FAKE_RENDER = fileURLToPath(new URL("./fixtures/fake-render-docker.mjs", import.meta.url));
-const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
-
-const line = (n: number, root: string, at: string, type = "ext4") => `${n} 1 8:48 ${root} ${at} rw - ${type} /dev/sdd rw`;
-
-/**
- * DevContainer の中（ホスト名 dev。コンテナの名前とは別）として振る舞う probe。binds はこのマシンのパス → ホストのパス、
- * volumes はこのマシンのパス（volume）
- */
-function devcontainer(binds: Record<string, string>, volumes: string[] = []): HostPathProbe {
-  const entries = [...Object.entries(binds).map(([d, s]) => ({ Type: "bind", Source: s, Destination: d })), ...volumes.map((d) => ({ Type: "volume", Source: `/var/lib/docker/volumes/x/_data`, Destination: d }))];
-  const mountinfo = [
-    line(1, "/", "/", "overlay"),
-    ...entries.map((m, i) => line(i + 2, m.Source, m.Destination)),
-    line(90, `/var/lib/docker/containers/${ID}/hostname`, "/etc/hostname"),
-  ].join("\n");
-  const inspected: InspectedContainer = { Id: ID, Config: { Hostname: "dev" }, Mounts: entries };
-  return {
-    mountinfo: () => mountinfo,
-    cgroup: () => null,
-    dockerenv: () => true,
-    hostname: () => "dev",
-    realpath: (p) => p,
-    inspect: async (id) => (id === ID ? inspected : null),
-  };
-}
+const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
 
 /** 偽の app-server（すぐ終わる）。command に渡ったマウントを記録する */
 function engine(probe: HostPathProbe, pathMap: [string, string][] = []) {

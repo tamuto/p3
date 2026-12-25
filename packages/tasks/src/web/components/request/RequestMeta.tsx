@@ -78,7 +78,8 @@ export function RequestMeta({ ctx, data, drafts }: { ctx: AppCtx; data: RequestD
             value={titleD.value}
             onChange={(e) => setTitleD((d) => editDraft(d, e.target.value))}
             onBlur={() => void commitTitle()}
-            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            // 日本語の変換を確定する Enter では保存しない（入力を続ける）
+            onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && e.currentTarget.blur()}
           />
         </Field>
         <ExternalChange label="タイトル" draft={titleD} onDiscard={() => (setTitleD((d) => discardDraft(d)), setError(null))} />

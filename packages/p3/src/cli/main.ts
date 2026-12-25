@@ -39,6 +39,22 @@ import { PRODUCTS_OPTION_REMOVED } from "@infodb/p3-app/core/products.ts";
 /** 画面のビルド（この入口のパッケージの dist/web。src/cli・lib/cli のどちらからも2つ上） */
 const WEB_DIR = fileURLToPath(new URL("../../dist/web", import.meta.url));
 
+/** serve を起こす。待ち受けられない理由のうち、直し方が決まっているものは、次にすることを添える */
+async function start(opts: Parameters<typeof startServer>[0]): Promise<RunningServer> {
+  try {
+    return await startServer(opts);
+  } catch (e) {
+    const { code, syscall } = e as NodeJS.ErrnoException;
+    if (syscall === "listen" && code === "EADDRINUSE") {
+      throw new Error(`ポート ${opts.port} は使われているので、serve を起動できません（EADDRINUSE）。開いたままの p3 serve があればそれを使うか、p3 serve --port <別の番号> で起動してください`, { cause: e });
+    }
+    if (syscall === "listen" && code === "EACCES") {
+      throw new Error(`ポート ${opts.port} で待ち受ける権限が無いので、serve を起動できません（EACCES）。p3 serve --port <1024 以上の別の番号> で起動してください`, { cause: e });
+    }
+    throw e;
+  }
+}
+
 /**
  * SIGTERM（docker stop）・SIGINT（Ctrl-C）で止める。新しい要求を断り、実行中の Preflight・生成を取り消して終わるまで待ってから終わる。
  * 2回目の信号ではすぐ終わる
@@ -107,7 +123,7 @@ async function main(argv: string[]): Promise<number> {
     });
     const settings = resolveMachineSettings(user, process.env, { port: o.port, host: o.host });
     const source = machineSettingsSource({ cli: { port: o.port, host: o.host } });
-    return serveUntilSignal(await startServer({ allProjects: true, port: settings.serve.port, host: settings.serve.host, webDir: WEB_DIR, settings: source }));
+    return serveUntilSignal(await start({ allProjects: true, port: settings.serve.port, host: settings.serve.host, webDir: WEB_DIR, settings: source }));
   }
 
   // AI 向けの作業の手順。この CLI に同梱した原本を返すだけで、プロジェクトは決めない（未登録・壊れた定義でも読める）
@@ -235,7 +251,7 @@ async function main(argv: string[]): Promise<number> {
     // 待ち受け（host / port）は起動のときに決める。Codex と Preflight の設定は Preflight を始めるたびに個人設定から読み直す
     const source = machineSettingsSource({ cli: { port: o.port, host: o.host } });
     return serveUntilSignal(
-      await startServer({ dataDir: target.dataDir, repos: target.repos, projectName: target.name, port: settings.serve.port, host: settings.serve.host, webDir: WEB_DIR, settings: source }),
+      await start({ dataDir: target.dataDir, repos: target.repos, projectName: target.name, port: settings.serve.port, host: settings.serve.host, webDir: WEB_DIR, settings: source }),
     );
   }
 

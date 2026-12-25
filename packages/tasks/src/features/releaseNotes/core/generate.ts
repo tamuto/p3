@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
@@ -15,7 +14,8 @@ import type {
 } from "../../../shared/types.ts";
 import type { Summarizer } from "../../../core/preflight/engine.ts";
 import { classifyAiFailure, pickReviewer, ReviewRunner, startedNow } from "../../../core/reviewRuns.ts";
-import { LOCAL_INSTRUCTIONS_FILE, LocalResultError, linkProblems, localInstructionsDoc, localNext, localWriteScope, waitingMessage, type LocalPrepared, type LocalWaits } from "../../../core/localRun.ts";
+import { claimRunId } from "../../../core/runIds.ts";
+import { LOCAL_INSTRUCTIONS_FILE, LocalResultError, linkProblems, localInstructionsDoc, localNext, localWriteScope, waitingMessage, type LocalPrepared, type LocalWaiting, type LocalWaits } from "../../../core/localRun.ts";
 import type { Workspace } from "../../../core/store/workspace.ts";
 import { milestoneName } from "../../../core/milestones.ts";
 import { extractMaterial } from "./material.ts";
@@ -81,16 +81,28 @@ export class ReleaseGenerator {
   /** 手元のエージェントの run の待ち・取り込み・取消（reviewRuns.ts。Codex・Mock の生成はこれまでどおりメモリの上） */
   private runner: ReviewRunner<ReleaseLocalRun, ReleaseLocalResult, { run: ReleaseLocalRun }>;
 
+  /** 同じマイルストーンの開始（start・prepare）を1つだけ進める */
+  private reserving<T>(mid: string, work: () => Promise<T>): Promise<T> {
+    return this.runner.reserving(mid, work, () => new GenerationRejected("running", `${this.name(mid)} の要約を始めているところです`));
+  }
+
   /** 生成を始める（終わるのは wait で待つ）。材料はここで固定する */
   async start(material: ReleaseMaterial, actor?: string, engine?: SummaryEngine): Promise<ReleaseGeneration> {
+    return this.reserving(material.milestone.id, () => this.startReserved(material, actor, engine));
+  }
+
+  private async startReserved(material: ReleaseMaterial, actor?: string, engine?: SummaryEngine): Promise<ReleaseGeneration> {
     const mid = material.milestone.id;
     const busy = await this.busy(mid);
     if (busy) throw new GenerationRejected("running", busy);
     const input = summaryInput(material);
     const { name, reviewer: summarizer } = await pickReviewer(this.summarizers, engine, this.opts.engine);
     if (!summarizer) throw new GenerationRejected("unavailable", `要約を頼む先（${name}）がありません`);
+    // このプロセスのほかの生成・手元の run と同じ番号は使わない（ジョブ・取消・待機は番号がキー）
+    let jobId = this.ws.releaseGenerations.newRunId();
+    while (!claimRunId(jobId)) jobId = this.ws.releaseGenerations.newRunId();
     const job: ReleaseGeneration = {
-      id: `RG-${new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15)}-${randomBytes(2).toString("hex")}`,
+      id: jobId,
       milestone: mid,
       engine: name,
       status: "running",
@@ -149,15 +161,15 @@ export class ReleaseGenerator {
   /** 実行中の生成（このプロセス）か、手元のエージェントの結果を待っている run があれば、その案内 */
   private async busy(mid: string): Promise<string | undefined> {
     if ([...this.jobs.values()].some((j) => j.milestone === mid && j.status === "running")) return `${this.name(mid)} の要約は生成中です（終わるのを待つか取り消してください）`;
-    return this.waits?.find(mid);
+    return (await this.waits?.find(mid))?.message;
   }
 
   /** 手元のエージェントの結果を待っている要約の run（LocalWaits に足す。レビューも見る） */
-  private async waitingLocal(mid: string): Promise<string | undefined> {
+  private async waitingLocal(mid: string): Promise<LocalWaiting | undefined> {
     if (!(await this.ws.releaseGenerations.hasHistory(mid).catch(() => false))) return undefined;
     for (const id of await this.ws.releaseGenerations.runIds(mid)) {
       const r = await this.ws.releaseGenerations.readRun(mid, id).catch(() => undefined);
-      if (r?.status === "running") return waitingMessage(`${this.name(mid)} の要約`, `p3 release-notes generate ${this.name(mid)}`, r.id);
+      if (r?.status === "running") return { run: r.id, message: waitingMessage(`${this.name(mid)} の要約`, `p3 release-notes generate ${this.name(mid)}`, r.id) };
     }
     return undefined;
   }
@@ -167,27 +179,39 @@ export class ReleaseGenerator {
    * だけを input.json に固定し、待つ run と指示のファイルを作る。材料が無い・上限を超えるときは run を作らずに断る
    */
   async prepare(material: ReleaseMaterial, actor?: string): Promise<LocalPrepared<ReleaseLocalRun>> {
+    return this.reserving(material.milestone.id, () => this.prepareReserved(material, actor));
+  }
+
+  private async prepareReserved(material: ReleaseMaterial, actor?: string): Promise<LocalPrepared<ReleaseLocalRun>> {
     const mid = material.milestone.id;
     const fixed = summaryMaterialOf(material);
     summaryInput(fixed);
     const busy = await this.busy(mid);
     if (busy) throw new GenerationRejected("running", busy);
     const store = this.ws.releaseGenerations;
-    const run: ReleaseLocalRun = { id: store.newRunId(), milestone: mid, engine: "local", status: "running", startedAt: startedNow(), ...(actor ? { startedBy: actor } : {}), materialHash: material.hash, log: [] };
-    const runDir = store.runDir(mid, run.id);
-    const resultFile = join(runDir, LOCAL_SUMMARY_RESULT);
-    const instructions = join(runDir, LOCAL_INSTRUCTIONS_FILE);
-    const next = localNext(`p3 release-notes generate ${this.name(mid)}`, run.id);
-    const p = summaryInput(fixed, resultFile);
-    run.log.push({ at: new Date().toISOString(), kind: "info", text: `手元のエージェントの結果を待っています（指示: ${LOCAL_INSTRUCTIONS_FILE}。取り込みは ${next.complete}）` });
+    const draft: Omit<ReleaseLocalRun, "id" | "log"> = { milestone: mid, engine: "local", status: "running", startedAt: startedNow(), ...(actor ? { startedBy: actor } : {}), materialHash: material.hash };
+    const nextOf = (id: string) => localNext(`p3 release-notes generate ${this.name(mid)}`, id);
+    let prepared!: { run: ReleaseLocalRun; runDir: string; resultFile: string; instructions: string };
     await this.runner.begin(
       mid,
       async () => {
-        await store.create(fixed, run);
+        // 指示に書く結果のパスと取り込みのコマンドは、番号が決まってから組み立てる
+        const run = await store.createNew(fixed, (id) => ({
+          id,
+          ...draft,
+          log: [{ at: new Date().toISOString(), kind: "info", text: `手元のエージェントの結果を待っています（指示: ${LOCAL_INSTRUCTIONS_FILE}。取り込みは ${nextOf(id).complete}）` }],
+        }));
+        const runDir = store.runDir(mid, run.id);
+        const resultFile = join(runDir, LOCAL_SUMMARY_RESULT);
+        const instructions = join(runDir, LOCAL_INSTRUCTIONS_FILE);
+        const p = summaryInput(fixed, resultFile);
         await writeFileAtomic(instructions, localInstructionsDoc(`P3 のリリースノートの要約の指示（${this.name(mid)}）`, `${p.instructions}\n${localWriteScope(runDir, [LOCAL_SUMMARY_RESULT], "run.json・input.json")}`, p.prompt));
+        prepared = { run, runDir, resultFile, instructions };
       },
       ({ run: r }) => new GenerationRejected("running", waitingMessage(`${this.name(mid)} の要約`, `p3 release-notes generate ${this.name(mid)}`, r.id)),
     );
+    const { run, runDir, resultFile, instructions } = prepared;
+    const next = nextOf(run.id);
     this.emitLocal(run);
     return { run, runDir, instructions, outputs: [resultFile], next };
   }

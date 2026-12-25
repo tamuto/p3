@@ -103,8 +103,9 @@ describe("パッケージの境界", () => {
       expect(PKGS.filter((p) => p !== pkg && declaredRange(pkg, p)).sort(), pkg).toEqual(reads.sort());
       for (const p of reads as Pkg[]) expect(declaredRange(pkg, p)).toBe("workspace:*");
     }
-    // 配布するのは入口だけ。ほかは同梱する（公開しない）。入口の実行時の依存に workspace のパッケージを書かない
-    expect(PKGS.map((p) => manifest(p).private)).toEqual([undefined, true, true, true, true]);
+    // どれも、このフォルダのままでは公開できない（配布するのは入口を組み立てた dist/package だけで、そこでは private を外す。pack.test.ts）。
+    // 入口の実行時の依存に workspace のパッケージを書かない
+    expect(PKGS.map((p) => manifest(p).private)).toEqual(PKGS.map(() => true));
     expect(Object.keys(manifest("p3").dependencies ?? {}).filter((d) => d.startsWith("@infodb/p3"))).toEqual([]);
   });
 

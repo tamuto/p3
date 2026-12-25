@@ -1,8 +1,8 @@
 import { randomInt } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
-import { hostname } from "node:os";
 import { join } from "node:path";
 import { DATA_FORMAT, PROJECT_FILE, protectDataDir, readDataFormat } from "@infodb/p3-shared/node/dataFormat.ts";
+import { withFileLock } from "@infodb/p3-shared/node/fileLock.ts";
 import { dataFs, createExclusive, nowIso, publishExclusive, writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
 import { byNewest, cardOf, checkKeyInput, checkValueInput, keyProblem, SYSTEM_KEYS, SYSTEM_PREFIX, systemKey, valueIdProblem, type KeySummary, type MetricKey, type MetricValue, type Problem, type SystemKey } from "../shared/metric.ts";
 import type { MilestoneNames } from "../shared/status.ts";
@@ -21,9 +21,6 @@ import type { MilestoneNames } from "../shared/status.ts";
  */
 const FORMAT = 1;
 const ENTRY_FORMAT = 1;
-/** 移しのロックを待つ長さと、ほかのプロセスのロックを残ったものとみなすまでの長さ */
-const LOCK_WAIT_MS = 10_000;
-const LOCK_STALE_MS = 60_000;
 const BASE32 = "0123456789abcdefghjkmnpqrstvwxyz";
 
 export type MetricErrorCode = "invalid" | "not_found" | "conflict" | "in_use" | "forbidden" | "unreadable";
@@ -75,7 +72,6 @@ export function newValueId(now = new Date()): string {
   return `V${now.toISOString().replace(/\D/g, "")}-${rand}`;
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class MetricStore {
   readonly dir: string;
@@ -238,23 +234,9 @@ export class MetricStore {
     });
   }
 
-  /** 項目ごとのロック（作れなければ待つ。持ち主のプロセスが無い・古すぎるロックは残ったものとして外す） */
-  private async withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const path = this.lockPath(key);
-    const deadline = Date.now() + LOCK_WAIT_MS;
-    while (!(await createExclusive(path, json({ pid: process.pid, host: hostname(), at: nowIso() })))) {
-      if (await staleLock(path)) {
-        await dataFs.unlink(path).catch(() => {});
-        continue;
-      }
-      if (Date.now() > deadline) throw new MetricError("conflict", `項目キー ${key} の値をほかのプロセスが移しています。少し待ってからやり直してください`);
-      await sleep(20 + randomInt(30));
-    }
-    try {
-      return await fn();
-    } finally {
-      await dataFs.unlink(path).catch(() => {});
-    }
+  /** 項目ごとのロック */
+  private withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    return withFileLock(this.lockPath(key), fn, () => new MetricError("conflict", `項目キー ${key} の値をほかのプロセスが移しています。少し待ってからやり直してください`));
   }
 
   private checkUserKey(key: string, what: string) {
@@ -362,29 +344,6 @@ function valueProblem(v: unknown): string | undefined {
 }
 
 const exists = (path: string) => stat(path).then(() => true, () => false);
-
-/** ロックが残ったものか（中身が読めない・古すぎる・同じホストで持ち主のプロセスが無い） */
-async function staleLock(path: string): Promise<boolean> {
-  const text = await readFile(path, "utf8").catch(() => undefined);
-  if (text === undefined) return false; // 外れた。もう一度作る
-  try {
-    const l = JSON.parse(text) as { pid?: number; host?: string; at?: string };
-    const at = Date.parse(l.at ?? "");
-    if (Number.isNaN(at) || Date.now() - at > LOCK_STALE_MS) return true;
-    if (l.host === hostname() && typeof l.pid === "number" && l.pid !== process.pid) {
-      try {
-        process.kill(l.pid, 0);
-      } catch (e) {
-        return (e as NodeJS.ErrnoException).code === "ESRCH";
-      }
-    }
-    return false;
-  } catch {
-    // 書きかけ（作った直後）は少し待つ。古くなれば上の時刻で外す
-    const st = await stat(path).catch(() => undefined);
-    return !!st && Date.now() - st.mtimeMs > LOCK_STALE_MS;
-  }
-}
 
 const json = (v: unknown) => `${JSON.stringify(v, null, 2)}\n`;
 

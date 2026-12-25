@@ -232,10 +232,12 @@ export class CodexWorkspaceEngine implements PreflightEngine {
     let status: EngineStatus;
     try {
       if (auth.mode === "none") throw new Error(auth.reason);
+      // 選ばれた認証だけを確かめる（ChatGPT で動かすなら、旧来の設定は使わないので見ない）
+      const legacy = auth.mode === "legacy" ? legacyAuth(cfg) : undefined;
       await run("docker", ["version", "--format", "{{.Server.Version}}"], { timeout: 5000 });
-      if (cfg.authVolume) {
-        await run("docker", ["volume", "inspect", cfg.authVolume], { timeout: 5000 }).catch(() => {
-          throw new Error(`認証情報のボリューム ${cfg.authVolume} がありません`);
+      if (legacy?.authVolume) {
+        await run("docker", ["volume", "inspect", legacy.authVolume], { timeout: 5000 }).catch(() => {
+          throw new Error(`認証情報のボリューム ${legacy.authVolume} がありません`);
         });
       }
       const image = await run("docker", ["image", "inspect", "--format", "{{.Created}}", DEFAULT_IMAGE], { timeout: 5000 })
@@ -244,7 +246,7 @@ export class CodexWorkspaceEngine implements PreflightEngine {
       const by =
         auth.mode === "chatgpt"
           ? `ChatGPT プラン（${auth.email ?? "サインイン済み"}）`
-          : `旧来の認証 ${cfg.authVolume ? `ボリューム ${cfg.authVolume}` : cfg.authFile}`;
+          : `旧来の認証 ${legacy?.authVolume ? `ボリューム ${legacy.authVolume}` : legacy?.authFile}`;
       status = {
         name: "codex",
         ok: true,
@@ -288,21 +290,12 @@ export class CodexWorkspaceEngine implements PreflightEngine {
       await this.prepareImage(cfg, log, signal);
       const command =
         cfg.command?.({ repos, data: null, auth: auth.mode }) ??
-        withMounts(dockerCommand(PLACEHOLDER, auth.mode === "chatgpt" ? { accessTokenEnv: ACCESS_TOKEN_ENV } : { authVolume: cfg.authVolume, authFile: cfg.authFile }), repos, null);
+        withMounts(dockerCommand(PLACEHOLDER, auth.mode === "chatgpt" ? { accessTokenEnv: ACCESS_TOKEN_ENV } : legacyAuth(cfg)), repos, null);
       return this.launched("ask", cfg, command, mappings, log, signal, (launch, onError) =>
-        this.session(cfg, launch, env, log, onError, async (session) => {
-          await checkUsage(session, auth, log);
-          await session.startThread(input.instructions);
-          log({ kind: "info", text: `スレッドを立てました (model: ${session.model})` });
-          try {
-            const result = await turnWithGrace(session, input.prompt, signal, log);
-            if (result.status === "interrupted" || signal.aborted) throw new Error("中止しました");
-            if (result.status !== "completed") throw new Error(`Codex が終わりませんでした（${result.status}）`);
-            log({ kind: "info", text: `完了 (${result.seconds}s, ${result.commands.length} commands)` });
-            return { message: result.message ?? "", seconds: result.seconds, usage: result.usage ?? undefined, model: session.model ?? undefined };
-          } catch (e) {
-            throw limitError(e, auth);
-          }
+        this.session(cfg, launch, env, log, signal, onError, async (session, turnStarts) => {
+          const result = await converse(session, input, { auth, log, signal, turnStarts, stop: launch.stop });
+          log({ kind: "info", text: `完了 (${result.seconds}s, ${result.commands.length} commands)` });
+          return { message: result.message ?? "", seconds: result.seconds, usage: result.usage ?? undefined, model: session.model ?? undefined };
         }),
       );
     });
@@ -325,6 +318,7 @@ export class CodexWorkspaceEngine implements PreflightEngine {
     }
     const auth = await this.auth(cfg);
     if (auth.mode === "none") throw new CodexUnavailableError(auth.reason);
+    if (auth.mode === "legacy") legacyAuth(cfg);
     // ChatGPT プラン: 1ターン（最長 30 分）より長く使えるトークンにしてから始める（実行の途中では更新しない）
     let env: Record<string, string> | undefined;
     if (auth.mode === "chatgpt") {
@@ -370,8 +364,9 @@ export class CodexWorkspaceEngine implements PreflightEngine {
     mappings: PathMapping[],
     log: Log,
     signal: AbortSignal,
-    work: (command: string[], onError: (e: unknown, phase: "start" | "run") => Promise<unknown>) => Promise<T>,
+    work: (launch: { command: string[]; stop: () => Promise<void> }, onError: (e: unknown, phase: "start" | "run") => Promise<unknown>) => Promise<T>,
   ): Promise<T> {
+    notAborted(signal);
     // docker run なら名前とラベルを付けて起こし、終わったら（正常・失敗・中止・時間切れのどれでも）そのコンテナだけを消す
     const docker = command[1] === "run" ? command[0] : undefined;
     const name = docker ? containerName(kind) : undefined;
@@ -382,20 +377,26 @@ export class CodexWorkspaceEngine implements PreflightEngine {
       if (signal.aborted) return undefined;
       const ended = /app-server が終わりました/.test((e as Error)?.message ?? "");
       if (phase === "run" && !ended) return undefined;
-      const r = await launch.result({ waitMs: 3000, stopIfRunning: phase === "start" });
+      const r = await launch.result({ waitMs: 3000, stopIfRunning: phase === "start" }).catch((x: unknown) => log({ kind: "error", text: `app-server を止められません: ${(x as Error).message}` }));
+      if (!r) return undefined;
       if (phase === "run" && !r.exit) return undefined;
       const d = diagnoseLaunch(r, { ...diag, phase });
       // 診断（d.message）はエラーとしてログに残る（PreflightService）。ここでは Docker の出力だけを出す
       if (d.stderr) log({ kind: "error", text: `Docker の出力:\n${d.stderr}` });
       return new Error(d.message, { cause: e });
     };
+    /** 中継を止める（子孫も）。止められなくても、理由を残して後片付けを続ける */
+    const stop = () => launch.stop().catch((e: unknown) => log({ kind: "error", text: `app-server を止められません: ${(e as Error).message}` }));
     let ok = false;
     try {
-      const r = await work(launch.command, async (e, phase) => (await diagnosed(e, phase)) ?? e);
+      const r = await work({ command: launch.command, stop }, async (e, phase) => (await diagnosed(e, phase)) ?? e);
       ok = true;
       return r;
+    } catch (e) {
+      // 止めたことで起きた失敗（app-server が終わりました など）は、中止として返す
+      throw signal.aborted ? new Error("中止しました", { cause: e }) : e;
     } finally {
-      await launch.cleanup();
+      await launch.cleanup().catch((e: unknown) => log({ kind: "error", text: `app-server の後片付けに失敗しました: ${(e as Error).message}` }));
       if (docker && name) {
         // どの終わり方でも消す（残っていれば）。正常に終わったときは --rm の削除の途中のことがあるので、消せなかったときだけ知らせる
         const removed = await removeContainer(docker, name);
@@ -434,12 +435,17 @@ export class CodexWorkspaceEngine implements PreflightEngine {
     const command =
       cfg.command?.({ repos, data, auth: auth.mode }) ??
       withMounts(
-        dockerCommand(PLACEHOLDER, auth.mode === "chatgpt" ? { accessTokenEnv: ACCESS_TOKEN_ENV } : { authVolume: cfg.authVolume, authFile: cfg.authFile }),
+        dockerCommand(PLACEHOLDER, auth.mode === "chatgpt" ? { accessTokenEnv: ACCESS_TOKEN_ENV } : legacyAuth(cfg)),
         repos,
         data,
       );
     const outcome = await this.launched("preflight", cfg, command, mappings, log, signal, (launch, onError) =>
-      this.session(cfg, launch, env, log, onError, (session) => this.turn(session, job, auth, log, signal)),
+      this.session(cfg, launch, env, log, signal, onError, async (session, turnStarts) => {
+        const inside = containerEnv(job);
+        const result = await converse(session, { instructions: developerInstructions(job, inside), prompt: preflightPrompt(job, inside) }, { auth, log, signal, turnStarts, stop: launch.stop });
+        log({ kind: "info", text: `完了 (${result.seconds}s, ${result.commands.length} commands, 変更 ${result.changed.length} files)` });
+        return { changed: result.changed.map((p) => localPath(job, p)), usage: result.usage ?? undefined, threadModel: session.model ?? undefined };
+      }),
     );
     // 画面イメージ: Codex が書いた原稿を、Codex の後に P3 が描画のコンテナで PNG にする（Codex のコンテナに Docker は渡さない）。
     // 描けなくても評価は残す（取り込みで不足として扱う）
@@ -447,8 +453,31 @@ export class CodexWorkspaceEngine implements PreflightEngine {
     return outcome;
   }
 
-  /** 起こして、work（スレッドを立てて頼む）を行う。失敗は onError で診断をつけてから投げる */
+  /**
+   * 起こして、work（スレッドを立てて頼む）を行う。失敗は onError で診断をつけてから投げる。
+   * ターンを始める（turnStarts）までに中断されたら、答えを待たずに中継を止める（待っている要求は「終わりました」で戻る）
+   */
   private async session<T>(
+    cfg: CodexWorkspaceConfig,
+    launch: { command: string[]; stop: () => Promise<void> },
+    env: Record<string, string> | undefined,
+    log: Log,
+    signal: AbortSignal,
+    onError: (e: unknown, phase: "start" | "run") => Promise<unknown>,
+    work: (session: WorkspaceSession, turnStarts: () => void) => Promise<T>,
+  ): Promise<T> {
+    notAborted(signal);
+    const onAbort = () => void launch.stop();
+    const turnStarts = () => signal.removeEventListener("abort", onAbort);
+    signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      return await this.opened(cfg, launch.command, env, log, onError, (session) => work(session, turnStarts));
+    } finally {
+      turnStarts();
+    }
+  }
+
+  private async opened<T>(
     cfg: CodexWorkspaceConfig,
     command: string[],
     env: Record<string, string> | undefined,
@@ -476,28 +505,42 @@ export class CodexWorkspaceEngine implements PreflightEngine {
       throw await onError(e, "run");
     }
   }
+}
 
-  private async turn(session: WorkspaceSession, job: PreflightJob, auth: Exclude<CodexAuth, { mode: "none" }>, log: Log, signal: AbortSignal): Promise<EngineOutcome> {
-    await checkUsage(session, auth, log);
-    const env = containerEnv(job);
-    await session.startThread(developerInstructions(job, env));
-    log({ kind: "info", text: `スレッドを立てました (model: ${session.model})` });
-    try {
-      const result = await turnWithGrace(session, preflightPrompt(job, env), signal, log);
-      if (result.status === "interrupted") throw new Error("中止しました");
-      log({ kind: "info", text: `完了 (${result.seconds}s, ${result.commands.length} commands, 変更 ${result.changed.length} files)` });
-      return { changed: result.changed.map((p) => localPath(job, p)), usage: result.usage ?? undefined, threadModel: session.model ?? undefined };
-    } catch (e) {
-      throw limitError(e, auth);
-    }
-  }
+/** 中断されていれば、次の段階を始めずに中止する */
+function notAborted(signal: AbortSignal): void {
+  if (signal.aborted) throw new Error("中止しました");
+}
+
+/**
+ * 使用量を確かめ、スレッドを立てて1回頼む（Preflight と ask で同じ）。段階ごとに、中断されていれば次を始めない。
+ * 成功とするのは completed だけ。中断（interrupted・signal）は中止、ほかの終わり方は失敗
+ */
+async function converse(
+  session: WorkspaceSession,
+  input: { instructions: string; prompt: string },
+  o: { auth: Exclude<CodexAuth, { mode: "none" }>; log: Log; signal: AbortSignal; turnStarts: () => void; stop: () => Promise<void> },
+) {
+  notAborted(o.signal);
+  await checkUsage(session, o.auth, o.log);
+  notAborted(o.signal);
+  await session.startThread(input.instructions);
+  o.log({ kind: "info", text: `スレッドを立てました (model: ${session.model})` });
+  notAborted(o.signal);
+  o.turnStarts();
+  const result = await turnWithGrace(session, input.prompt, o.signal, o.log, o.stop).catch((e: unknown) => {
+    throw limitError(e, o.auth);
+  });
+  if (result.status === "interrupted" || o.signal.aborted) throw new Error("中止しました");
+  if (result.status !== "completed") throw new Error(`Codex が終わりませんでした（${result.status}）`);
+  return result;
 }
 
 /**
  * 1回頼む（runTurn。上限 30 分は codex-workspace の turnTimeoutMs の既定）。中止したら turn/interrupt を送るが、app-server が
- * 応答しなければ runTurn はターンの上限まで待ち続けるので、中止から DOCKER_LIMITS.abortGraceMs で打ち切る（後片付けで閉じて消す）
+ * 応答しなければ runTurn はターンの上限まで待ち続けるので、中止から DOCKER_LIMITS.abortGraceMs で打ち切り、中継ごと止める（stop）
  */
-async function turnWithGrace(session: WorkspaceSession, prompt: string, signal: AbortSignal, log: Log) {
+async function turnWithGrace(session: WorkspaceSession, prompt: string, signal: AbortSignal, log: Log, stop: () => Promise<void>) {
   let timer: NodeJS.Timeout | undefined;
   let arm = () => {};
   const giveUp = new Promise<never>((_, reject) => {
@@ -505,12 +548,12 @@ async function turnWithGrace(session: WorkspaceSession, prompt: string, signal: 
       timer = setTimeout(() => {
         log({ kind: "error", text: `中止を頼みましたが、app-server が ${DOCKER_LIMITS.abortGraceMs / 1000} 秒で止まらないので打ち切ります` });
         reject(new Error("中止しました"));
+        void stop();
       }, DOCKER_LIMITS.abortGraceMs);
     };
   });
   giveUp.catch(() => undefined);
-  if (signal.aborted) arm();
-  else signal.addEventListener("abort", arm, { once: true });
+  signal.addEventListener("abort", arm, { once: true });
   try {
     return await Promise.race([session.runTurn(prompt, { signal }), giveUp]);
   } finally {
@@ -529,6 +572,14 @@ export interface AskResult {
 
 /** Codex を使えない（未接続など。Docker は起動していない） */
 export class CodexUnavailableError extends Error {}
+
+/** 旧来の認証の置き場所。両方が指定されていれば、どちらを使うか決めずに断る（Docker を動かす前に） */
+function legacyAuth({ authVolume, authFile }: CodexWorkspaceConfig): { authVolume?: string; authFile?: string } {
+  if (authVolume && authFile) {
+    throw new CodexUnavailableError("旧来の認証が2つ指定されています（codex.authVolume と codex.authFile）。個人設定か環境変数（P3_CODEX_AUTH_VOLUME・P3_CODEX_AUTH_FILE）で、どちらか片方だけを指定してください");
+  }
+  return authVolume ? { authVolume } : { authFile };
+}
 
 /** Codex の使用量の上限（頼み直しても同じように失敗する） */
 export class CodexUsageLimitError extends Error {}

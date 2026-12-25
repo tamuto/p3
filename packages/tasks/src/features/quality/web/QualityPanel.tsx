@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { QUALITY_LIMITS, type QualityStandard } from "../shared/quality.ts";
-import { api, ApiError, saveErrorText, type QualityViewData } from "../../../web/lib/api.ts";
-import { latestOnly, STALE } from "../../../web/lib/latest.ts";
+import { api, ApiError, saveErrorText } from "../../../web/lib/api.ts";
+import { useLatestLoad } from "../../../web/lib/useLatestLoad.ts";
 import { Empty, Alert, Badge, Button, CheckGroup, Field, inputCls, Section } from "@infodb/p3-shared/web/ui.tsx";
 
 /**
@@ -28,29 +28,13 @@ const blankRow = (): Row => ({ key: `new-${++rowSeq}`, text: "", repos: [], how:
 const rowName = (r: Row, i: number) => r.id ?? `新しい基準 ${i + 1}`;
 
 export function QualityPanel({ tick, repoNames, onDirtyChange }: { tick: number; repoNames: string[]; onDirtyChange?: (dirty: boolean) => void }) {
-  const [view, setView] = useState<QualityViewData>();
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const { value: view, error: loadError, reload, put } = useLatestLoad("quality", tick, () => api.quality());
   /** 編集の下書き（null は編集していない） */
   const [draft, setDraft] = useState<{ saved: QualityStandard[]; base: Row[]; rows: Row[] } | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const latest = useRef(latestOnly());
   const dirty = !!draft && sig(draft.rows) !== sig(draft.base);
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
-
-  const load = useCallback(async () => {
-    try {
-      const r = await latest.current.run(() => api.quality());
-      if (r === STALE) return;
-      setView(r);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError((e as Error).message);
-    }
-  }, []);
-  useEffect(() => {
-    void load();
-  }, [load, tick]);
 
   const q = view?.quality;
   const saved = q?.state === "set" ? q.config.standards : [];
@@ -69,7 +53,7 @@ export function QualityPanel({ tick, repoNames, onDirtyChange }: { tick: number;
     setMsg(null);
     try {
       const standards = draft.rows.map((r) => ({ ...(r.id ? { id: r.id } : {}), text: r.text, repos: r.repos, how: r.how }));
-      setView(await api.updateQuality([{ op: "replace", standards, base: draft.saved }]));
+      put(await api.updateQuality([{ op: "replace", standards, base: draft.saved }]));
       setDraft(null);
       setMsg({ ok: true, text: "品質基準を保存しました" });
     } catch (e) {
@@ -85,7 +69,7 @@ export function QualityPanel({ tick, repoNames, onDirtyChange }: { tick: number;
       <p className="text-base text-fg-3">
         プロジェクトとして守る水準です。タスクを作るときに、作業先に当てはまる基準を受け入れ基準として足します（基準を変えても既にあるタスクは変えません）。P3 は確かめ方のコマンドを実行しません。
       </p>
-      {loadError && <Alert>品質基準を読み込めませんでした: {loadError}</Alert>}
+      {loadError && <Alert>品質基準を読み込めませんでした: {loadError.message}</Alert>}
       {msg && (msg.ok ? <Alert tone="ok" live="status">{msg.text}</Alert> : <Alert>{msg.text}</Alert>)}
       {q?.state === "invalid" && <Alert box>project.yaml の品質基準が読めません。ファイルを直すまで変えられず、タスクも作れません: {q.problems.join(" / ")}</Alert>}
       {q?.state === "set" && (q.warnings ?? []).map((w) => <Alert key={w} tone="warn">{w}</Alert>)}
@@ -143,7 +127,7 @@ export function QualityPanel({ tick, repoNames, onDirtyChange }: { tick: number;
             <Button variant="primary" disabled={busy || !dirty} onClick={() => void save()}>
               {busy ? "保存中…" : "品質基準を保存"}
             </Button>
-            <Button variant="cancel" disabled={busy} onClick={() => (setDraft(null), void load())}>
+            <Button variant="cancel" disabled={busy} onClick={() => (setDraft(null), void reload())}>
               元に戻す
             </Button>
           </div>

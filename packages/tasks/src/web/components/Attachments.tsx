@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Attachment } from "../../shared/types.ts";
 import { api, type AttachmentList } from "../lib/api.ts";
+import { latestOnly, STALE } from "../lib/latest.ts";
 import { useServerEvents } from "../lib/live.ts";
 import {
   ATTACH_ACCEPT,
@@ -28,26 +29,33 @@ export function AttachmentsPanel({ requestId, tick }: { requestId: string; tick:
   const [removing, setRemoving] = useState<string | null>(null);
   /** 作成時に添付できなかったもの */
   const [unsent, setUnsent] = useState<PendingAttach[]>(() => unsentAttachments(requestId));
-  const [retrying, setRetrying] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState<ReadonlySet<string>>(new Set());
   const fileInput = useRef<HTMLInputElement>(null);
-  const keepUnsent = (items: PendingAttach[]) => (setUnsent(items), setUnsentAttachments(requestId, items));
+  /** 保管先の今の一覧に当てる（付け直しの間に「やめる」を押した分を、画面の古い一覧で書き戻さない） */
+  const updateUnsent = (change: (items: PendingAttach[]) => PendingAttach[]) => {
+    const next = change(unsentAttachments(requestId));
+    setUnsentAttachments(requestId, next);
+    setUnsent(next);
+  };
+  const dropUnsent = (key: string) => updateUnsent((items) => items.filter((x) => x.key !== key));
+  const latest = useRef(latestOnly());
 
   async function retry(p: PendingAttach) {
-    setRetrying(p.key);
+    setRetrying((s) => new Set(s).add(p.key));
     try {
       await api.addAttachment(requestId, { file: p.file, description: p.description, source: p.source });
-      keepUnsent(unsent.filter((x) => x.key !== p.key));
+      dropUnsent(p.key);
       reload();
     } catch (e) {
-      keepUnsent(unsent.map((x) => (x.key === p.key ? { ...x, error: (e as Error).message } : x)));
+      updateUnsent((items) => items.map((x) => (x.key === p.key ? { ...x, error: (e as Error).message } : x)));
     } finally {
-      setRetrying(null);
+      setRetrying((s) => new Set([...s].filter((k) => k !== p.key)));
     }
   }
 
   const reload = () =>
-    void api.attachments(requestId).then(
-      (l) => (setList(l), setLoadError(null)),
+    void latest.current.run(() => api.attachments(requestId)).then(
+      (l) => l !== STALE && (setList(l), setLoadError(null)),
       (e: Error) => setLoadError(`添付の一覧を取れません: ${e.message}`),
     );
   useEffect(reload, [requestId, tick]);
@@ -116,10 +124,10 @@ export function AttachmentsPanel({ requestId, tick }: { requestId: string; tick:
                   <span className="min-w-0 break-all font-medium">{p.file.name}</span>
                   <span className="min-w-0 flex-1 break-words">{p.error?.replace(`${p.file.name}: `, "")}</span>
                   <span className="flex gap-2">
-                    <Button disabled={retrying === p.key} onClick={() => void retry(p)}>
-                      {retrying === p.key ? "添付中…" : "付け直す"}
+                    <Button disabled={retrying.has(p.key)} onClick={() => void retry(p)}>
+                      {retrying.has(p.key) ? "添付中…" : "付け直す"}
                     </Button>
-                    <Button variant="cancel" onClick={() => keepUnsent(unsent.filter((x) => x.key !== p.key))}>
+                    <Button variant="cancel" disabled={retrying.has(p.key)} onClick={() => dropUnsent(p.key)}>
                       やめる
                     </Button>
                   </span>
@@ -139,17 +147,18 @@ export function AttachmentsPanel({ requestId, tick }: { requestId: string; tick:
               inputRef={fileInput}
               accept={ATTACH_ACCEPT}
               aria-label="添付するファイルを選ぶ"
+              disabled={form.busy}
               chosen={form.file?.name ?? ""}
               onChange={(e) => setForm((f) => ({ ...f, file: e.target.files?.[0] ?? null, error: null }))}
             />
           </div>
           <label className="flex min-w-40 flex-1 flex-col gap-1 text-base sm:max-w-xs">
             <span className="text-fg-4">説明</span>
-            <input className={inputCls} value={form.description} placeholder="例: 今の一覧画面" onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} />
+            <input className={inputCls} value={form.description} disabled={form.busy} placeholder="例: 今の一覧画面" onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} />
           </label>
           <label className="flex min-w-40 flex-1 flex-col gap-1 text-base sm:max-w-xs">
             <span className="text-fg-4">出典</span>
-            <input className={inputCls} value={form.source} placeholder="例: 本番の画面" onChange={(e) => setForm((f) => ({ ...f, source: e.target.value }))} />
+            <input className={inputCls} value={form.source} disabled={form.busy} placeholder="例: 本番の画面" onChange={(e) => setForm((f) => ({ ...f, source: e.target.value }))} />
           </label>
           <Button variant="primary" disabled={!form.file || form.busy} onClick={() => void send()}>
             {form.busy ? "添付中…" : "添付する"}

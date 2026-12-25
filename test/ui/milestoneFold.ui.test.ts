@@ -112,6 +112,7 @@ describe.skipIf(!inject("chromium").available)("リリース済みのマイル�
     }
     await step("未リリースが無ければ、最も新しいリリース済み（v3）を選んで欄を開く。幅 375 でもはみ出さない", async () => {
       await s.env.p3(["milestone", "set", "v2", "--done"]);
+      await s.pickUp();
       const narrow = await s.open({ width: 375 });
       await narrow.goto("/release-notes?tab=notes");
       await until.visible(nav(narrow).locator('[aria-current="page"]').filter({ hasText: "v3" }));

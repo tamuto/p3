@@ -16,6 +16,8 @@ export const DOCKER_LIMITS = {
   versionMs: 60_000,
   /** イメージのビルド（Codex を入れ直す） */
   buildMs: 10 * 60_000,
+  /** コンテナを止める（docker kill）。返らなければ消すほうへ進む */
+  killMs: 5_000,
   /** コンテナを消す（docker rm -f） */
   removeMs: 10_000,
   /** 中止を頼んでも app-server が応答しないとき、打ち切るまで待つ時間 */
@@ -71,24 +73,30 @@ export function dockerExec(docker: string, args: string[], o: DockerExecOptions)
       if (stdout.length < max) stdout += d.toString();
     });
     child.stderr.on("data", (d: Buffer) => {
-      if (stderr.length < max) stderr += d.toString();
+      // 失敗の理由は最後に出るので、上限を超えたら末尾を残す
+      stderr = (stderr + d.toString()).slice(-max);
     });
+    /** もう終わった（シグナルで終わると exitCode は null のまま。close は出力を出し切ってから来る） */
+    const ended = () => child.exitCode !== null || child.signalCode !== null;
+    let force: NodeJS.Timeout | undefined;
     let stopped: DockerAbortError | undefined;
     const stop = (reason: "timeout" | "aborted") => {
-      if (stopped || child.exitCode !== null) return;
+      if (stopped || ended()) return;
       stopped = new DockerAbortError(
         o.stage,
         reason,
         reason === "timeout" ? `${o.stage}が ${Math.round(o.timeoutMs / 1000)} 秒で終わらないので止めました` : `${o.stage}を中止しました`,
       );
       child.kill("SIGTERM");
-      setTimeout(() => child.exitCode === null && child.kill("SIGKILL"), 2_000).unref();
+      force = setTimeout(() => !ended() && child.kill("SIGKILL"), 2_000);
+      force.unref();
     };
     const timer = setTimeout(() => stop("timeout"), o.timeoutMs);
     const onAbort = () => stop("aborted");
     o.signal?.addEventListener("abort", onAbort, { once: true });
     const done = () => {
       clearTimeout(timer);
+      clearTimeout(force);
       o.signal?.removeEventListener("abort", onAbort);
     };
     child.once("error", (e) => {
@@ -122,7 +130,7 @@ export function withContainerName(command: string[], name: string, labels: Recor
 export type RemoveResult = { state: "removed" } | { state: "gone" } | { state: "failed"; reason: string };
 
 /**
- * 名前で指したコンテナを消す（docker rm -f）。もう無ければ gone（--rm で消えた・起動の前に止めた）。
+ * 名前で指したコンテナを消す（docker rm -f）。もう無い・消えるところなら gone（--rm で消えた・起動の前に止めた）。
  * 消せない・時間切れは failed（残っているかもしれない。消えたとは断定しない）
  */
 export async function removeContainer(docker: string, name: string, timeoutMs = DOCKER_LIMITS.removeMs): Promise<RemoveResult> {
@@ -130,7 +138,7 @@ export async function removeContainer(docker: string, name: string, timeoutMs = 
     await dockerExec(docker, ["rm", "-f", name], { stage: `コンテナ ${name} の削除`, timeoutMs });
     return { state: "removed" };
   } catch (e) {
-    if (e instanceof DockerCommandError && /no such container/i.test(e.stderr)) return { state: "gone" };
+    if (e instanceof DockerCommandError && /no such container|removal of container .* is already in progress/i.test(e.stderr)) return { state: "gone" };
     return { state: "failed", reason: e instanceof Error ? e.message : String(e) };
   }
 }

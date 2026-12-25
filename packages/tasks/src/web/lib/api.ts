@@ -3,7 +3,7 @@ import { p3Fetch } from "@infodb/p3-shared/web/version.ts";
 import type { RepoRef } from "../../shared/repos.ts";
 import type { HierarchyIssue, RequestLink } from "../../shared/hierarchy.ts";
 import { apiBase, currentScope, scopeHeaders } from "./scope.ts";
-import { trackSave } from "./unsaved.ts";
+import { sendTracked } from "@infodb/p3-shared/web/unsaved.ts";
 import type { AcceptanceCriterion, AcceptanceOp } from "../../features/requirements/shared/acceptance.ts";
 import type { BlockOp } from "../../shared/taskBlock.ts";
 import type { ClarifyAnswer, RequestRequirementView } from "../../features/requirements/shared/clarify.ts";
@@ -77,8 +77,8 @@ export function failureOf(e: unknown): ApiFailure {
   if (e.status === 404) return "not_found";
   if (e.status !== 409) return "other";
   const code = (e.body as { code?: string } | null)?.code;
-  // 止まったままの移動（解除してから動かす）・新しい形のデータ（p3 を新しくする）・古い画面（再読み込みする）は rev の競合ではない（message に案内）
-  if (code === "blocked" || code === "data_format_newer" || code === "client_outdated") return "other";
+  // 止まったままの移動（解除してから動かす）・新しい形のデータ（p3 を新しくする）・古い画面（再読み込みする）・動いている Preflight（終わるのを待つ）は rev の競合ではない（message に案内）
+  if (code === "blocked" || code === "data_format_newer" || code === "client_outdated" || code === "preflight_busy") return "other";
   return code === "stale_input" ? "stale_input" : "rev_conflict";
 }
 
@@ -88,22 +88,14 @@ export const errorCode = (e: unknown): string | undefined => (e instanceof ApiEr
 /** アーカイブのファイルが読めない（無いのではない） */
 export const archiveUnreadable = (e: unknown) => e instanceof ApiError && (e.body as { code?: string } | null)?.code === "archive_unreadable";
 
-/** 登録が変わった（プロジェクトを跨ぐ serve で、外した・付け直した・データのフォルダを変えた）。画面は選び直しを案内する */
-export const PROJECT_CHANGED_EVENT = "p3:project-changed";
+export { PROJECT_CHANGED_EVENT } from "@infodb/p3-shared/web/unsaved.ts";
 
-async function send(path: string, init: RequestInit): Promise<Response> {
-  const method = init.method ?? "GET";
-  const req = p3Fetch(`${apiBase()}${path}`, { ...init, headers: { "x-p3-actor": "human:web", ...scopeHeaders(), ...(init.headers as Record<string, string>) } });
-  // 変える操作は数える（プロジェクトを切り替える前に、結果が決まるまで待つ）
-  const res = method === "GET" || method === "HEAD" ? await req : await trackSave(req);
-  if (res.status === 409 || res.status === 404 || res.status === 428) {
-    const code = ((await res.clone().json().catch(() => ({}))) as { code?: string }).code;
-    if (code === "changed" || (code === "unknown" && currentScope().mode === "all-projects") || code === "generation_required") {
-      window.dispatchEvent(new CustomEvent(PROJECT_CHANGED_EVENT));
-    }
-  }
-  return res;
-}
+const send = (path: string, init: RequestInit): Promise<Response> =>
+  sendTracked(
+    init.method ?? "GET",
+    p3Fetch(`${apiBase()}${path}`, { ...init, headers: { "x-p3-actor": "human:web", ...scopeHeaders(), ...(init.headers as Record<string, string>) } }),
+    currentScope().mode === "all-projects",
+  );
 
 /** ファイルを multipart で送る（file のほかの項目は空なら送らない） */
 async function postFile<T>(path: string, input: { file: File; description?: string; source?: string; criterionId?: string }): Promise<T> {

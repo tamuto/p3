@@ -1,7 +1,8 @@
-// p3-flow のコマンド（README.md）。スキルと AGENTS.md の節を置く skill だけで、マージや push をするコマンドは持たない
+// p3-flow のコマンド（README.md）。スキルと AGENTS.md の節を置く skill と、push の前の確認 check。マージや push をするコマンドは持たない
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkCommits } from "./check.mjs";
 
 /** パッケージに入れたスキルの原本（実行ファイルからの相対位置で読む） */
 export const SKILL_SOURCE = fileURLToPath(new URL("../skills/p3-flow/SKILL.md", import.meta.url));
@@ -32,9 +33,10 @@ export function sectionText(kinds) {
 `;
 }
 
-const USAGE = `p3-flow — 要望の成果をマイルストーンのブランチに集め、過程を p3 の観測に記録する開発フローのリファレンス実装（v0。p3 が要る。README.md）
+const USAGE = `p3-flow — 要望の成果をマイルストーンのブランチに集め、行数の変化を p3 の観測に記録する開発フローのリファレンス実装（v0。p3 が要る。README.md）
 
 使い方: p3-flow skill claude|codex|both [--force]
+        p3-flow check <集約ブランチ> <基準ブランチ> <要望ID> <データフォルダ>
 
   skill       AI 向けのスキルと AGENTS.md の節「${SECTION_TITLE}」を、今いるフォルダ（プロジェクトのルート）に置く。置く先は省けない
               claude  ${TARGETS.claude.path}（${TARGETS.claude.agent}）
@@ -42,6 +44,9 @@ const USAGE = `p3-flow — 要望の成果をマイルストーンのブラン�
               both    両方
               CLAUDE.md は作らず、変えない
   --force     違っているスキルと節を、同梱の版にする（付けなければ上書きしない。節の外の文は残す）
+  check       push の前に、公開するコミット（リモートの集約ブランチに無いもの。まだ無ければ基準ブランチに無いもの）が全部その要望の
+              ものかを確かめる。集約ブランチに切り替えて動かす。データフォルダは p3 whoami の dataDir
+              終了コード 0 のときだけ push してよい（1 は対象外のコミットがある・確かめられない・指定の誤り）
   -h, --help  この説明`;
 
 /**
@@ -86,9 +91,13 @@ function placeSkill(file, source, force) {
 function findSections(lines) {
   /** @type {{ line: number, level: number, mark: boolean }[]} */
   const heads = [];
-  let fence = false;
+  let fence = ""; // 開いている囲みの記号の並び（閉じるのは、同じ記号で同じ長さ以上の、後ろに何も無い行だけ）
   lines.forEach((l, i) => {
-    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    const mark = /^\s*(`{3,}|~{3,})(.*)$/.exec(l);
+    if (mark && !fence) {
+      // ` の囲みの始まりの行には、後ろに ` を書けない（書いてあれば、行の中のコード）
+      if (mark[1][0] === "~" || !mark[2].includes("`")) fence = mark[1];
+    } else if (mark && mark[1].startsWith(fence) && !mark[2].trim()) fence = "";
     const m = fence ? null : /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
     if (m) heads.push({ line: i, level: m[1].length, mark: m[2] === SECTION_TITLE });
   });
@@ -167,6 +176,27 @@ export function place(root, choice, force = false) {
 const LABELS = { created: "作成", same: "同一", updated: "更新", protected: "保護", error: "エラー" };
 
 /**
+ * @param {string[]} args
+ * @param {string} cwd
+ */
+function runCheck(args, cwd) {
+  if (args.length !== 4) {
+    console.error(`check の指定が違います: ${args.join(" ")}\n\n${USAGE}`);
+    return 1;
+  }
+  const [branch, base, id, data] = args;
+  try {
+    const r = checkCommits({ branch, base, id, data }, cwd);
+    for (const c of r.bad) console.error(`対象外: ${c}`);
+    console.log(`origin/${r.from}..HEAD のコミット ${r.count} 件、対象外 ${r.bad.length} 件`);
+    return r.bad.length ? 1 : 0;
+  } catch (e) {
+    console.error(`確かめられません: ${/** @type {Error} */ (e).message}`);
+    return 1;
+  }
+}
+
+/**
  * @param {string[]} argv
  * @param {{ cwd?: string }} [env] テストから場所を差し替える
  * @returns {number} 終了コード（0 成功・保護 / 1 使い方の誤り / 2 置けなかった先がある）
@@ -177,6 +207,7 @@ export function main(argv, env = {}) {
     console.log(USAGE);
     return 0;
   }
+  if (cmd === "check") return runCheck(rest, env.cwd ?? process.cwd());
   const force = rest.includes("--force");
   const [choice, ...extra] = rest.filter((a) => a !== "--force");
   if (cmd !== "skill" || extra.length || !choice || !Object.hasOwn(CHOICES, choice)) {

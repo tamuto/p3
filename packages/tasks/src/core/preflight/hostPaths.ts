@@ -128,11 +128,22 @@ function realpathLoose(p: string): string {
   }
 }
 
-/** 手で書いた対応: 前から順に、境界（/）が合う最初の対応を使う（当たらなければ元のパス） */
+/** 境界（/）が合うか */
+const under = (p: string, base: string) => base === "/" || p === base || p.startsWith(`${base}/`);
+/** 末尾の / を除く（/ だけならそのまま） */
+const trimSlash = (p: string) => p.replace(/(?<=.)\/+$/, "");
+/** base の下の p を、to の下に移す（どれも末尾の / は除いてある。/ の下でも区切りを重ねない） */
+const move = (p: string, base: string, to: string) => {
+  const rest = p === base ? "" : base === "/" ? p : p.slice(base.length);
+  return to === "/" ? rest || "/" : to + rest;
+};
+
+/** 手で書いた対応: 前から順に、境界（/）が合う最初の対応を使う（末尾の / の有無は問わない。当たらなければ元のパス） */
 export function mapPath(pathMap: readonly [string, string][], local: string): { host: string; rule?: [string, string] } {
+  const p = trimSlash(local);
   for (const rule of pathMap) {
-    const [from, to] = rule;
-    if (local === from || local.startsWith(`${from}/`)) return { host: to + local.slice(from.length), rule };
+    const [from, to] = rule.map(trimSlash);
+    if (under(p, from)) return { host: move(p, from, to), rule };
   }
   return { host: local };
 }
@@ -210,10 +221,6 @@ export function containerIdCandidates(mountinfo: string | null, cgroup: string |
   }
   return [...ids];
 }
-
-/** 境界（/）が合うか */
-const under = (p: string, base: string) => base === "/" || p === base || p.startsWith(`${base}/`);
-const trimSlash = (p: string) => (p.length > 1 ? p.replace(/\/+$/, "") : p);
 
 /** p を含む一番深いマウントの場所（同じ場所に重なっていれば後のもの） */
 export function deepestMount(mounts: readonly MountEntry[], p: string): MountEntry | undefined {
@@ -308,7 +315,8 @@ function fromMounts(local: string, mounts: readonly MountEntry[], c: InspectedCo
   const m = deepestMount(mounts, real);
   if (!m || m.mountPoint === "/")
     return { ok: false, reason: "container-layer", detail: "このフォルダはホストのフォルダ（bind マウント）の下にありません（コンテナの中だけにある）" };
-  const mount = (c.Mounts ?? []).find((x) => x.Destination && trimSlash(x.Destination) === m.mountPoint);
+  // Destination は書かれたまま（/var/run/x など）、mountinfo は実体（/run/x）なので、実体にして比べる
+  const mount = (c.Mounts ?? []).find((x) => x.Destination && probe.realpath(trimSlash(x.Destination)) === m.mountPoint);
   // ファイルシステムの一部を付けたマウント（bind の形）なのに、自分のコンテナの Mounts に無い: 共有元を自分と取り違えている
   if (!mount && m.root !== "/")
     return {
@@ -327,7 +335,7 @@ function fromMounts(local: string, mounts: readonly MountEntry[], c: InspectedCo
   const src = mount.Source ?? "";
   if (!src.startsWith("/"))
     return { ok: false, reason: "unsupported-source", detail: "このフォルダのマウントの元が、そのまま渡せる形（/ で始まるパス）ではありません" };
-  return { ok: true, host: trimSlash(src) + real.slice(m.mountPoint.length), destination: m.mountPoint };
+  return { ok: true, host: move(real, m.mountPoint, trimSlash(src)), destination: m.mountPoint };
 }
 
 /** 止める理由ごとの次にすること（1つ） */

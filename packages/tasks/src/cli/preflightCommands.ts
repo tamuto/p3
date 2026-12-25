@@ -25,7 +25,10 @@ export async function preflightCommand(cmd: string, env: CommandEnv): Promise<nu
     case "preflight": {
       const rid = requestArg(args[0]);
       if (o.rerender) return rerenderPreflight(env, rid);
-      const engine = o.engine as "codex" | "mock" | undefined;
+      const hint = () => directTaskHint(rid, { project: o.project, dir: o.dir });
+      // メモを残す前に確かめる（始められない指定でメモだけが残らないように）
+      if (o.engine !== undefined && o.engine !== "codex" && o.engine !== "mock") throw new UsageError(`engine ${o.engine || "（空）"} は利用できません（--engine は codex か mock）\n${hint()}`);
+      const engine = o.engine;
       if (o["note-only"] && o.note === undefined) throw new UsageError("--note-only には --note でメモを渡してください");
       if (o["note-only"] && engine) throw new UsageError("--note-only は実行しないので --engine は使えません");
       const local = preflightMode(o);
@@ -38,14 +41,13 @@ export async function preflightCommand(cmd: string, env: CommandEnv): Promise<nu
       const off = ctx.ws.on((e) => {
         if (e.type === "preflight-log" && !out.json) process.stderr.write(`${e.entry.at.slice(11, 19)} ${e.entry.text}\n`);
       });
-      const hint = () => directTaskHint(rid, { project: o.project, dir: o.dir });
       const started = await ctx.preflight.start(rid, { engine, actor }).catch((e: Error) => {
         off();
-        // メモは残っているので、書き直さずに p3 preflight だけで再実行できる
-        const err = note ? new Error(`${e.message}（メモ ${note.id} は保存済みです。p3 preflight ${rid} で再実行できます）`) : e;
+        // メモは残っているので、書き直さずに p3 preflight だけで再実行できる（元のエラーは包まない。種類で終了コードが決まる）
+        if (note) process.stderr.write(`メモ ${note.id} は保存済みです。p3 preflight ${rid} で再実行できます\n`);
         // 始められなかったら直接作る道を添える（実行中・要望が無いときは別の理由なので添えない。終了コードは変えない）
-        if (!(e instanceof PreflightBusyError) && !(e instanceof NotFoundError) && !(e instanceof PreflightClosedError)) err.message += `\n${hint()}`;
-        throw err;
+        if (!(e instanceof PreflightBusyError) && !(e instanceof NotFoundError) && !(e instanceof PreflightClosedError)) e.message += `\n${hint()}`;
+        throw e;
       });
       if (!out.json) process.stderr.write(`preflight ${started.id} (${started.engine})\n`);
       const run = await ctx.preflight.wait(rid, started.id);

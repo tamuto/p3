@@ -139,6 +139,9 @@ export async function updateRunFile<R extends RunLike>(label: string, cur: R, fn
  * local: このプロセスで動いている run の ID
  */
 export class RunControl<R extends RunLike, Res> {
+  /** このプロセスで終わったが、終わりを記録できなかった run（ID → 対象・始めたときの記録・書けない理由・書き直す終わり） */
+  private unrecorded = new Map<string, { key: string; run: R; reason: string; end: RunEnd<R> }>();
+
   constructor(
     private store: RunStore<R, Res>,
     private local: { has(id: string): boolean },
@@ -148,24 +151,32 @@ export class RunControl<R extends RunLike, Res> {
 
   ownerOf(r: R): { state: "local" } | OwnerState {
     if (this.local.has(r.id)) return { state: "local" };
+    const u = this.unrecorded.get(r.id);
+    if (u) return { state: "dead", reason: `終わりを記録できていません（${u.reason}）` };
     return ownerState(r.owner, this.probe);
   }
 
-  /** 死んだと確かめられた所有者の run を失敗（crashed）にする */
+  /** 死んだと確かめられた所有者の run を失敗（crashed）にする。先に、このプロセスで終わりを記録できなかった run を書き直す */
   async recoverDead(key: string): Promise<void> {
+    await this.recordUnrecorded(key);
     for (const id of await this.store.runIds(key)) {
       const r = await this.store.readRun(key, id).catch(() => undefined);
-      if (r?.status !== "running" || this.local.has(r.id)) continue;
+      if (r?.status !== "running" || this.local.has(r.id) || this.unrecorded.has(r.id)) continue;
       const o = this.ownerOf(r);
       if (o.state !== "dead") continue;
-      const fin = await this.store.finish(key, id, { status: "failed", failure: "crashed", error: `実行していたプロセスが途中で終わりました（${o.reason}）` } as RunEnd<R>);
-      this.onChange(key, fin);
+      const fin = await this.store.finish(key, id, { status: "failed", failure: "crashed", error: `実行していたプロセスが途中で終わりました（${o.reason}）` } as RunEnd<R>).catch((e: unknown) => {
+        // 確かめた後に、ほかの回復や人の中断が先に終わりを書いた（その記録を保つ）
+        if (e instanceof ReviewStoreError && e.code === "finished") return undefined;
+        throw e;
+      });
+      if (fin) this.onChange(key, fin);
     }
   }
 
-  /** 実行中の run（回復した後に残るもの） */
+  /** 実行中の run（回復した後に残るもの。終わりをまだ記録できない run も、二重に始めないように含める） */
   async findRunning(key: string): Promise<{ run: R; owner: { state: "local" } | OwnerState } | undefined> {
     await this.recoverDead(key);
+    for (const { key: k, run } of this.unrecorded.values()) if (k === key) return { run, owner: this.ownerOf(run) };
     for (const id of await this.store.runIds(key)) {
       const r = await this.store.readRun(key, id).catch(() => undefined);
       if (r?.status === "running") return { run: r, owner: this.ownerOf(r) };
@@ -180,6 +191,7 @@ export class RunControl<R extends RunLike, Res> {
    */
   async cancel(key: string, run: string, by: string | undefined, opts: { acknowledgeStopped?: boolean; abortLocal?: () => void; label: string }): Promise<{ run: R; requested: boolean }> {
     const isLocal = this.local.has(run);
+    await this.recordUnrecorded(key);
     const out = await (async () => {
       const cur = await this.store.readRun(key, run);
       if (cur.status !== "running") throw new ReviewCancelRefused("finished", `${opts.label} は既に終わっています（${cur.status}）`);
@@ -216,17 +228,22 @@ export class RunControl<R extends RunLike, Res> {
    */
   watch(key: string, run: string, log: readonly PreflightLogEntry[], abort: AbortController, pollMs = 1000): () => Promise<void> {
     let flushed = 0;
-    let tick: Promise<unknown> = Promise.resolve();
+    const poll = async () => {
+      const cur = await this.store.readRun(key, run);
+      if (cur.status !== "running") return abort.abort(new Error("ended"));
+      if (cur.cancelRequested) abort.abort(new Error("cancelled"));
+      // 書けた分だけ進める（書けなければ次にもう一度書く。書いている間に足した分は次に書く）
+      const lines = [...log];
+      if (lines.length === flushed) return;
+      await this.store.updateRunning(key, run, (r) => ({ ...r, log: lines }));
+      flushed = lines.length;
+    };
+    // 前の分が終わるまで次を始めない（遅い書き足しが、後の書き足しや終わりの記録を上書きしない）
+    let tick: Promise<void> | undefined;
     const timer = setInterval(() => {
-      tick = (async () => {
-        const cur = await this.store.readRun(key, run);
-        if (cur.status !== "running") return abort.abort(new Error("ended"));
-        if (cur.cancelRequested) abort.abort(new Error("cancelled"));
-        if (log.length !== flushed) {
-          flushed = log.length;
-          await this.store.updateRunning(key, run, (r) => ({ ...r, log: [...log] }));
-        }
-      })().catch(() => undefined);
+      tick ??= poll()
+        .catch(() => undefined)
+        .finally(() => (tick = undefined));
     }, pollMs);
     timer.unref?.();
     return async () => {
@@ -235,22 +252,46 @@ export class RunControl<R extends RunLike, Res> {
     };
   }
 
-  /** 終わりを書く（まだ実行中かを確かめてから）。既に終わっていれば遅れて届いた結果を取り込まず、今の記録を返す */
-  async end(key: string, run: string, end: RunEnd<R>, result?: Res): Promise<R> {
+  /**
+   * 終わりを書く（まだ実行中かを確かめてから）。既に終わっていれば、遅れて届いた結果を取り込まない。
+   * 書けなくても例外にせず（受け取る人がいないので serve ごと落ちる）、ログに残して覚えておく（recordUnrecorded で書き直す）
+   */
+  async end(key: string, run: R, end: RunEnd<R>, result?: Res): Promise<void> {
+    const at = new Date().toISOString();
     try {
-      const fin = await this.store.finish(key, run, end, end.status === "completed" ? result : undefined);
-      this.onChange(key, fin);
-      return fin;
+      this.onChange(key, await this.store.finish(key, run.id, { ...end, finishedAt: at }, end.status === "completed" ? result : undefined));
     } catch (e) {
-      // 実行中に別の p3 がデータの形を上げた: 終わりを書かずに残す（新しい p3 が回復する。止めずにログに残す）
-      if (e instanceof DataFormatNewerError) {
-        console.error(`[review] ${key}/${run}: 終わりを記録できません: ${e.message}`);
-        return this.store.readRun(key, run);
+      if (e instanceof ReviewStoreError && e.code === "finished") {
+        const cur = await this.store.readRun(key, run.id).catch(() => undefined);
+        if (cur) this.onChange(key, cur);
+        return;
       }
-      if (!(e instanceof ReviewStoreError && e.code === "finished")) throw e;
-      const cur = await this.store.readRun(key, run);
-      this.onChange(key, cur);
-      return cur;
+      const reason = (e as Error).message;
+      console.error(`[review] ${key}/${run.id}: 終わりを記録できません: ${reason}`);
+      // 結果はもう無いので、成功だったものは失敗にする。失敗・取り消しは元の終わり方のまま書き直す
+      const error = `結果を記録できませんでした（${reason}）`;
+      const again = end.status === "completed" ? { status: "failed", failure: "error", error, log: [...(end.log ?? []), { at, kind: "error", text: error }] } : end;
+      this.unrecorded.set(run.id, { key, run, reason, end: { ...again, finishedAt: at } as RunEnd<R> });
+      this.onChange(key, run);
+    }
+  }
+
+  /**
+   * 終わりを記録できなかった run（unrecorded）を書き直す。もう終わっていれば変えない。まだ書けなければ覚えたままにする
+   * （例外にしない。残っているかは ownerOf・findRunning で分かる）
+   */
+  private async recordUnrecorded(key: string): Promise<void> {
+    for (const [id, u] of this.unrecorded) {
+      if (u.key !== key) continue;
+      try {
+        const fin = await this.store.finish(key, id, u.end);
+        this.unrecorded.delete(id);
+        this.onChange(key, fin);
+      } catch (e) {
+        // もう終わっている・記録ごと消された: 書くことは無い
+        if (e instanceof ReviewStoreError && (e.code === "finished" || e.code === "not_found")) this.unrecorded.delete(id);
+        else u.reason = (e as Error).message;
+      }
     }
   }
 }
@@ -278,6 +319,8 @@ export async function pickReviewer<E extends string, S>(reviewers: Partial<Recor
  */
 export class ReviewRunner<R extends RunLike, Res, Rec extends { run: R }> {
   private local = new Map<string, { key: string; abort: AbortController; done: Promise<void> }>();
+  /** 始めている途中（登録する前）の対象（reserving） */
+  private reserved = new Set<string>();
   readonly control: RunControl<R, Res>;
 
   constructor(
@@ -285,6 +328,20 @@ export class ReviewRunner<R extends RunLike, Res, Rec extends { run: R }> {
     private opts: { timeoutMs: number; probe?: OwnerProbe; pollMs?: number; emit: (r: R) => void },
   ) {
     this.control = new RunControl(store, this.local, opts.probe, (_k, r) => opts.emit(r));
+  }
+
+  /**
+   * 同じ対象の開始を1つだけ進める（確かめてから登録するまでの間に、もう1つ始めない）。最初の待ちより前に取り、終わるか失敗したら外す。
+   * 開始の途中なら、待たずに busy が返すエラーを投げる（run はまだ無いので ID は無い）
+   */
+  async reserving<T>(key: string, work: () => Promise<T>, busy: () => Error): Promise<T> {
+    if (this.reserved.has(key)) throw busy();
+    this.reserved.add(key);
+    try {
+      return await work();
+    } finally {
+      this.reserved.delete(key);
+    }
   }
 
   /** 実行中の run が無いことを確かめてから create を呼ぶ（あれば busy が返すエラーを投げ、何も作らない） */
@@ -308,6 +365,10 @@ export class ReviewRunner<R extends RunLike, Res, Rec extends { run: R }> {
       const signal = AbortSignal.any([abort.signal, timeout]);
       // ほかのプロセスからの取消の要求を見つけ、ログを run.json に書き足す
       const stopWatch = this.control.watch(key, run.id, log, abort, this.opts.pollMs ?? 1000);
+      const failed = ([failure, error]: [string, string]) => {
+        push({ kind: "error", text: error });
+        return { status: "failed", failure, error } as RunEnd<R>;
+      };
       let end: RunEnd<R>;
       let result: Res | undefined;
       try {
@@ -316,15 +377,22 @@ export class ReviewRunner<R extends RunLike, Res, Rec extends { run: R }> {
         result = r.result;
         end = { ...r.end, status: "completed" } as RunEnd<R>;
       } catch (e) {
-        const [failure, error] = abort.signal.aborted ? [undefined, "取り消しました"] : timeout.aborted ? ["timeout", `時間切れです（${Math.round(timeoutMs / 1000)} 秒）`] : classify(e);
-        end = (abort.signal.aborted ? { status: "cancelled", error } : { status: "failed", failure, error }) as RunEnd<R>;
-        push({ kind: "error", text: error });
+        if (abort.signal.aborted) {
+          end = { status: "cancelled", error: "取り消しました" } as RunEnd<R>;
+          push({ kind: "error", text: "取り消しました" });
+        } else end = failed(timeout.aborted ? ["timeout", `時間切れです（${Math.round(timeoutMs / 1000)} 秒）`] : classify(e));
       } finally {
         await stopWatch();
       }
-      if (after) end = await after(end, push);
+      try {
+        if (after) end = await after(end, push);
+      } catch (e) {
+        // 確かめられなかった結果は取り込まない（もともと失敗・取り消しなら、その終わり方のまま）
+        const f = failed(classify(e));
+        if (end.status === "completed") end = f;
+      }
       // 既に終わっていた（人が中断した・回復した）なら、遅れて届いた結果は取り込まない
-      await this.control.end(key, run.id, { ...end, log: [...log] }, result);
+      await this.control.end(key, run, { ...end, log: [...log] }, result);
     };
     job.done = exec().finally(() => this.local.delete(run.id));
   }

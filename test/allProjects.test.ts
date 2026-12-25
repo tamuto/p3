@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { cp, mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { chatgptAccount } from "../packages/tasks/src/core/chatgpt.ts";
 import type { P3Context } from "../packages/tasks/src/core/context.ts";
 import { fixedSettings, resolveMachineSettings } from "../packages/tasks/src/core/machineSettings.ts";
@@ -16,6 +16,7 @@ import { GENERATION_HEADER, projectsRoutes } from "../packages/app/src/server/ap
 import { singleProjectApp, startServer } from "../packages/app/src/server/server.ts";
 import type { ServerEvent } from "../packages/tasks/src/shared/types.ts";
 import { makeRepo, newRequest, newTask, openTestProject, tempDir, writeTestProject } from "./helpers.ts";
+import { freePort } from "./ui/env.ts";
 
 /** 外から開け閉めできる Preflight のエンジン（開くまで待つ。取り消せる） */
 class GateEngine implements PreflightEngine {
@@ -249,6 +250,41 @@ describe("プロジェクトを跨ぐ API", () => {
     expect((await s.at("alpha")("GET", `/requests/${req.id}`)).body.request.title).toBe("共通の要望");
   });
 
+  it("名前をエンコードした要求（%61lpha）も同じ API に届く。後ろの同じ名前・クエリ・本文・接続元・中断もそのまま渡り、世代の確かめも変わらない", async () => {
+    const { app, registry, call, gen } = await setup(["alpha"]);
+    const ctx = await registry.open("alpha");
+    const { id } = await newRequest(ctx, { title: "元", status: "draft" });
+    const headers = { [GENERATION_HEADER]: gen("alpha") };
+    const both = async (path: string) => {
+      const [plain, encoded] = [await call("GET", `/projects/alpha${path}`), await call("GET", `/projects/%61lpha${path}`)];
+      expect(encoded).toEqual(plain);
+      return encoded;
+    };
+    expect((await both(`/requests/${id}`)).body.request).toMatchObject({ id, title: "元" });
+    expect((await both("/projects/alpha/x?y=/projects/alpha")).body.error).toBe("API がありません: GET /projects/alpha/x");
+    expect((await both("/")).status).toBe(404);
+    expect((await both("/files/data?path=requests%2F&x=%2Fprojects%2Falpha")).status).toBeGreaterThanOrEqual(400);
+
+    expect((await call("PATCH", `/projects/%61lpha/requests/${id}`, { title: "変えた" }, { ...headers, "x-p3-actor": "human:taro" })).status).toBe(200);
+    expect(ctx.ws.requests.get(id)).toMatchObject({ title: "変えた", updatedBy: "human:taro" });
+    expect(await call("PATCH", `/projects/%61lpha/requests/${id}`, { title: "届かない" })).toMatchObject({ status: 428, body: { code: "generation_required" } });
+    expect(await call("PATCH", `/projects/%61lpha/requests/${id}`, { title: "届かない" }, { [GENERATION_HEADER]: "old" })).toMatchObject({ status: 409, body: { code: "changed" } });
+    expect(ctx.ws.requests.get(id)!.title).toBe("変えた");
+
+    const listeners = () => (ctx.ws as unknown as { listeners: Set<unknown> }).listeners.size;
+    const before = listeners();
+    for (const name of ["alpha", "%61lpha"]) {
+      const from = async (address: string) => (await app.request(`/projects/${name}/chatgpt`, { headers: { host: "localhost" } }, { incoming: { socket: { remoteAddress: address } } })).status;
+      expect([await from("127.0.0.1"), await from("203.0.113.9")], name).toEqual([200, 403]);
+      const stop = new AbortController();
+      const events = await app.request(`/projects/${name}/events`, { signal: stop.signal });
+      await vi.waitFor(() => expect(listeners(), name).toBe(before + 1));
+      stop.abort();
+      await events.body!.cancel().catch(() => undefined);
+      await vi.waitFor(() => expect(listeners(), name).toBe(before));
+    }
+  });
+
   it("2つのプロジェクトで同時に Preflight・生成を動かし、片方の取消は他方に効かない", async () => {
     const engines = { alpha: new GateEngine(), beta: new GateEngine() };
     const summarizers = { alpha: new GateSummarizer(), beta: new GateSummarizer() };
@@ -363,8 +399,7 @@ describe("ProjectRegistry: データのフォルダの監視の障害", () => {
     engines.beta.release();
     for (const n of ["alpha", "beta"] as const) expect((await runs[n].ctx.preflight.wait(runs[n].rid, runs[n].run))?.status).toBe("completed");
     // 立て直す（既定の待ち 1 秒）
-    for (let i = 0; i < 40 && watcher.state !== "watching"; i++) await new Promise((r) => setTimeout(r, 50));
-    expect(watcher.state).toBe("watching");
+    await vi.waitFor(() => expect(watcher.state).toBe("watching"), { timeout: 15_000, interval: 50 });
   });
 });
 
@@ -388,26 +423,45 @@ describe("本物の待ち受け（--all-projects）", () => {
     await writeTestProject(dataDir, { repos: [] });
     const prev = process.env.XDG_CONFIG_HOME;
     process.env.XDG_CONFIG_HOME = join(root, "cfg");
+    let server: Awaited<ReturnType<typeof startServer>> | undefined;
     await mkdir(join(root, "cfg", "infodb-p3"), { recursive: true });
     await writeFile(join(root, "cfg", "infodb-p3", "config.yaml"), `projects:\n  alpha:\n    dir: ${dataDir}\n`);
     try {
-      const port = 4300 + Math.floor(Math.random() * 500);
-      const server = await startServer({ allProjects: true, port, host: "127.0.0.1", settings: resolveMachineSettings({ settings: {} }, {}) });
+      const port = await freePort();
+      server = await startServer({ allProjects: true, port, host: "127.0.0.1", settings: resolveMachineSettings({ settings: {} }, {}) });
       const base = `http://127.0.0.1:${port}/api`;
       const top = await (await fetch(`${base}/chatgpt`)).json();
       expect(top).toMatchObject({ connected: false, engine: null });
       const inProject = await (await fetch(`${base}/projects/alpha/chatgpt`)).json();
       expect(inProject.engine).toMatchObject({ name: "codex" });
       expect(await server.close({ timeoutMs: 1000 })).toEqual({ pending: 0 });
+      server = undefined;
       await expect(fetch(`${base}/mode`)).rejects.toThrow("fetch failed");
     } finally {
+      await server?.close({ timeoutMs: 1000 });
       process.env.XDG_CONFIG_HOME = prev;
     }
   });
 });
 
+it("空きポートを取って起こせば、複数のサーバを同時に動かしてもそれぞれに繋がり、止めた後に待ち受けが残らない", async () => {
+  const servers: { port: number; server: Awaited<ReturnType<typeof startServer>> }[] = [];
+  const status = (port: number) => fetch(`http://127.0.0.1:${port}/api/requests`).then((r) => r.status);
+  try {
+    for (let i = 0; i < 4; i++) {
+      const { dataDir } = await makeRepo();
+      const port = await freePort();
+      servers.push({ port, server: await startServer({ dataDir, port, host: "127.0.0.1", settings: resolveMachineSettings({ settings: {} }, {}) }) });
+    }
+    expect(await Promise.all(servers.map((s) => status(s.port)))).toEqual(servers.map(() => 200));
+  } finally {
+    await Promise.all(servers.map((s) => s.server.close({ timeoutMs: 1000 })));
+  }
+  for (const s of servers) await expect(status(s.port)).rejects.toThrow("fetch failed");
+});
+
 describe("p3 serve --all-projects の引数", () => {
-  const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+  const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
   const run = (args: string[]) => spawnSync(process.execPath, [BIN, ...args], { encoding: "utf8", env: { ...process.env, XDG_CONFIG_HOME: tempDir("p3-cfg-") } });
   it("serve 以外・--project / --dir と一緒には使えない", () => {
     expect(run(["ls", "--all-projects"])).toMatchObject({ status: 1, stderr: expect.stringContaining("p3 serve でだけ") });

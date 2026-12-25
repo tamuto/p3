@@ -1,12 +1,11 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
-import { TASK_STATUS_LABEL, type ArchivedTaskList } from "../../../../shared/types.ts";
+import { TASK_STATUS_LABEL } from "../../../../shared/types.ts";
 import { Alert, Button, Empty, Loading, PlainButton } from "@infodb/p3-shared/web/ui.tsx";
 import { api } from "../../../lib/api.ts";
 import { useAppCtx } from "../../../lib/appCtx.ts";
 import { fmtTime } from "../../../lib/format.ts";
-import { latestOnly, STALE } from "../../../lib/latest.ts";
 import { useRequestData } from "../../../lib/requestData.tsx";
+import { useLatestLoad } from "../../../lib/useLatestLoad.ts";
 
 /**
  * アーカイブしたタスクの一覧（閲覧専用）。API の archived-tasks だけを読み、通常のタスクの配列・完了数には足さない。
@@ -20,25 +19,7 @@ function ArchivePage() {
   const ctx = useAppCtx();
   const { request } = useRequestData();
   const navigate = useNavigate();
-  const [list, setList] = useState<ArchivedTaskList>();
-  const [error, setError] = useState<string | null>(null);
-  const latest = useRef(latestOnly());
-
-  const load = async () => {
-    try {
-      const r = await latest.current.run(() => api.archivedTasks(request.id));
-      if (r === STALE) return;
-      setList(r);
-      setError(null);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-
-  useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [request.id, ctx.tick]);
+  const { value: list, error, reload } = useLatestLoad(request.id, ctx.tick, () => api.archivedTasks(request.id));
 
   const open = (id: string) => void navigate({ to: ".", search: (prev) => ({ ...prev, archived: id, task: undefined }) });
 
@@ -49,8 +30,8 @@ function ArchivePage() {
       </p>
       {error && (
         <Alert box tone="warn">
-          アーカイブの一覧を読み込めませんでした{list ? "（表示は前の内容のまま）" : ""}: {error}{" "}
-          <Button variant="link" onClick={() => void load()}>
+          アーカイブの一覧を読み込めませんでした{list ? "（表示は前の内容のまま）" : ""}: {error.message}{" "}
+          <Button variant="link" onClick={() => void reload()}>
             もう一度読み込む
           </Button>
         </Alert>

@@ -3,7 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { selectCarryover } from "../packages/tasks/src/core/preflight/carryover.ts";
 import type { PreflightEngine, PreflightJob } from "../packages/tasks/src/core/preflight/engine.ts";
 import { MockEngine } from "../packages/tasks/src/core/preflight/mockEngine.ts";
@@ -154,14 +154,19 @@ describe("以前の本文へのメモ", () => {
     const { ctx, rid, preflight, rewrite, file } = await setup();
     await preflight();
     const before = await ctx.preflight.addNote(rid, "前の本文へのメモ", "human:a");
+    // 後のメモの作成時刻が前のメモより古くなる（時計が巻き戻った）条件にする
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(before.createdAt) - 1000 });
     expect(before.requestHash).toMatch(/^[0-9a-f]{16}$/);
     await rewrite("書き直した本文");
     const after = await ctx.preflight.addNote(rid, "今の本文へのメモ", "human:a");
+    vi.useRealTimers();
+    expect(after.createdAt < before.createdAt).toBe(true);
     const r2 = await preflight();
     expect(r2.notes).toEqual([after.id]);
     expect(file(r2.id, "carryover.md")).toContain("以前の本文へのメモ 1 件は渡していません");
     expect(file(r2.id, "carryover.md")).not.toContain("前の本文へのメモ\n");
-    expect((await ctx.ws.notes.list(rid)).notes.map((n) => n.id)).toEqual([before.id, after.id]);
+    // どちらも1件ずつ残る（一覧は作成時刻の順なので、並びは問わない）
+    expect((await ctx.ws.notes.list(rid)).notes.map((n) => n.id).toSorted()).toEqual([before.id, after.id].toSorted());
     // 本文を元に戻せば、渡していないメモはまた渡す
     await rewrite("短い");
     expect((await selectCarryover(ctx.ws, rid)).notes.map((n) => n.id)).toEqual([before.id]);
@@ -182,7 +187,7 @@ describe("以前の本文へのメモ", () => {
   });
 });
 
-const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
 function p3(dataDir: string, args: string[], input?: string) {
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("P3_"))), XDG_CONFIG_HOME: tempDir("p3-config-"), P3_ACTOR: "ai:test" };
   const r = spawnSync(process.execPath, [BIN, "--dir", dataDir, ...args], { encoding: "utf8", env, input, cwd: dataDir });

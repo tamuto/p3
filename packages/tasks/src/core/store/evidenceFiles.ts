@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { dataFs, nowIso } from "@infodb/p3-shared/node/fsutil.ts";
 import { EVIDENCE_FILE_FORMAT_LIST, type EvidenceFile } from "../../shared/types.ts";
 import { EVIDENCE_FILE_ID, EvidenceFileError, type EvidenceFileOp } from "../../features/requirements/shared/evidenceFiles.ts";
-import { AttachmentError, extOf, inspectAttachment, newFileId, sha256 } from "./attachments.ts";
+import { AttachmentError, extOf, inspectAttachment, newFileId, placeOriginal, sha256 } from "./attachments.ts";
 
 /** 足すファイル（CLI・API から） */
 export interface EvidenceFileInput {
@@ -61,25 +61,24 @@ export class EvidenceFileStore {
   }
 
   /**
-   * 確かめたファイルの原本を置き、一覧に足す操作を返す。途中で失敗したら置いたものを消して投げる。
-   * 一覧に載せられなかったら、呼ぶ側が discard で消す
+   * 確かめたファイルの原本を置き、一覧に足す操作を返す。ID が使われていれば作り直すので、この後は返した操作の ID を使う。
+   * 途中で失敗したら置いたものを消して投げる。一覧に載せられなかったら、呼ぶ側が discard で消す
    */
   async place(rid: string, tid: string, checked: ReturnType<EvidenceFileStore["check"]>): Promise<EvidenceFileOp[]> {
-    const placed: string[] = [];
+    const placed: Extract<EvidenceFileOp, { op: "add" }>[] = [];
     try {
       for (const { data, file } of checked) {
-        const tmp = join(this.dir(rid, tid), `.tmp-${file.id}`);
-        await dataFs.mkdir(tmp, { recursive: true });
-        await dataFs.writeFile(join(tmp, `file.${extOf(file.format)}`), data);
-        await dataFs.writeFile(join(tmp, "meta.json"), JSON.stringify({ id: file.id, format: file.format, bytes: file.bytes, sha256: sha256(data) }, null, 2) + "\n");
-        await dataFs.rename(tmp, join(this.dir(rid, tid), file.id));
-        placed.push(file.id);
+        const id = await placeOriginal(this.dir(rid, tid), file.id, () => newFileId("E", file.createdAt), (next) => [
+          [`file.${extOf(file.format)}`, data],
+          ["meta.json", JSON.stringify({ id: next, format: file.format, bytes: file.bytes, sha256: sha256(data) }, null, 2) + "\n"],
+        ]);
+        placed.push({ op: "add", file: { ...file, id } });
       }
     } catch (e) {
-      await this.discard(rid, tid, [...placed, ...checked.map((c) => `.tmp-${c.file.id}`)]);
+      await this.discard(rid, tid, placed.map((p) => p.file.id));
       throw e;
     }
-    return checked.map(({ file }) => ({ op: "add", file }));
+    return placed;
   }
 
   /** 原本を消す（一覧から外した後・一覧に載らなかったもの）。先に名前を変えてから消す。無ければ何もしない */

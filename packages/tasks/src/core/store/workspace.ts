@@ -17,7 +17,7 @@ import { EvidenceFileStore } from "./evidenceFiles.ts";
 import { DataWatcher, type DataWatcherOptions } from "./dataWatcher.ts";
 import { NoteStore } from "./noteStore.ts";
 import { PreflightStore } from "./preflightStore.ts";
-import { writeProjectFile, writeQualityFile } from "./projectFile.ts";
+import { readProjectText, writeProjectFile, writeQualityFile } from "./projectFile.ts";
 import { resolveRefs, type ResolvedRef } from "../repoRefs.ts";
 import { RELEASE_NOTES_DIR, ReleaseNoteStore, releaseGenerationStore } from "../../features/releaseNotes/core/store.ts";
 import type { MilestoneRunFiles } from "../milestoneRuns.ts";
@@ -376,7 +376,7 @@ export class Workspace {
   }
 
   private async readProject(): Promise<ProjectConfig> {
-    const text = await readFile(join(this.dataDir, "project.yaml"), "utf8").catch(() => "");
+    const text = await readProjectText(join(this.dataDir, "project.yaml"));
     return normalizeProject((YAML.parse(text) ?? {}) as Record<string, unknown>);
   }
 
@@ -445,12 +445,14 @@ export class Workspace {
       // 要望の作成・削除（git pull でフォルダごと増減することもある）
       const known = !!this.requests.get(rid);
       await this.requests.reload(rid);
-      if (!known && this.requests.get(rid)) await this.tasksOf(rid).load();
+      if (!this.requests.get(rid)) this.taskCollections.delete(rid);
+      else if (!known) await this.tasksOf(rid).load();
       this.emit({ type: "changed", kind: "request", request: rid });
     } else if (kind === "tasks" && file?.endsWith(".md")) {
       const id = file.slice(0, -3);
       if (!TASK_ID.test(id)) return;
-      await this.tasksOf(rid).reload(id);
+      // 要望が無い（消えた・まだ届いていない）なら読まない。要望が読めたときに全部読む
+      if (this.requests.get(rid)) await this.tasksOf(rid).reload(id);
       this.emit({ type: "changed", kind: "task", request: rid, ref: `${rid}/${id}` });
     } else if (kind === "preflight") {
       this.emit({ type: "changed", kind: "preflight", request: rid });

@@ -171,11 +171,10 @@ export async function updateTask(
 ): Promise<TaskResult> {
   const col = ctx.ws.tasksOf(rid);
   const { acceptance, blockOp, files, ...rest } = patch;
-  // 証拠のファイル: 先に全部を確かめ（何も書かない）、原本を置く。一覧に載せるのはタスクの保存の中
+  // 証拠のファイル: 先に全部を確かめる（何も書かない）
   const store = ctx.ws.evidenceFiles;
   const checked = files?.add?.length ? store.check(files.add, opts.actor) : [];
   if (checked.length && "missing" in (await col.peek(tid))) throw new NotFoundError(`${rid}/${tid}`);
-  const fileOps: EvidenceFileOp[] = [...(checked.length ? await store.place(rid, tid, checked) : []), ...(files?.rm ?? []).map((id): EvidenceFileOp => ({ op: "rm", id }))];
   // 基準・証拠は操作（acceptance）、停止は操作（blockOp）でだけ変える（値・履歴をそのまま書く道は持たない）
   const plain = withoutManaged(rest, TASK_FIELD_GROUPS);
   const next: Partial<Task> = { ...plain };
@@ -184,6 +183,8 @@ export async function updateTask(
     next.repo = patch.repo ?? null;
   }
   for (const o of patch.repoOutputs ?? []) checkRepoTarget(ctx.ws, o.repo);
+  // 原本を置くのは、断る確かめが全部済んだ後（ここより後の失敗は、下で今回の原本を消す）
+  const fileOps: EvidenceFileOp[] = [...(checked.length ? await store.place(rid, tid, checked) : []), ...(files?.rm ?? []).map((id): EvidenceFileOp => ({ op: "rm", id }))];
   let reworkSkipped: string | undefined;
   // 停止の操作だけで何も変わらない（同じ内容の付け直し・付いていない解除）なら書かない（rev を上げない）
   const onlyBlock = !!blockOp && !acceptance?.length && !fileOps.length && Object.keys(next).length === 0;
@@ -212,7 +213,8 @@ export async function updateTask(
           if (acceptanceChanged(fresh, changedTo)) out = { ...out, ...changedTo };
           else if (acceptanceSeqChanged(fresh, changedTo)) out = { ...out, acceptanceSeq: changedTo.acceptanceSeq };
         }
-        if (fileOps.length) out = { ...out, evidenceFiles: applyEvidenceFileOps(fresh, fileOps) };
+        // 一緒に変えた基準に付けられるよう、変えた後の値で確かめる
+        if (fileOps.length) out = { ...out, evidenceFiles: applyEvidenceFileOps({ ...fresh, ...out }, fileOps) };
         // 手戻り（完了からの再開）。書く直前の値と保存する値で決める
         const rw = reworkOf(fresh, { status });
         if (!rw) return out;
@@ -225,7 +227,8 @@ export async function updateTask(
     );
   const task = await write().catch(async (e: unknown) => {
     if (e instanceof NoChange && unchanged) return unchanged;
-    await store.discard(rid, tid, checked.map((c) => c.file.id));
+    // 消すのは今回置いたものだけ（確かめたときの ID は、重なって作り直していれば別のファイルのもの）
+    await store.discard(rid, tid, fileOps.flatMap((o) => (o.op === "add" ? [o.file.id] : [])));
     throw e;
   });
   if (files?.rm?.length) await store.discard(rid, tid, files.rm);
@@ -263,7 +266,8 @@ export async function createRequest(ctx: P3Context, input: Partial<Request> & { 
     checkMilestone(ctx, inp.milestone);
     return ctx.ws.requests.create({ body: "", areas: [], tags: [], ...inp, status: "draft" }, actor);
   };
-  const { parent, ...rest } = withMilestoneId(ctx, input);
+  // p3 が管理する項目は入力から書かない（変えるときと同じ）
+  const { parent, ...rest } = withMilestoneId(ctx, withoutManaged(input, REQUEST_FIELD_GROUPS));
   const r = parent ? await withNewChild(ctx.ws, parent, rest, (inp) => create({ ...inp, title: input.title })) : await create(rest);
   changed(ctx, "request", r.id);
   if (r.parent) changed(ctx, "request", r.parent);

@@ -7,7 +7,7 @@ import { CodexImageError, ensureCodexImage, updateCodexImage } from "../packages
 import { tempDir } from "./helpers.ts";
 
 const FAKE_DOCKER = fileURLToPath(new URL("./fixtures/fake-docker.mjs", import.meta.url));
-const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
 const DAY = 86_400_000;
 
 /** PATH に置く偽の docker（このテストの node で fake-docker.mjs を動かす）と、その状態・記録のファイル */

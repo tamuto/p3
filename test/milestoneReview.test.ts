@@ -2,10 +2,10 @@
 // 異常終了の回復、所有者の分からない run の明示中断、別プロセスからの取消、終わった後の遅い結果の拒否、同時開始の制限、
 // 別プロジェクトの分離、要望・ノート・リリース済みを変えないことを確かめる（偽の app-server と偽の頼む先）。
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatgptAccount } from "../packages/tasks/src/core/chatgpt.ts";
 import { CodexWorkspaceEngine } from "../packages/tasks/src/core/preflight/codexEngine.ts";
 import type { OwnerProbe } from "../packages/tasks/src/core/preflight/owner.ts";
@@ -19,7 +19,7 @@ import type { ReviewRun } from "../packages/tasks/src/features/milestoneReview/s
 import { git, gitInit, makeRepo, newRequest, newTask, openTestProject, tempDir } from "./helpers.ts";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-reviewer.mjs", import.meta.url));
-const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
 
 function codex(scenario: string, logFile: string, launched: unknown[] = []) {
   return new CodexWorkspaceEngine({
@@ -183,15 +183,31 @@ describe("実行（偽の app-server）", () => {
     expect((await ctx.milestoneReview.wait("v1", again.id)).run.status).toBe("completed");
   });
 
-  it("中断した後に届いた結果は取り込まない", async () => {
-    const { ctx, dataDir } = await setup(codex("late", join(tempDir(), "c.log")));
+  it("中断した後に届いた結果は取り込まない。実行側のログの書き足しと中断の記録が重なっても、中断は消えない", async () => {
+    const fakeLog = join(tempDir(), "c.log");
+    const { ctx } = await setup(codex("late", fakeLog));
     const r = await ctx.milestoneReview.start("v1");
-    // 別の環境の人の明示中断と同じく、記録の上で先に終わりにする
-    await ctx.ws.milestoneReviews.finish("v1", r.id, { status: "cancelled", abandoned: { at: new Date().toISOString() } });
+    const received = () => (existsSync(fakeLog) ? readFileSync(fakeLog, "utf8") : "");
+    // 子のプロセスが頼みごとを受けてから（中断すると結果を返す状態）
+    await vi.waitFor(() => expect(received()).toContain('"turn/start"'), { timeout: 10_000 });
+    const store = ctx.ws.milestoneReviews;
+    // 実行側がログを書き足そうと run.json を読んだ直後に、別の環境の人の明示中断と同じく記録の上で終わりにする
+    // （差し替えるのはこの書き足しの読み取りだけ。動いている run の見回りも同じ store で読んでいる）
+    const writer = Object.create(store) as typeof store;
+    let finishing: Promise<unknown> | undefined;
+    writer.readRun = async (mid, run) => {
+      const cur = await store.readRun(mid, run);
+      finishing = store.finish(mid, run, { status: "cancelled", abandoned: { at: new Date().toISOString() } });
+      await new Promise((done) => setTimeout(done, 100));
+      return cur;
+    };
+    await writer.updateRunning("v1", r.id, (x) => ({ ...x, log: [...x.log, { at: new Date().toISOString(), kind: "info", text: "書き足し" }] }));
+    await finishing;
     const d = await ctx.milestoneReview.wait("v1", r.id);
     expect(d.run.status).toBe("cancelled");
     expect(d.result).toBeUndefined();
-    expect(dataDir).toBeTruthy();
+    expect(received()).toContain('"turn/interrupt"');
+    expect(ctx.milestoneReview.running()).toBe(0);
   });
 
   it("時間切れは timeout で失敗にする", async () => {

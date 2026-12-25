@@ -1,6 +1,7 @@
+import { failed, failure, jsonBody, optionalJsonBody } from "./failure.ts";
 import { newRequestId } from "@infodb/p3-shared/node/fsutil.ts";
 import { MILESTONE_VERSION } from "../../shared/milestoneOrder.ts";
-import { apiError } from "../../core/errorOutcome.ts";
+import { InputError } from "../../core/inputError.ts";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
@@ -20,13 +21,14 @@ import { getArchivedTask, listArchivedTasks } from "../../core/store/archivedTas
 import { completionCheckOf, hierarchyNow, resolvedIssue } from "../../core/requestStatus.ts";
 import { hierarchyView } from "../../core/hierarchy.ts";
 import { chatgptRoutes } from "./chatgptRoutes.ts";
+import { contentDisposition } from "./contentDisposition.ts";
 import { userThemeRoutes, userThemeScriptRoute } from "../../features/settings/server/userThemeRoutes.ts";
 import { AI_MANIFEST } from "./manifest.ts";
 import { repoRoutes } from "../../features/settings/server/repoRoutes.ts";
 import { releaseNoteRoutes } from "../../features/releaseNotes/server/releaseNoteRoutes.ts";
 import { milestoneReviewRoutes } from "../../features/milestoneReview/server/milestoneReviewRoutes.ts";
 import { archiveTask, checkMilestoneRemoval, createRequest, createTask, orderChildren, updateRequest, updateTask, saveClarifyAnswer } from "../../core/requestOps.ts";
-import { CancelRefusedError, PulseInputError } from "../../core/preflight/service.ts";
+import { CancelRefusedError } from "../../core/preflight/service.ts";
 
 /**
  * ブラウザ用のローカル API。AI や人の操作は CLI（ファイルを直接読み書き）が主で、ここは画面のため。
@@ -156,7 +158,7 @@ function download(c: Context, data: Buffer, format: FileFormat, name: string) {
   const file = safeFileName(name, format);
   return c.body(new Uint8Array(data), 200, {
     "Content-Type": ATTACHMENT_TYPES[format],
-    "Content-Disposition": `${format === "png" || format === "jpeg" ? "inline" : "attachment"}; filename="${file.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(file)}`,
+    "Content-Disposition": contentDisposition(format === "png" || format === "jpeg" ? "inline" : "attachment", file),
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "default-src 'none'",
     "Cache-Control": "private, no-cache",
@@ -174,21 +176,25 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
 
   // エラーの状態と code は core/errorOutcome.ts の表（CLI の終了コードと同じ所）。版の競合は今の値（要望・タスク）を添える
   app.onError((err, c) => {
-    if (err instanceof ConflictError) {
-      const current = err.id.includes("/") ? ws.task(err.id) : c.req.param("tid") ? ws.tasksOf(c.req.param("rid")!).get(err.id) : ws.requests.get(err.id);
-      return c.json({ error: err.message, code: "rev_conflict", current }, 409);
-    }
-    if (err instanceof z.ZodError) return c.json({ error: "invalid input", issues: err.issues }, 400);
-    const r = apiError(err);
-    if (r) return c.json(r.body, r.status);
-    console.error(err);
-    return c.json({ error: err.message }, 400);
+    if (!(err instanceof ConflictError)) return failed(err, c);
+    const current = err.id.includes("/") ? ws.task(err.id) : c.req.param("tid") ? ws.tasksOf(c.req.param("rid")!).get(err.id) : ws.requests.get(err.id);
+    return c.json({ error: err.message, code: "rev_conflict", current }, 409);
   });
 
   /** パスの要望 ID（存在しなければ 404） */
   const rid = (c: Context) => ws.requests.require(c.req.param("rid")!).id;
-  /** パスのタスク ID（T3 / 3 も可） */
-  const tid = (c: Context) => normalizeTaskId(c.req.param("tid")!) ?? c.req.param("tid")!;
+  /** パスのタスク ID（T3 / 3 も可。タスクの ID の形でなければ 404） */
+  const tid = (c: Context) => {
+    const raw = c.req.param("tid")!;
+    const id = normalizeTaskId(raw);
+    if (!id) throw new NotFoundError(raw);
+    return id;
+  };
+  /** 送られたファイル（multipart） */
+  const upload = (c: Context) =>
+    c.req.parseBody().catch(() => {
+      throw new InputError("送られたファイルの形を読めません");
+    });
 
   // --- meta ---------------------------------------------------------------
   app.get("/project", (c) =>
@@ -202,7 +208,7 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
     }),
   );
   app.put("/project", async (c) => {
-    const { milestonesVersion, milestones: rows, ...patch } = projectPatch.parse(await c.req.json());
+    const { milestonesVersion, milestones: rows, ...patch } = projectPatch.parse(await jsonBody(c));
     // 使っている要望・リリースノートのあるマイルストーンは消さない（CLI の milestone rm と同じ規則）
     if (rows) await checkMilestoneRemoval(ctx, rows.flatMap((m) => (m.id ? [m.id] : [])));
     // 新しい行（id なし）には ID を振る。人には版だけを見せる
@@ -239,7 +245,7 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
     return c.json(hierarchyNow(ws).children(parent).flatMap((r) => rows.get(r.id) ?? []));
   });
   app.post("/requests", async (c) => {
-    const b = unnull(requestInput.parse(await c.req.json()));
+    const b = unnull(requestInput.parse(await jsonBody(c)));
     return c.json(await createRequest(ctx, b, actorOf(c)), 201);
   });
   app.get("/requests/:rid", async (c) => {
@@ -258,7 +264,7 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
     });
   });
   app.patch("/requests/:rid", async (c) => {
-    const { rev, ...patch } = requestPatch.parse(await c.req.json());
+    const { rev, ...patch } = requestPatch.parse(await jsonBody(c));
     return c.json(await updateRequest(ctx, rid(c), unnull(patch) as Partial<Request>, { expectedRev: expectedRev(c, { rev }), actor: actorOf(c) }));
   });
 
@@ -273,7 +279,7 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
         on: z.string().optional(),
         rev: z.number().int().optional(),
       })
-      .parse(await c.req.json());
+      .parse(await jsonBody(c));
     const id = rid(c);
     const run = await preflight.get(id, b.run);
     if (!run) throw new NotFoundError(b.run);
@@ -286,7 +292,7 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
 
   /** 子の表示順（直下の子を全部、上から順に。CLI の request order と同じ操作） */
   app.put("/requests/:rid/child-order", async (c) => {
-    const { children, rev } = childOrderInput.parse(await c.req.json());
+    const { children, rev } = childOrderInput.parse(await jsonBody(c));
     const id = rid(c);
     const r = await orderChildren(ctx, id, children, { expectedRev: expectedRev(c, { rev }), actor: actorOf(c) });
     return c.json({ request: r, children: hierarchyNow(ws).children(id).map((k) => k.id) });
@@ -295,7 +301,7 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
   // --- 品質基準（project.yaml の quality。core/quality.ts） ----------------------------
   app.get("/quality", (c) => c.json({ quality: qualityState(ws) }));
   app.post("/quality", async (c) => {
-    const { ops } = z.object({ ops: z.array(qualityOp).min(1).max(200) }).parse(await c.req.json());
+    const { ops } = z.object({ ops: z.array(qualityOp).min(1).max(200) }).parse(await jsonBody(c));
     return c.json({ quality: await updateQuality(ws, ops as QualityOp[]) });
   });
 
@@ -305,7 +311,7 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
     return c.json(listTasks(ctx, { request: rid(c), status: status?.split(","), area, q, blocked: blocked === "true" }));
   });
   app.post("/requests/:rid/tasks", async (c) => {
-    const raw = taskCreate.parse(await c.req.json());
+    const raw = taskCreate.parse(await jsonBody(c));
     const { repo, ...b } = unnull(raw);
     // 作業先は null（作業先なし）を残す。書かなければ既定（requestOps.createTask）
     const input = { ...b, ...("repo" in raw ? { repo: raw.repo ?? null } : {}) } as Partial<Task> & { title: string };
@@ -317,7 +323,7 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
     return c.json({ task, acceptance: acceptanceStatus(task) ?? null });
   });
   app.patch("/requests/:rid/tasks/:tid", async (c) => {
-    const { rev, acceptance, blockOp: bop, ...patch } = taskPatch.parse(await c.req.json());
+    const { rev, acceptance, blockOp: bop, ...patch } = taskPatch.parse(await jsonBody(c));
     const next = {
       ...(bop ? { blockOp: bop } : {}),
       ...(unnull(patch) as Partial<Task>),
@@ -347,7 +353,7 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
 
   // --- タスクの証拠のファイル（一覧はタスクの evidenceFiles。足す・外すは updateTask。原本は一覧にある ID だけ） ------------------------
   app.post("/requests/:rid/tasks/:tid/files", bodyLimit({ maxSize: ATTACHMENT_LIMITS.xlsxBytes + 1024 * 1024, onError: (c) => c.json({ error: "大きすぎます" }, 413) }), async (c) => {
-    const form = await c.req.parseBody();
+    const form = await upload(c);
     const file = form.file;
     if (!(file instanceof File)) return c.json({ error: "file（ファイル）を付けてください" }, 400);
     const text = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined);
@@ -372,7 +378,7 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
   app.post("/requests/:rid/preflight", async (c) => {
     const body = z
       .object({ engine: z.enum(["codex", "mock"]).optional(), note: z.string().optional() })
-      .parse(await c.req.json().catch(() => ({})));
+      .parse(await optionalJsonBody(c));
     const id = rid(c);
     const actor = actorOf(c);
     // タスク化した後の要望は再評価しない（開始に付けるメモも残さない）
@@ -383,7 +389,8 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
       return c.json(await preflight.start(id, { engine: body.engine, actor }), 202);
     } catch (e) {
       if (!note) throw e;
-      return c.json({ error: (e as Error).message, note }, 400);
+      const { status, body: failedBody } = failure(e);
+      return c.json({ ...failedBody, note }, status);
     }
   });
   app.get("/requests/:rid/notes", async (c) => {
@@ -400,7 +407,7 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
     });
   });
   app.post("/requests/:rid/notes", async (c) => {
-    const { body } = z.object({ body: z.string() }).parse(await c.req.json());
+    const { body } = z.object({ body: z.string() }).parse(await jsonBody(c));
     return c.json(await preflight.addNote(rid(c), body, actorOf(c)), 201);
   });
   // run ごとに、評価対象と今の要望が同じか（inputMatch）を添える
@@ -410,12 +417,7 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
   });
   // 最新の Preflight と見ている run の今の状態（ディスクから読むだけ。開いている要望の画面が軽く確かめる）。キャッシュの要望は使わない
   app.get("/requests/:rid/preflight-status", async (c) => {
-    try {
-      return c.json(await preflight.pulse(c.req.param("rid"), c.req.query("run")));
-    } catch (e) {
-      if (e instanceof PulseInputError) return c.json({ error: e.message }, 400);
-      throw e;
-    }
+    return c.json(await preflight.pulse(c.req.param("rid"), c.req.query("run")));
   });
   app.get("/requests/:rid/preflight/:run", async (c) => {
     const id = rid(c);
@@ -437,17 +439,12 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
   app.get("/requests/:rid/attachments", async (c) => c.json({ ...(await ws.attachments.list(rid(c))), limits: ATTACHMENT_LIMITS }));
   app.post("/requests/:rid/attachments", bodyLimit({ maxSize: ATTACHMENT_LIMITS.xlsxBytes + 1024 * 1024, onError: (c) => c.json({ error: "大きすぎます" }, 413) }), async (c) => {
     const id = rid(c);
-    const form = await c.req.parseBody();
+    const form = await upload(c);
     const file = form.file;
     if (!(file instanceof File)) return c.json({ error: "file（ファイル）を付けてください" }, 400);
     const text = (v: unknown) => (typeof v === "string" ? v : undefined);
-    try {
-      const a = await preflight.addAttachment(id, { data: Buffer.from(await file.arrayBuffer()), name: file.name, description: text(form.description), source: text(form.source) }, actorOf(c));
-      return c.json(a, 201);
-    } catch (e) {
-      if (e instanceof AttachmentError) return c.json({ error: e.message }, 400);
-      throw e;
-    }
+    const a = await preflight.addAttachment(id, { data: Buffer.from(await file.arrayBuffer()), name: file.name, description: text(form.description), source: text(form.source) }, actorOf(c));
+    return c.json(a, 201);
   });
   app.get("/requests/:rid/attachments/:aid", async (c) => {
     const { meta, data } = await ws.attachments.content(rid(c), c.req.param("aid")).catch((e) => {
@@ -482,7 +479,7 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
   // acknowledgeStopped: 動いているか確かめられない run を、人が止まっていることを確かめて中断にする。完了した run・動いている run への
   // 確認は 409（code）。無い run は 404
   app.post("/requests/:rid/preflight/:run/cancel", async (c) => {
-    const body = z.object({ acknowledgeStopped: z.boolean().optional() }).parse(await c.req.json().catch(() => ({})));
+    const body = z.object({ acknowledgeStopped: z.boolean().optional() }).parse(await optionalJsonBody(c));
     try {
       const r = await preflight.cancelRun(rid(c), c.req.param("run"), { acknowledgeStopped: body.acknowledgeStopped, actor: actorOf(c) });
       return c.json({ state: r.state, message: r.message, run: r.run, ...(r.acknowledgeable ? { acknowledgeable: true } : {}) });
@@ -506,7 +503,7 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
         expectedCriteria: z.array(z.object({ id: z.string(), text: z.string() })),
       })
       .partial()
-      .parse(await c.req.json());
+      .parse(await jsonBody(c));
     if (patch.acceptanceCriteria !== undefined && expectedCriteria === undefined) {
       return c.json({ error: "受け入れ基準を直すときは expectedCriteria（編集を始めたときの基準）を渡してください", code: "acceptance_invalid" }, 400);
     }
@@ -517,12 +514,12 @@ export function apiRoutes(ctx: P3Context, opts: { notify?: (kind: "user" | "chat
     const { expectedTitle, ...patch } = z
       .object({ title: z.string(), description: z.string(), include: z.boolean(), expectedTitle: z.string() })
       .partial()
-      .parse(await c.req.json());
+      .parse(await jsonBody(c));
     return c.json(await preflight.updateChild(rid(c), c.req.param("run"), c.req.param("key"), patch, { expectedTitle }));
   });
   app.get("/requests/:rid/preflight/:run/materialize", async (c) => c.json(await preflight.previewMaterialize(rid(c), c.req.param("run"))));
   app.post("/requests/:rid/preflight/:run/materialize", async (c) => {
-    const raw = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const raw = (await optionalJsonBody(c)) as Record<string, unknown>;
     // 以前の置き換えられるタスクのアーカイブの指定は、何も変える前に断る（置き換えは無い）
     if (raw && typeof raw === "object" && "archive" in raw) return c.json({ error: "archive（置き換えられるタスクのアーカイブ）はなくなりました。不要なタスクは個別にアーカイブしてください", code: "archive_removed" }, 400);
     const body = z.object({ version: z.string().optional() }).parse(raw);

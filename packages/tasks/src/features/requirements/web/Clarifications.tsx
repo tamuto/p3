@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { ANSWER_STATE_LABEL, answerKey, clarificationStates, runAnswersStale, type AnswerState, type Clarification, type ClarifyAnswer } from "../shared/clarify.ts";
 import type { Request } from "../../../shared/types.ts";
 import { api, failureOf, saveErrorText, type RunInfo } from "../../../web/lib/api.ts";
@@ -44,6 +44,7 @@ export function Clarifications({
   const stale = new Map(staleReason ? (request.clarifyAnswers ?? []).filter((a) => a.run === run.id).map((a) => [answerKey(a), staleReason] as const) : []);
   const items = clarificationStates(run.id, qs, request.clarifyAnswers, stale);
   const [dirtyBy, setDirtyBy] = useState<Record<string, boolean>>({});
+  const markDirty = useCallback((id: string, d: boolean) => setDirtyBy((cur) => (!!cur[id] === d ? cur : { ...cur, [id]: d })), []);
   const anyDirty = Object.values(dirtyBy).some(Boolean);
   useEffect(() => onDirty(anyDirty), [anyDirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
@@ -73,7 +74,7 @@ export function Clarifications({
             state={i.state}
             answer={i.answer}
             staleReason={i.staleReason}
-            onDirty={(d) => setDirtyBy((cur) => (cur[i.clarification.id] === d ? cur : { ...cur, [i.clarification.id]: d }))}
+            onDirty={markDirty}
             onSaved={() => {
               setSaved(true);
               onSaved();
@@ -110,7 +111,8 @@ function ClarificationCard({
   answer?: ClarifyAnswer;
   /** 以前の本文への回答の理由（Preflight に渡さない） */
   staleReason?: string;
-  onDirty: (dirty: boolean) => void;
+  /** 質問ごとの未保存の知らせ（描き直しても同じ関数） */
+  onDirty: (question: string, dirty: boolean) => void;
   onSaved: () => void;
 }) {
   const id = useId();
@@ -121,7 +123,9 @@ function ClarificationCard({
   const [error, setError] = useState<string | null>(null);
   const dirty = open && JSON.stringify(f) !== JSON.stringify(base);
   useUnsaved(dirty);
-  useEffect(() => onDirty(dirty), [dirty, onDirty]);
+  useEffect(() => onDirty(q.id, dirty), [q.id, dirty, onDirty]);
+  // 質問が消えたら、その未保存の印だけを外す（残すと評価の開始と採用が止まったままになる）
+  useEffect(() => () => onDirty(q.id, false), [q.id, onDirty]);
   const start = () => {
     const init = fieldsOf(answer);
     setF(init);

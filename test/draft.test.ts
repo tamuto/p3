@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { apiRoutes } from "../packages/tasks/src/server/api/routes.ts";
-import { discardDraft, draftOf, editDraft, isDirty, shallowEqual, syncDraft } from "../packages/tasks/src/web/lib/draft.ts";
+import { discardDraft, draftOf, editDraft, isDirty, shallowEqual, syncDraft, savedDraft } from "../packages/tasks/src/web/lib/draft.ts";
 import { latestOnly, STALE } from "../packages/tasks/src/web/lib/latest.ts";
 import { applyLoad, initialLoad } from "../packages/tasks/src/web/lib/requestLoad.ts";
 import { makeProject, newRequest } from "./helpers.ts";
@@ -119,4 +119,12 @@ describe("要望を取り直した結果の扱い", () => {
     // 初めの取得が失敗: まだ何も無い（再試行できる）
     expect(applyLoad(initialLoad(), { ok: false, message: "x" })).toEqual({ data: undefined, gone: false, error: "x" });
   });
+});
+
+it("保存が通ったら、送っている間に書き足した項目だけを未保存のまま残す", () => {
+  const sent = { title: "題", labels: "a,b", body: "本文" };
+  const d = { ...draftOf({ title: "前の題", labels: "", body: "" }, 1), value: { ...sent, body: "本文に続きを書いた" } };
+  const next = savedDraft(d, sent, { title: "題", labels: "a, b", body: "本文" }, 2);
+  expect(next).toEqual({ value: { title: "題", labels: "a, b", body: "本文に続きを書いた" }, base: { title: "題", labels: "a, b", body: "本文" }, baseRev: 2, external: null });
+  expect(isDirty(savedDraft({ ...d, value: sent }, sent, sent, 2), shallowEqual)).toBe(false);
 });

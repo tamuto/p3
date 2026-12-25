@@ -5,9 +5,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 // @ts-expect-error -- 道具は JavaScript のまま配り、型の宣言を持たない
 import { requestIdOf } from "../tools/gitstats/src/record.mjs";
+// @ts-expect-error -- 同上
+import { collect } from "../tools/gitstats/src/stats.mjs";
 
 const ID = "261222-j03n6";
 const OTHER = "261222-zzzzz";
@@ -24,7 +27,14 @@ const block = (part: string) => {
 const MERGE = block("git merge --no-ff").replace(/^git push .*\n/m, "");
 const PUSH = /^git push .*$/m.exec(block("git merge --no-ff"))?.[0] ?? "";
 const PUSH_REQ = block("git push -u origin");
-const CHECK = block("--input-type=module");
+const CHECK = block("p3-flow check");
+const noPush = (text: string) => text.replace(/^git push .*\n/m, "");
+const REVERT = noPush(block("git revert --no-commit -m 1"));
+const REAPPLY = noPush(block("git revert --no-commit <打ち消しのコミット>"));
+const PICKS = block("git log --no-merges --reverse");
+const CARRY = noPush(block("git cherry-pick -x"));
+/** 公開するコマンドの代わりに、ソースの p3-flow を動かす */
+const BIN = fileURLToPath(new URL("../tools/flow/bin/p3-flow.mjs", import.meta.url));
 const RETRY = block("git log --first-parent --format") + block("git reset --keep");
 
 const dirs: string[] = [];
@@ -59,11 +69,11 @@ class Copy {
     this.git("add", "--", path);
     this.git("commit", "-q", "-m", message, "--", path);
   }
-  /** 公開するコミットの確認。引数の行だけを差し替える */
+  /** 公開するコミットの確認。手順の呼び方を、引数を差し替えてソースの p3-flow で動かす */
   check({ branch = STAGE, id = ID, data = ".p3" } = {}) {
-    const line = `  ${STAGE} main ${ID} .p3 <<'JS'`;
-    if (!CHECK.includes(line)) throw new Error("確かめるコマンドの引数の行が SKILL.md の例と違います");
-    return this.sh(CHECK.replace(line, `  ${branch} main ${id} ${data} <<'JS'`));
+    const line = `pnpx @infodb/p3-flow check ${STAGE} main ${ID} .p3`;
+    if (CHECK.trim() !== line) throw new Error("確かめるコマンドが SKILL.md の例と違います");
+    return this.sh(`"${process.execPath}" "${BIN}" check ${branch} main ${id} ${data}\n`);
   }
 }
 
@@ -115,7 +125,7 @@ describe("手順の git を実際に動かす", () => {
     expect(a.git("rev-parse", "HEAD")).toBe(tip(STAGE));
     const theirs = tip(STAGE);
     expect(a.sh(MERGE).code).toBe(0);
-    expect(a.check()).toMatchObject({ code: 0, text: expect.stringContaining("コミット 1 件、対象外 0 件") });
+    expect(a.check()).toMatchObject({ code: 0, text: expect.stringContaining("コミット 2 件、対象外 0 件") });
     expect(a.sh(PUSH).code).toBe(0);
     expect([a.read(".p3/t"), a.read("f"), a.read("note")]).toEqual(["doing\n", "x\nlocal\n", "mine\n"]);
     expect(tip(STAGE)).toBe(a.git("rev-parse", "HEAD"));
@@ -193,6 +203,7 @@ describe("手順の git を実際に動かす", () => {
     expect(code(() => (a.git("rm", "-q", ".p3/t"), a.write(".p3/u", "1\n"), a.git("add", "."), a.git("commit", "-q", "-m", "記録の削除")))).toBe(0);
     expect(code(() => a.commit("外", "f", "y\n"))).toBe(1);
     expect(code(() => a.commit("似た名前", ".p3x/t"))).toBe(1);
+    expect(code(() => a.commit("空白で始まる名前", " .p3/t"))).toBe(1);
     expect(code(() => (a.git("mv", "f", ".p3/f"), a.git("commit", "-q", "-m", "外から移す")))).toBe(1);
     expect(code(() => a.git("commit", "-q", "--allow-empty", "-m", "空"))).toBe(1);
     mkdirSync(join(root, "data"));
@@ -221,5 +232,98 @@ describe("手順の git を実際に動かす", () => {
     a.git("commit", "-q", "--amend", "-m", `Merge branch 'work${ID}'`);
     expect(a.check()).toMatchObject({ code: 1, text: expect.stringContaining(`Merge branch 'work${ID}'`) });
     expect(existsSync(join(a.dir, "b"))).toBe(true);
+  }, 60_000);
+
+  it("公開するコミットが無ければ、HEAD が公開済みの別の要望のマージでも通る", () => {
+    const { a } = setup();
+    a.git("switch", "-q", "-c", `req/${OTHER}-x`, `origin/${STAGE}`, "--no-track");
+    a.commit(`${OTHER}/T001`, "z");
+    a.git("switch", "-q", "-C", STAGE, `origin/${STAGE}`);
+    a.git("merge", "-q", "--no-ff", "-m", `Merge ${OTHER}: req/${OTHER}-x`, `req/${OTHER}-x`);
+    a.git("push", "-q", "origin", STAGE);
+    expect(a.check()).toMatchObject({ code: 0, text: expect.stringContaining("コミット 0 件、対象外 0 件") });
+  }, 60_000);
+
+  it("途中のマージも末尾のマージも、メッセージの要望 ID で1回ずつ確かめる（両親の側のコミットも1回ずつ数える）", () => {
+    const { a } = setup();
+    a.git("switch", "-q", "-c", REQ, `origin/${STAGE}`, "--no-track");
+    const start = a.git("rev-parse", "HEAD");
+    /** 要望ブランチの途中か末尾に、このメッセージのマージを置く */
+    const merged = (message: string, last: boolean) => {
+      a.git("switch", "-q", "-C", "side", start);
+      a.commit(`${ID}/T001`, "side");
+      a.git("switch", "-q", "-C", REQ, start);
+      a.commit(`${ID}/T002`, "main");
+      a.git("merge", "-q", "--no-ff", "-m", message, "side");
+      const sha = a.git("rev-parse", "--short", "HEAD");
+      if (!last) a.commit(`${ID}/T003`, "after");
+      return { r: a.check(), sha };
+    };
+    for (const last of [true, false]) {
+      for (const message of [`Merge ${ID}: x`, `Merge ${ID}: req/${ID}-x`]) expect(merged(message, last).r, message).toMatchObject({ code: 0, text: expect.stringContaining(`コミット ${last ? 3 : 4} 件、対象外 0 件`) });
+      for (const message of [`Merge ${OTHER}: x`, `Merge ${ID}: ${OTHER}`, "Merge side"]) {
+        const { r, sha } = merged(message, last);
+        expect(r.code, message).toBe(1);
+        expect(r.text.match(/^対象外: .*$/gm), message).toEqual([expect.stringContaining(sha)]);
+      }
+    }
+  }, 60_000);
+
+  /** 手順の外す・入れ直すを動かし、記録する範囲と公開の確認を確かめて push する。返すのは足したコミット */
+  const publish = (c: Copy, script: string, branch = STAGE) => {
+    c.git("fetch", "-q");
+    const before = c.git("rev-parse", `origin/${branch}`);
+    const r = c.sh(script);
+    expect(r.code, r.text).toBe(0);
+    const checked = c.check({ branch });
+    expect(checked.code, checked.text).toBe(0);
+    const added = c.git("log", "--reverse", "--format=%H", `${before}..HEAD`).split("\n");
+    // GitStats の記録の範囲（控えた先頭から）に、足したコミットが漏れなく入る
+    expect(collect({ cwd: c.dir, since: before }).changes.map((x: { sha: string }) => x.sha).reverse()).toEqual(added);
+    c.git("push", "-q", "origin", branch);
+    return added;
+  };
+
+  it("要望を外すと後の独立した変更は残り、マージし直しでは戻らず、打ち消しの打ち消しで戻る", () => {
+    const { a, tip } = setup();
+    work(a);
+    a.commit(`${ID}/T001 2つ目`, "c");
+    expect(a.sh(MERGE).code).toBe(0);
+    const merge = a.git("rev-parse", "HEAD");
+    a.commit(`${OTHER}/T001 後の要望`, "d");
+    a.git("push", "-q", "origin", STAGE);
+    const full = a.git("rev-parse", "HEAD^{tree}");
+
+    const [revert] = publish(a, REVERT.replaceAll("<取り込みのマージ>", merge));
+    expect(a.git("ls-tree", "--name-only", "HEAD")).toBe(".p3\nd\nf");
+
+    a.git("merge", "--no-ff", "-m", `Merge ${ID}: ${REQ}`, REQ);
+    expect(a.git("rev-parse", "HEAD")).toBe(tip(STAGE));
+    expect(existsSync(join(a.dir, "b"))).toBe(false);
+
+    publish(a, REAPPLY.replaceAll("<打ち消しのコミット>", revert));
+    expect(a.git("rev-parse", "HEAD^{tree}")).toBe(full);
+  }, 60_000);
+
+  it("別のマイルストーンへは要望のコミットだけを写し、分岐元の別の要望は混ざらず、先の変更は残る", () => {
+    const { a } = setup();
+    a.git("switch", "-q", "-C", STAGE, `origin/${STAGE}`);
+    a.commit(`${OTHER}/T001 分岐元にある別の要望`, "z");
+    a.git("push", "-q", "origin", STAGE);
+    work(a);
+    a.commit(`${ID}/T002`, "c");
+    expect(a.sh(MERGE).code).toBe(0);
+    const merge = a.git("rev-parse", "HEAD");
+    a.git("push", "-q", "origin", STAGE);
+    a.git("switch", "-q", "-c", "stage/1.6.0", "origin/main", "--no-track");
+    a.commit("次の版の記録", ".p3/t", "next\n");
+    a.commit(`${OTHER}/T002 先にある変更`, "n");
+    a.git("push", "-q", "origin", "stage/1.6.0");
+
+    const picks = a.sh(PICKS.replaceAll("<取り込みのマージ>", merge)).text.trim().split("\n");
+    expect(picks).toHaveLength(2);
+    expect(publish(a, CARRY.replace("<写すコミット（古い順）>", picks.join(" ")), "stage/1.6.0")).toHaveLength(2);
+    expect(a.git("ls-tree", "--name-only", "HEAD")).toBe(".p3\nb\nc\nf\nn");
+    expect(a.read(".p3/t")).toBe("next\n");
   }, 60_000);
 });

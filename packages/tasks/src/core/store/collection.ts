@@ -1,3 +1,4 @@
+import { InputError } from "../inputError.ts";
 import { access, readFile, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseFrontmatter, stringifyFrontmatter } from "./frontmatter.ts";
@@ -84,6 +85,12 @@ export class MarkdownCollection<T extends Entity> {
   private layout: Layout;
   /** 進行中の全件の読み込みごとの「その間に変わった ID」 */
   private loads = new Set<Set<string>>();
+  /**
+   * 読み込みの始まりと変更に振る通し番号と、ID ごとの今の内容の番号。先に始めて遅れた読み込みは、番号が古いので入れない
+   * （消えた ID の番号も残す。遅れた読み込みで戻さないため）
+   */
+  private seq = 0;
+  private current = new Map<string, number>();
 
   constructor(private opts: CollectionOptions<T>) {
     this.layout = opts.layout;
@@ -99,8 +106,12 @@ export class MarkdownCollection<T extends Entity> {
     this.loads.add(touched);
     const items = new Map<string, T>();
     const errors = new Map<string, string>();
+    const began = ++this.seq;
+    /** この読み込みで、その ID を読み始めた番号（無かった ID は began） */
+    const readAt = new Map<string, number>();
     try {
       for (const id of await this.layout.scan()) {
+        readAt.set(id, ++this.seq);
         const r = await this.read(id);
         if ("item" in r) items.set(id, r.item);
         else if ("error" in r) errors.set(id, r.error);
@@ -114,12 +125,17 @@ export class MarkdownCollection<T extends Entity> {
       commit: () => {
         if (!this.loads.delete(touched)) return;
         for (const id of touched) {
+          // 間に入ったのが、この読み込みより先に始めた読み直しなら、こちらの方が新しい
+          if ((this.current.get(id) ?? 0) < (readAt.get(id) ?? began)) continue;
           const live = this.items.get(id);
           if (live) items.set(id, live);
           else items.delete(id);
           const err = this.errors.get(id);
           if (err !== undefined) errors.set(id, err);
           else errors.delete(id);
+        }
+        for (const id of new Set([...this.items.keys(), ...this.errors.keys(), ...readAt.keys()])) {
+          this.current.set(id, Math.max(this.current.get(id) ?? 0, readAt.get(id) ?? began));
         }
         this.items = items;
         this.errors.clear();
@@ -150,29 +166,33 @@ export class MarkdownCollection<T extends Entity> {
     }
   }
 
-  private touch(id: string) {
+  /** 変わったことを残す。at: 読み込みなら、読み始めた番号 */
+  private touch(id: string, at = ++this.seq) {
+    this.current.set(id, Math.max(this.current.get(id) ?? 0, at));
     for (const t of this.loads) t.add(id);
   }
 
-  private put(id: string, item: T) {
+  private put(id: string, item: T, at?: number) {
     this.items.set(id, item);
-    this.touch(id);
+    this.touch(id, at);
   }
 
-  /** 1件を読み直す。消えていれば除く */
+  /** 1件を読み直す。消えていれば除く。読んでいる間に保存・アーカイブ・後から始めた読み直しがあれば、そちらを残す */
   async reload(id: string): Promise<void> {
-    this.apply(id, await this.read(id));
+    const at = ++this.seq;
+    const r = await this.read(id);
+    if (at > (this.current.get(id) ?? 0)) this.apply(id, r, at);
   }
 
-  private apply(id: string, r: ReadResult<T>) {
+  private apply(id: string, r: ReadResult<T>, at?: number) {
     if ("item" in r) {
-      this.put(id, r.item);
+      this.put(id, r.item, at);
       this.errors.delete(id);
     } else {
       this.items.delete(id);
       if ("error" in r) this.errors.set(id, r.error);
       else this.errors.delete(id);
-      this.touch(id);
+      this.touch(id, at);
     }
   }
 
@@ -245,8 +265,9 @@ export class MarkdownCollection<T extends Entity> {
   async update(id: string, patch: Partial<T> | ((cur: T) => Partial<T>), opts: { expectedRev?: number; actor?: string } = {}): Promise<T> {
     // 外部での編集を取りこぼさないよう、更新の直前にディスクから読み直す。
     // この版が知らない項目（新しい版の p3 が書いた項目）は消さずに書き戻す（古い版の更新で親子などが消えないように）
+    const at = ++this.seq;
     const r = await this.read(id);
-    this.apply(id, r);
+    this.apply(id, r, at);
     const extra = "item" in r ? { ...r.extra } : {};
     const cur = this.require(id);
     if (opts.expectedRev !== undefined && opts.expectedRev !== cur.rev) {
@@ -273,12 +294,13 @@ export class MarkdownCollection<T extends Entity> {
   /** 物理削除はせず .archive/ へ移す */
   async archive(id: string): Promise<void> {
     // 読み直す（別のプロセスが先に移した・消したなら無い）
-    this.apply(id, await this.read(id));
+    const at = ++this.seq;
+    this.apply(id, await this.read(id), at);
     this.require(id);
     const { from, to, also = [] } = this.layout.archive(id);
     const exists = (p: string) => access(p).then(() => true, () => false);
     // 既にアーカイブに同じ ID があれば上書きしない（rename は黙って置き換えるので先に確かめる）
-    for (const t of [to, ...also.map((a) => a.to)]) if (await exists(t)) throw new Error(`${id} は既にアーカイブにあります（${t}）。上書きしません`);
+    for (const t of [to, ...also.map((a) => a.to)]) if (await exists(t)) throw new InputError(`${id} は既にアーカイブにあります（${t}）。上書きしません`);
     await dataFs.mkdir(dirname(to), { recursive: true });
     await dataFs.rename(from, to);
     // 一緒に移すもの。移せなければエンティティも戻して投げる（通常の側に原本だけを残さない）。途中で止まったときは、

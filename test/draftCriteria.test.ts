@@ -125,7 +125,7 @@ describe("案の基準の編集とタスク化（core・API）", () => {
 });
 
 describe("手元のエージェントの取り込み・引き継ぎ・CLI", () => {
-  const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+  const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
   const p3 = (dataDir: string, args: string[]) => {
     const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("P3_"))), XDG_CONFIG_HOME: tempDir("p3-config-"), P3_ACTOR: "human:test" };
     const r = spawnSync(process.execPath, [BIN, "--dir", dataDir, ...args], { encoding: "utf8", env });

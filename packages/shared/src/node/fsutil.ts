@@ -1,4 +1,4 @@
-import { copyFile, link, mkdir, readFile, rename, rm, writeFile, open, unlink } from "node:fs/promises";
+import { copyFile, cp, link, mkdir, open, readFile, rename, rm, unlink, writeFile, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { randomBytes, randomInt } from "node:crypto";
 import { checkDataWrite, PROJECT_FILE, stampedProjectText } from "./dataFormat.ts";
@@ -27,30 +27,47 @@ export const dataFs = {
   rm: async (path: string, opts?: Parameters<typeof rm>[1]) => (await guardDataWrite(path), rm(path, opts)),
   unlink: async (path: string) => (await guardDataWrite(path), unlink(path)),
   copyFile: async (from: string, to: string) => (await guardDataWrite(to), copyFile(from, to)),
+  /** フォルダごと写す（リンクは、たどらずにリンクのまま） */
+  copyDir: async (from: string, to: string) => (await guardDataWrite(to), cp(from, to, { recursive: true, verbatimSymlinks: true })),
 };
 
-/** tmp に書いてから rename する。外部エディタ/AI が途中状態を読まないように。 */
+/** 自分が新しく作ったファイル path（fh）に書いて閉じる。失敗したら、閉じて path を消し、はじめの例外を投げる */
+async function fillNew(fh: FileHandle, path: string, content: string): Promise<void> {
+  try {
+    await fh.writeFile(content, "utf8").catch(async (e: unknown) => {
+      await fh.close().catch(() => {});
+      throw e;
+    });
+    await fh.close();
+  } catch (e) {
+    await unlink(path).catch(() => {});
+    throw e;
+  }
+}
+
+/** tmp に書いてから rename する。外部エディタ/AI が途中状態を読まないように。失敗したら元のファイルを変えず、tmp も残さない */
 export async function writeFileAtomic(path: string, content: string): Promise<void> {
   await guardDataWrite(path);
   await mkdir(dirname(path), { recursive: true });
   const tmp = `${path}.${randomBytes(4).toString("hex")}.tmp`;
-  await writeFile(tmp, content, "utf8");
-  await rename(tmp, path);
+  await fillNew(await open(tmp, "wx"), tmp, content);
+  await rename(tmp, path).catch(async (e: unknown) => {
+    await unlink(tmp).catch(() => {});
+    throw e;
+  });
 }
 
-/** 既に存在する場合は false を返す（ID 採番の競合検出用） */
+/** 既に存在する場合は false を返す（ID 採番の競合検出用）。書き終えられなければ、作ったファイルを消して投げる */
 export async function createExclusive(path: string, content: string): Promise<boolean> {
   await guardDataWrite(path);
   await mkdir(dirname(path), { recursive: true });
-  try {
-    const fh = await open(path, "wx");
-    await fh.writeFile(content, "utf8");
-    await fh.close();
-    return true;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
+  const fh = await open(path, "wx").catch((e: NodeJS.ErrnoException) => {
+    if (e.code === "EEXIST") return undefined;
     throw e;
-  }
+  });
+  if (!fh) return false;
+  await fillNew(fh, path, content);
+  return true;
 }
 
 /**

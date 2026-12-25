@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { chatgptAccount } from "../packages/tasks/src/core/chatgpt.ts";
 import { CodexWorkspaceEngine } from "../packages/tasks/src/core/preflight/codexEngine.ts";
 import { GenerationRejected, parseSummary, ReleaseGenerator, SUMMARY_INPUT_LIMIT, summaryInput, type Summarizer } from "../packages/tasks/src/features/releaseNotes/core/generate.ts";
@@ -88,7 +88,7 @@ describe("要約の生成（偽の app-server）", () => {
     let s = await setup(codex("slow", join(tempDir(), "c.log"), []));
     const started = await startGeneration(s.ctx, "v1");
     await expect(startGeneration(s.ctx, "v1")).rejects.toMatchObject({ code: "running" });
-    for (let i = 0; i < 100 && !s.ctx.releaseGenerator.get(started.id)!.log.some((l) => l.text.includes("スレッド")); i++) await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => expect(s.ctx.releaseGenerator.get(started.id)!.log.some((l) => l.text.includes("スレッド"))).toBe(true), { timeout: 15_000, interval: 20 });
     expect(s.ctx.releaseGenerator.cancel(started.id)).toBe(true);
     expect(await s.ctx.releaseGenerator.wait(started.id)).toMatchObject({ status: "cancelled", error: "取り消しました" });
     expect(s.ctx.releaseGenerator.cancel(started.id)).toBe(false);
@@ -149,9 +149,10 @@ describe("要約の生成（偽の頼み先）", () => {
     };
     const { ctx } = await setup(fake);
     const g = await startGeneration(ctx, "v1", "human:test");
-    // 終わりの処理（材料の読み直し）の間も、API と同じく get で何度も覗く
+    // 終わりの処理（材料の読み直し）の間も、API と同じく get で何度も覗く（混んでいると回数では足りないので、時間で諦める）
     const seen: ReleaseGeneration[] = [];
-    for (let i = 0; i < 10_000; i++) {
+    const deadline = performance.now() + 15_000;
+    while (performance.now() < deadline) {
       const now = ctx.releaseGenerator.get(g.id)!;
       if (now.status !== "running") {
         seen.push(structuredClone(now));

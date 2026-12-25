@@ -86,6 +86,7 @@ describe.skipIf(!inject("chromium").available)("確認事項への回答", () =>
     await step("メモを書いてから本文を書き換える", async () => {
       await s.env.p3(["preflight", ids.clarify, "--note", "前の本文へのメモ", "--note-only"]);
       await s.env.p3(["request", "set", ids.clarify, "--body", "-"], "書き直した本文\n");
+      await s.pickUp();
     });
     await step("確認事項のカードとメモ欄で、以前の本文への回答・メモと分かる", async () => {
       await page.goto(`/requests/${ids.clarify}`);
@@ -113,6 +114,7 @@ describe.skipIf(!inject("chromium").available)("確認事項への回答", () =>
     });
     await step("本文を戻してからタイトルを変えると、タイトルの保存の後に警告が出る", async () => {
       await s.env.p3(["request", "set", ids.warn, "--body", "-"], "短い\n");
+      await s.pickUp();
       // CLI で変えた rev を読み直してから入力する（古い rev のままだと競合になる）
       await page.reload();
       await until.visible(page.getByText("短い", { exact: true }));

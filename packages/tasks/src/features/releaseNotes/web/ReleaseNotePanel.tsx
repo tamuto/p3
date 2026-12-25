@@ -1,11 +1,11 @@
 import { STARTING_LABEL, useStartOnce } from "@infodb/p3-shared/web/startOnce.ts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { ReleaseGeneration, ReleaseWarning } from "../../../shared/types.ts";
 import { api, ApiError, conflictNote, type ReleaseNoteDetail } from "../../../web/lib/api.ts";
 import { useAppData } from "../../../web/lib/appData.tsx";
 import { copyText, COPY_MESSAGE } from "../../../web/lib/copy.ts";
 import { fmtTime } from "../../../web/lib/format.ts";
-import { latestOnly, STALE } from "../../../web/lib/latest.ts";
+import { useLatestLoad } from "../../../web/lib/useLatestLoad.ts";
 import { useServerEvents } from "../../../web/lib/live.ts";
 import {
   applyGenerated,
@@ -21,6 +21,7 @@ import {
   syncNote,
   type NoteDraft,
 } from "./lib/releaseNoteDraft.ts";
+import { newerGeneration } from "./lib/generation.ts";
 import { Heading, Alert, Button, buttonCls, cx, inputCls } from "@infodb/p3-shared/web/ui.tsx";
 import { MaterialView, Warnings } from "./MaterialView.tsx";
 import { CompleteRequests } from "./CompleteRequests.tsx";
@@ -37,43 +38,29 @@ import { useUnsaved } from "../../../web/lib/unsaved.ts";
 /** milestone: サーバに渡す指定（版。登録から消えたものは ID）/ id: 変更通知と照らす ID / name: 人向けの版 */
 export function ReleaseNotePanel({ milestone, id: mid, name, onDirtyChange }: { milestone: string; id: string; name: string; onDirtyChange?: (dirty: boolean) => void }) {
   const { tick, reload } = useAppData();
-  const [detail, setDetail] = useState<ReleaseNoteDetail>();
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [draft, setDraft] = useState<NoteDraft>();
+  // 編集中に外で変わっても入力を残す（syncNote）
+  const {
+    value: detail,
+    error: loadError,
+    reload: load,
+  } = useLatestLoad(milestone, tick, () => api.releaseNote(milestone), (d) => setDraft((cur) => (cur ? syncNote(cur, d) : noteDraftOf(d))));
   const [gen, setGen] = useState<ReleaseGeneration | null>(null);
   /** 編集欄の本文の元にした材料（生成の結果を入れたらその材料、ほかは画面で見ている材料） */
   const [basedOn, setBasedOn] = useState<string | undefined>();
   const [msg, setMsg] = useState<{ ok: boolean; text: string; warnings?: ReleaseWarning[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const once = useStartOnce(milestone);
-  const latest = useRef(latestOnly());
   // 保存していない入力があるか（ページのタブの印）。別のマイルストーンに移ったら消す
   const dirty = !!draft && isNoteDirty(draft);
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
-  const load = useCallback(async () => {
-    try {
-      const d = await latest.current.run(() => api.releaseNote(milestone));
-      if (d === STALE) return;
-      setDetail(d);
-      setLoadError(null);
-      setDraft((cur) => (cur ? syncNote(cur, d) : noteDraftOf(d)));
-    } catch (e) {
-      setLoadError((e as Error).message);
-    }
-  }, [milestone]);
-  useEffect(() => {
-    void load();
-  }, [load, tick]);
-
   // 最後の生成（serve のメモリにある分）。生成の状態が変わったら取り直す
+  const takeGen = useCallback((g: ReleaseGeneration | null) => setGen((cur) => newerGeneration(cur, g)), []);
   const loadGen = useCallback(
-    async (id?: string) => {
-      const g = id ? await api.releaseGeneration(id).catch(() => null) : ((await api.releaseGenerations(milestone).catch(() => []))[0] ?? null);
-      setGen(g);
-    },
-    [milestone],
+    async (id?: string) => takeGen(id ? await api.releaseGeneration(id).catch(() => null) : ((await api.releaseGenerations(milestone).catch(() => []))[0] ?? null)),
+    [milestone, takeGen],
   );
   useEffect(() => {
     void loadGen();
@@ -85,7 +72,7 @@ export function ReleaseNotePanel({ milestone, id: mid, name, onDirtyChange }: { 
   if (!detail || !draft)
     return loadError ? (
       <div className="space-y-2">
-        <Alert live="off">読み込めませんでした: {loadError}</Alert>
+        <Alert live="off">読み込めませんでした: {loadError.message}</Alert>
         <Button onClick={() => void load()}>もう一度読み込む</Button>
       </div>
     ) : (
@@ -98,7 +85,7 @@ export function ReleaseNotePanel({ milestone, id: mid, name, onDirtyChange }: { 
   function generate() {
     setMsg(null);
     // 始められなくても（Codex を使えない・材料が上限を超えるなど）、本文は手で書いて保存できる（もう一度押せる）
-    void once.start(() => api.generateReleaseNote(milestone), setGen, (e) => setMsg({ ok: false, text: `${e.message}。${MANUAL_NOTE}` }));
+    void once.start(() => api.generateReleaseNote(milestone), takeGen, (e) => setMsg({ ok: false, text: `${e.message}。${MANUAL_NOTE}` }));
   }
 
   function takeGenerated() {
@@ -141,7 +128,7 @@ export function ReleaseNotePanel({ milestone, id: mid, name, onDirtyChange }: { 
           {detail.note ? `保存済み（${fmtTime(detail.note.updatedAt)}${detail.note.updatedBy ? ` · ${detail.note.updatedBy}` : ""}）` : detail.noteError ? "ノートを読めません" : "ノートなし"}
         </p>
         {detail.materialChanged && <Alert tone="warn" live="status">⚠ 保存のあとで要望・タスクが変わっています。本文は自動では変えていません。必要なら生成し直して確かめてから保存してください。</Alert>}
-        {loadError && <Alert live="off">取り直せませんでした（表示は前の内容のまま）: {loadError}</Alert>}
+        {loadError && <Alert live="off">取り直せませんでした（表示は前の内容のまま）: {loadError.message}</Alert>}
       </header>
 
       <div className="space-y-3">
@@ -159,7 +146,7 @@ export function ReleaseNotePanel({ milestone, id: mid, name, onDirtyChange }: { 
       </div>
 
       <div className="grid gap-6 xl:grid-cols-2">
-        <GenerationView gen={gen} currentHash={detail.material.hash} hasSources={hasSources} starting={once.pending} onGenerate={generate} onTake={takeGenerated} />
+        <GenerationView gen={gen} currentHash={detail.material.hash} hasSources={hasSources} starting={once.pending} onGenerate={generate} onTake={takeGenerated} onRefresh={loadGen} />
         <NoteEditor
           milestone={milestone}
           detail={detail}
@@ -190,6 +177,7 @@ function GenerationView({
   starting,
   onGenerate,
   onTake,
+  onRefresh,
 }: {
   gen: ReleaseGeneration | null;
   currentHash: string;
@@ -198,8 +186,26 @@ function GenerationView({
   starting: boolean;
   onGenerate: () => void;
   onTake: () => void;
+  /** その生成の状態を取り直す */
+  onRefresh: (id: string) => Promise<void>;
 }) {
   const running = gen?.status === "running";
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelNote, setCancelNote] = useState<{ id: string; ok: boolean; text: string } | null>(null);
+  async function cancel(id: string) {
+    setCancelling(true);
+    setCancelNote(null);
+    try {
+      const r = await api.cancelReleaseGeneration(id);
+      // 押したときには終わっていた
+      if (!r.cancelled) setCancelNote({ id, ok: true, text: "取り消しませんでした。生成はもう終わっています。" });
+      await onRefresh(id);
+    } catch (e) {
+      setCancelNote({ id, ok: false, text: `取り消せませんでした: ${(e as Error).message}` });
+    } finally {
+      setCancelling(false);
+    }
+  }
   // 生成のあとで（生成中も）材料が変わったか。終わったときの判定（materialChanged）に加えて、今の材料と比べる
   const stale = !!gen && gen.materialHash !== currentHash;
   return (
@@ -257,13 +263,16 @@ function GenerationView({
           </Button>
         )}
         {running ? (
-          <Button onClick={() => void api.cancelReleaseGeneration(gen.id)}>生成を取り消す</Button>
+          <Button disabled={cancelling} onClick={() => void cancel(gen.id)}>
+            生成を取り消す
+          </Button>
         ) : (
           <Button variant={gen?.status === "completed" ? "secondary" : "primary"} disabled={!hasSources || starting} onClick={onGenerate}>
             {starting ? STARTING_LABEL : gen?.status === "failed" || gen?.status === "cancelled" ? "もう一度生成する" : gen ? "生成し直す" : "機能の要約を生成"}
           </Button>
         )}
       </div>
+      {cancelNote && cancelNote.id === gen?.id && <Alert tone={cancelNote.ok ? "plain" : "danger"} live={cancelNote.ok ? "status" : "alert"}>{cancelNote.text}</Alert>}
     </section>
   );
 }

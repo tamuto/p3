@@ -15,7 +15,7 @@ import { gitInit, makeProject, tempDir } from "./helpers.ts";
  * 以前の project.yaml の preflight.runner は読み飛ばし、設定の保存でも消さない
  */
 
-const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
 let CONFIG_HOME = "";
 beforeEach(() => {
   CONFIG_HOME = tempDir("p3-config-");

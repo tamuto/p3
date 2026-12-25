@@ -13,7 +13,7 @@ import type { Summarizer } from "../packages/tasks/src/features/releaseNotes/cor
 import { apiRoutes } from "../packages/tasks/src/server/api/routes.ts";
 import { git, gitInit, makeRepo, newRequest, newTask, openTestProject, tempDir } from "./helpers.ts";
 
-const BIN = fileURLToPath(new URL("../packages/p3/bin/p3.mjs", import.meta.url));
+const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
 
 /** 呼ばれたら失敗する頼む先（手元の経路はモデルを呼ばない） */
 const forbidden: Summarizer = {

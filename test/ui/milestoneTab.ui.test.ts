@@ -3,10 +3,10 @@
 // 旧 URL（?m=）と不正な ?tab=、project.yaml に無いノート、目的・予定機能の編集と外の変更での保存の拒否、幅 1280 / 375 での収まりを確かめる。Docker も ChatGPT も使わない。
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { inViewport, pageOverflow } from "./layout.ts";
-import { openScenario, until, type Scenario } from "./scenario.ts";
+import { openScenario, UI_TIMEOUT, until, type Scenario } from "./scenario.ts";
 
 interface Ms {
   id: string;
@@ -34,6 +34,20 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
     const item = panel(page).locator("li").filter({ has: page.getByLabel("版", { exact: true }) }).nth(i);
     if (!(await item.isVisible())) await releasedBox(page).locator("summary").click();
     return item;
+  };
+  /** 要素の画面上の四角 */
+  const box = async (l: Locator) => (await l.boundingBox())!;
+  /** 一覧の見出し（版・名称の文字）が、行の入力欄の列の直上にあり左端がそろうか */
+  const underHeading = async (list: Locator, item: Locator) => {
+    for (const name of ["版", "名称"]) {
+      const heading = list.locator("..").locator("[aria-hidden] > span").filter({ hasText: name });
+      expect(await heading.count()).toBe(1);
+      const [h, input] = [await box(heading), await box(item.getByLabel(name, { exact: true }))];
+      expect(h.y + h.height).toBeLessThanOrEqual(input.y);
+      expect(Math.abs(h.x - input.x)).toBeLessThan(1);
+      // 行ごとのラベルは出さない
+      expect(await item.getByText(`${name}必須`, { exact: true }).isVisible()).toBe(false);
+    }
   };
   const reload = (page: Page) => page.getByRole("button", { name: "再読み込み" }).click();
 
@@ -106,6 +120,7 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
   it("リリース済みの付け外しは保存で反映し、ノートの本文・要望を変えない。ノートの保存はリリース済みを変えない。タブを往復しても両方の入力が残る", async () => {
     const { page, step } = s;
     const rid = (JSON.parse(await s.env.p3(["request", "new", "検索", "--milestone", "v1", "--json"])) as { id: string }).id;
+    await s.pickUp();
     const body = page.locator("#rn-body");
     await step("ノートを書いて保存する", async () => {
       await page.goto("/release-notes?tab=notes&m=v1");
@@ -129,6 +144,9 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
       await panel(page).getByRole("button", { name: "保存", exact: true }).click();
       await until.visible(panel(page).getByRole("status").filter({ hasText: "保存しました" }));
       expect((await milestones())[0].done).toBe(true);
+      // 「リリース済み」の欄の行も、ラベルは欄の上
+      const releasedRow = await row(page, "v1");
+      await underHeading(panel(page).getByRole("list", { name: "リリース済みのマイルストーンの一覧" }), releasedRow);
       expect(await s.env.p3(["release-notes", "export", "v1"])).toBe("## 最初のリリース\n");
       const item = (JSON.parse(await s.env.p3(["request", "show", rid, "--json"])) as { item: { status: string; milestone: string } }).item;
       expect(item).toMatchObject({ status: "draft", milestone: JSON.parse(await s.env.p3(["milestone", "show", "v1", "--json"])).id });
@@ -152,28 +170,80 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
     });
   });
 
-  it("版と名称は必須。新しい行でも今ある行でも、空の欄の理由を出して保存できない。直して保存すると読み直しても残る", async () => {
+  it("版と名称は必須。入力中は知らせず、保存を押すと空の欄の下にだけ理由を出して送らない。直して保存すると読み直しても残る", async () => {
     const { page, step } = s;
     const save = () => panel(page).getByRole("button", { name: "保存", exact: true });
-    await step("今ある行の名称を空にすると、理由が出て保存できない", async () => {
+    const reasons = () => panel(page).getByText(/を入力してください/);
+    const focused = (l: Locator) => l.evaluate((el) => el === document.activeElement);
+    let sent = 0;
+    page.on("request", (r) => {
+      if (r.method() === "PUT" && r.url().endsWith("/api/project")) sent++;
+    });
+    await step("消している間・足した直後は、理由も印も出ない", async () => {
       await page.goto("/release-notes?tab=milestones");
       await expect.poll(() => shownIds(page)).toContain("v1");
-      const v1 = await row(page, "v1");
-      await until.visible(v1.getByText("必須").first());
-      await v1.getByLabel("名称").fill("  ");
-      await until.visible(v1.getByText("版 v1 の名称を入力してください"));
-      await until.visible(panel(page).getByText(/保存できません: 版 v1 の名称を入力してください/));
       expect(await save().isDisabled()).toBe(true);
-      await v1.getByLabel("名称").fill("必須の確認");
+      const v1 = await row(page, "v1");
+      await v1.getByLabel("名称").fill("  ");
+      await panel(page).getByRole("button", { name: "＋ マイルストーンを追加" }).click();
+      expect(await reasons().count()).toBe(0);
+      expect(await panel(page).locator('[aria-invalid="true"]').count()).toBe(0);
+      expect(await v1.getByLabel("名称").getAttribute("required")).not.toBeNull();
       expect(await save().isDisabled()).toBe(false);
     });
-    await step("足した行も両方を入れるまで保存できない", async () => {
+    await step("保存を押すと、空の欄ごとに1回だけ理由が出て、最初の欄に移り、何も送らない", async () => {
+      await save().click();
+      await until.count(reasons(), 3);
+      expect(await panel(page).locator('[aria-invalid="true"]').count()).toBe(3);
+      const name = (await row(page, "v1")).getByLabel("名称");
+      expect(await focused(name)).toBe(true);
+      expect(await name.getAttribute("aria-describedby")).toBe(await (await row(page, "v1")).getByText("名称を入力してください").getAttribute("id"));
+      expect(sent).toBe(0);
+    });
+    await step("埋めた欄の理由は消え、また空にしても次の保存まで出ない。足した行を消すと理由も消える", async () => {
+      const name = (await row(page, "v1")).getByLabel("名称");
+      await name.fill("必須の確認");
+      await until.count(reasons(), 2);
+      await name.fill("");
+      expect(await name.getAttribute("aria-invalid")).toBe("false");
+      expect(await reasons().count()).toBe(2);
+      await panel(page).getByRole("listitem").nth(1).getByRole("button", { name: "削除" }).click();
+      await until.count(reasons(), 0);
+    });
+    await step("元に戻すと理由が残らない", async () => {
+      await save().click();
+      await until.count(reasons(), 1);
+      await panel(page).getByRole("button", { name: "元に戻す" }).click();
+      await until.count(reasons(), 0);
+      expect(await panel(page).locator('[aria-invalid="true"]').count()).toBe(0);
+    });
+    await step("閉じたリリース済みの欄に不備があれば、保存で開いてその欄に移る", async () => {
+      await (await row(page, "v1")).getByLabel("リリース済み").check();
+      await save().click();
+      await until.visible(panel(page).getByRole("status").filter({ hasText: "保存しました" }));
+      await page.reload();
+      await expect.poll(() => shownIds(page)).toContain("v1");
+      await (await row(page, "v1")).getByLabel("名称").fill("");
+      await releasedBox(page).locator("summary").click();
+      await expect.poll(() => releasedBox(page).getAttribute("open")).toBeNull();
+      sent = 0;
+      await save().click();
+      await expect.poll(() => releasedBox(page).getAttribute("open")).not.toBeNull();
+      await expect.poll(() => focused(releasedBox(page).getByLabel("名称"))).toBe(true);
+      expect(sent).toBe(0);
+      await releasedBox(page).getByLabel("名称").fill("必須の確認");
+      await releasedBox(page).getByRole("checkbox", { name: "リリース済み" }).uncheck();
+      await save().click();
+      await until.visible(panel(page).getByRole("status").filter({ hasText: "保存しました" }));
+    });
+    await step("足した行も両方を入れて保存すると、読み直しても残る", async () => {
       await panel(page).getByRole("button", { name: "＋ マイルストーンを追加" }).click();
-      await until.visible(panel(page).getByText(/保存できません: マイルストーンの版を入力してください/));
-      expect(await save().isDisabled()).toBe(true);
       await panel(page).getByLabel("名称").last().fill("足した行");
-      await until.visible(panel(page).getByText(/保存できません: 名称「足した行」のマイルストーンの版を入力してください/));
-      await idInputs(page).last().fill("v9");
+      await save().click();
+      await until.count(reasons(), 1);
+      expect(await focused(idInputs(page).last())).toBe(true);
+      await page.keyboard.type("v9");
+      await until.count(reasons(), 0);
       await save().click();
       await until.visible(panel(page).getByRole("status").filter({ hasText: "保存しました" }));
       await page.reload();
@@ -196,6 +266,7 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
     await s.env.p3(["milestone", "add", "v0", "--title", "ノートだけ"]);
     await s.env.p3(["release-notes", "save", "v0", "--body", "ノートだけのマイルストーン"]);
     const rid = (JSON.parse(await s.env.p3(["request", "new", "通知", "--milestone", "v2", "--json"])) as { id: string }).id;
+    await s.pickUp();
     await step("要望・ノートのある行は削除できず、理由が出る。版は書き換えられる", async () => {
       await page.goto("/release-notes?tab=milestones");
       await until.count(idInputs(page), 4);
@@ -300,7 +371,8 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
       await page.goto("/release-notes?tab=milestones");
       await reload(page);
       await until.visible(panel(page).getByText(/project\.yaml に無いマイルストーンのノート: 未登録のマイルストーン/));
-      expect(await shownIds(page)).not.toContain("v5");
+      // お知らせ（ノートの一覧）と行（プロジェクトの設定）は別々に届くので、行も待つ
+      await expect.poll(() => shownIds(page), { timeout: UI_TIMEOUT }).not.toContain("v5");
       expect(await page.getByText(id).count()).toBe(0);
     });
     await step("ノートのタブ（一覧から開ける。改版の前の版 v5 では開かない）", async () => {
@@ -384,6 +456,28 @@ describe.skipIf(!inject("chromium").available)("リリースノートのマイ�
           // 理由の出る行（長い文が折り返す）も含めて測る
           expect(await pageOverflow(page)).toEqual([]);
           const first = panel(page).getByRole("listitem").first();
+          await first.scrollIntoViewIfNeeded();
+          // 版と名称の見出しは、広い幅では一覧に1回、狭い幅では行ごとに欄の上。長い名称でも隣と重ならない
+          await panel(page).getByRole("button", { name: "＋ マイルストーンを追加" }).click();
+          await until.count(idInputs(page), 5);
+          const list = panel(page).getByRole("list", { name: "マイルストーンの一覧" });
+          await panel(page).getByRole("listitem").last().getByLabel("名称").fill("とても長い名称".repeat(20));
+          for (const item of [first, panel(page).getByRole("listitem").last()]) {
+            const [version, title] = [await box(item.getByLabel("版", { exact: true })), await box(item.getByLabel("名称"))];
+            expect(version.y).toBe(title.y);
+            expect(version.x + version.width).toBeLessThanOrEqual(title.x);
+            if (width === 1280) await underHeading(list, item);
+            else {
+              for (const [name, input] of [["版", version], ["名称", title]] as const) {
+                const label = await box(item.getByText(`${name}必須`, { exact: true }));
+                expect(label.y + label.height).toBeLessThanOrEqual(input.y);
+                expect(Math.abs(label.x - input.x)).toBeLessThan(1);
+              }
+            }
+          }
+          expect(await pageOverflow(page)).toEqual([]);
+          await panel(page).getByRole("button", { name: "元に戻す" }).click();
+          await until.count(idInputs(page), 4);
           await first.scrollIntoViewIfNeeded();
           for (const [l, what] of [
             [first.getByLabel("版", { exact: true }), "ID"],

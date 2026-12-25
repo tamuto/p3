@@ -3,7 +3,7 @@
 // Preflight の API は一度も呼ばない。状態は CLI で用意し、作成はブラウザで行う（Docker は使わない）。
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { inViewport, pageOverflow } from "./layout.ts";
-import { openScenario, until, type Scenario } from "./scenario.ts";
+import { failOnce, openScenario, until, type Scenario } from "./scenario.ts";
 import type { UiEnv } from "./env.ts";
 
 const ids = { empty: "" };
@@ -62,9 +62,7 @@ describe.skipIf(!inject("chromium").available)("Preflight を通さないタス�
     await step("保存に失敗したら入力を残す", async () => {
       await dialog.getByLabel("題").fill("画像の大きさの上限を 5MB にする");
       await dialog.getByLabel(/^本文/).fill("- 5MB を超える画像は申請の画面で断る\n");
-      await page.route("**/api/requests/*/tasks", (r) => (r.request().method() === "POST" ? r.fulfill({ status: 500, body: "boom" }) : r.fallback()), {
-        times: 1,
-      });
+      await failOnce(page, "**/api/requests/*/tasks", "POST", { body: "boom" });
       await dialog.getByRole("button", { name: "作成" }).click();
       await until.visible(dialog.getByRole("alert").filter({ hasText: /保存できませんでした.*確かめてから/ }));
       await until.value(dialog.getByLabel("題"), "画像の大きさの上限を 5MB にする");

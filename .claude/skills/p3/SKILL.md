@@ -25,6 +25,8 @@ P3_ACTOR=ai:<エージェント名> pnpm -s p3 --project p3 <コマンド> [引�
   （`INIT_CWD`）に戻ってから、今の要望を判定する。作業ツリーで直接動かすなら、そこで `pnpm install` する
 - 手順の中の `p3 <コマンド>` は、この呼び方（`pnpm -s p3 --project p3 <コマンド>`）に読み替える。頼まれた Preflight（手順の「Preflight を頼まれたとき」）も同じ呼び方: `pnpm -s p3 --project p3 preflight <要望ID> --prepare --json` → `--complete --run <run> --json`
 - p3-flow の手順の `p3-gitstats`（`pnpx @infodb/p3-gitstats`）は未公開なので `node tools/gitstats/bin/p3-gitstats.mjs` で動かし、記録のときは `--p3 "pnpm -s p3 --project p3"` を付ける
+- p3-flow の手順の `p3-flow check`（`pnpx @infodb/p3-flow check`）は、このリポジトリのソースの
+  `node tools/flow/bin/p3-flow.mjs check <集約ブランチ> <基準ブランチ> <要望ID> <データフォルダ>` で動かす
 - ブランチを切り替えると、この CLI もそのブランチのコードで動く。CLI を壊す変更の途中で CLI が動かなくなったら、
   `git stash` などで戻してから操作し、ユーザーに伝える
 

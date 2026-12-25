@@ -145,7 +145,7 @@ describe("子の表示順の保存（orderChildren）", () => {
     expect((await get(`/requests/${parent.id}`)).children.map((x: { id: string }) => x.id)).toEqual([c, a, b]);
     // CLI の request ls --parent
     const cli = JSON.parse(
-      execFileSync(process.execPath, [join(process.cwd(), "packages/p3/bin/p3.mjs"), "request", "ls", "--parent", parent.id, "--json"], {
+      execFileSync(process.execPath, [join(process.cwd(), "test/p3.mjs"), "request", "ls", "--parent", parent.id, "--json"], {
         cwd: root,
         env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("P3_"))), INIT_CWD: root, XDG_CONFIG_HOME: join(root, ".xdg") },
         encoding: "utf8",

@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -10,6 +10,7 @@ import { CodexWorkspaceEngine } from "../packages/tasks/src/core/preflight/codex
 import { describeMapping, diagnoseLaunch, mapPath } from "../packages/tasks/src/core/preflight/diagnose.ts";
 import { prepareLaunch } from "../packages/tasks/src/core/preflight/launch.ts";
 import { makeRepo, newRequest, openTestProject, tempDir, writeConnection } from "./helpers.ts";
+import { waitUntil } from "./waitUntil.ts";
 
 const FAKE_RUN = fileURLToPath(new URL("./fixtures/fake-docker-run.mjs", import.meta.url));
 const PLAN = ["openid", "offline_access", "chatgpt.tokens.use.direct"];
@@ -140,12 +141,27 @@ describe("中継（launcher.mjs）", () => {
     }
   };
 
-  it("応答しないものは止めて、中継も子も残さない", async () => {
-    const launch = await prepareLaunch([process.execPath, FAKE_RUN, "hang"]);
+  /** 中継を起こし、ready が合図を見つけるまで待つ。合図の前に失敗しても、中継と子を残さない */
+  async function relay(command: string[], ready: (out: string) => boolean, env: Record<string, string> = {}) {
+    const launch = await prepareLaunch(command);
     const [file, ...args] = launch.command;
-    const proc = spawn(file, args, { stdio: ["pipe", "pipe", "ignore"] });
-    const exited = new Promise((r) => proc.once("exit", r));
-    await new Promise((r) => setTimeout(r, 300));
+    const proc = spawn(file, args, { stdio: ["pipe", "pipe", "ignore"], env: { ...process.env, ...env } });
+    let out = "";
+    proc.stdout.on("data", (d: Buffer) => (out += d.toString()));
+    // 終わりは、待ち始める前から見ておく
+    const exited = new Promise<number | null>((r) => proc.once("exit", (code) => r(code)));
+    const over = () => (proc.exitCode === null && proc.signalCode === null ? undefined : `中継が ${proc.exitCode ?? proc.signalCode} で終わりました`);
+    await waitUntil("子の準備", () => ready(out), { failed: over }).catch(async (e: unknown) => {
+      await launch.stop();
+      await launch.cleanup();
+      throw e;
+    });
+    return { launch, proc, exited };
+  }
+
+  it.each([0, 600])("応答しないものは止めて、中継も子も残さない（子の準備が %d ミリ秒遅れても）", async (delay) => {
+    const mark = join(tempDir(), "ready");
+    const { launch, proc, exited } = await relay([process.execPath, FAKE_RUN, "hang"], () => existsSync(mark), { FAKE_READY: mark, FAKE_DELAY: String(delay) });
     const r = await launch.result({ waitMs: 100, stopIfRunning: true });
     expect(r.stopped).toBe(true);
     expect(r.exit).toMatchObject({ signal: "SIGTERM" });
@@ -157,16 +173,17 @@ describe("中継（launcher.mjs）", () => {
     await launch.cleanup();
   });
 
-  it("stdin を閉じると子に伝わって終わる（うまくいったときの閉じ方）", async () => {
-    const launch = await prepareLaunch([process.execPath, "-e", "process.stdin.resume(); process.stdin.on('end', () => process.exit(0))"]);
-    const [file, ...args] = launch.command;
-    const proc = spawn(file, args, { stdio: ["pipe", "pipe", "ignore"] });
-    await new Promise((r) => setTimeout(r, 300));
+  it.each([0, 600])("stdin を閉じると子に伝わって終わる（うまくいったときの閉じ方。子の準備が %d ミリ秒遅れても）", async (delay) => {
+    const child = `setTimeout(() => { process.stdin.on("end", () => process.exit(0)); process.stdin.resume(); process.stdout.write("ready\\n"); }, ${delay})`;
+    const { launch, proc, exited } = await relay([process.execPath, "-e", child], (out) => out.includes("ready"));
     proc.stdin.end();
-    const code = await new Promise((r) => proc.once("exit", r));
-    expect(code).toBe(0);
+    expect(await exited).toBe(0);
     expect((await launch.result({ waitMs: 1000 })).exit).toEqual({ code: 0, signal: null });
     await launch.cleanup();
+  });
+
+  it("合図の前に子が終わったら、待ち続けずに理由を示して失敗する", async () => {
+    await expect(relay([process.execPath, "-e", "process.exit(3)"], () => false)).rejects.toThrow("子の準備を待っている間に終わりました: 中継が 3 で終わりました");
   });
 });
 

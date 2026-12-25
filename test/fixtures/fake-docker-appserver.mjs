@@ -2,12 +2,14 @@
 // rm -f <名前> でコンテナを消す。起こしたコンテナは FAKE_CONTAINERS（JSON の配列）に残す。
 //   FAKE_MODE  ok（ターンを完了して終わる。--rm なので記録も消える）/
 //              stuck（ターンを始めたまま turn/interrupt にも答えない。CLI が止まってもコンテナは残る）
+//   FAKE_TURN_DELAY ターンの開始の答えを遅らせるミリ秒
 //   FAKE_CALLS 受け取った引数を1行1件で書く
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const args = process.argv.slice(2);
 const { FAKE_CONTAINERS: file, FAKE_CALLS: calls, FAKE_MODE: mode = "ok" } = process.env;
+const delay = Number(process.env.FAKE_TURN_DELAY ?? 0);
 if (calls) appendFileSync(calls, `${JSON.stringify(args)}\n`);
 const list = () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : []);
 const save = (l) => writeFileSync(file, JSON.stringify(l));
@@ -34,12 +36,15 @@ const end = () => {
 const lines = createInterface({ input: process.stdin });
 lines.on("close", end);
 process.on("SIGTERM", end);
-lines.on("line", (line) => {
+lines.on("line", async (line) => {
   const m = JSON.parse(line);
   if (m.method === "initialize") send({ id: m.id, result: { userAgent: "fake" } });
   else if (m.method === "thread/start") send({ id: m.id, result: { thread: { id: "th" }, model: "fake" } });
   else if (m.method === "turn/start") {
+    if (delay) await new Promise((r) => setTimeout(r, delay));
     send({ id: m.id, result: { turn: { id: "tu" } } });
+    // 答えの後に続けて送る。これが評価の記録に出れば、ターンの開始の答えも受け取られている
+    if (mode === "stuck") send({ method: "error", params: { error: { message: "TURN_STARTED" } } });
     if (mode === "ok") send({ method: "turn/completed", params: { turn: { id: "tu", status: "completed" } } });
   }
   else if (m.method === "account/rateLimits/read") send({ id: m.id, result: { rateLimits: {} } });

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ReviewRecord, ReviewResult, ReviewRun } from "../shared/milestoneReview.ts";
 import { writeFileAtomic } from "@infodb/p3-shared/node/fsutil.ts";
-import { LOCAL_INSTRUCTIONS_FILE, LocalResultError, LocalWaits, linkProblems, localInstructionsDoc, localNext, localWriteScope, waitingMessage, type LocalPrepared } from "../../../core/localRun.ts";
+import { LOCAL_INSTRUCTIONS_FILE, LocalResultError, LocalWaits, type LocalWaiting, linkProblems, localInstructionsDoc, localNext, localWriteScope, waitingMessage, type LocalPrepared } from "../../../core/localRun.ts";
 import { currentOwner, type OwnerProbe, type OwnerState } from "../../../core/preflight/owner.ts";
 import { classifyAiFailure, pickReviewer, ReviewCancelRefused, ReviewRunner, startedNow } from "../../../core/reviewRuns.ts";
 import type { Summarizer } from "../../../core/preflight/engine.ts";
@@ -10,7 +10,7 @@ import type { Workspace } from "../../../core/store/workspace.ts";
 import { milestoneName } from "../../../core/milestones.ts";
 import { extractReviewInput } from "./material.ts";
 import { InvalidReview, parseReview, REVIEW_INPUT_LIMIT, reviewPrompt, type ReviewLocals } from "./review.ts";
-import { checkReviewMilestoneId, newReviewRunId } from "./store.ts";
+import { checkReviewMilestoneId } from "./store.ts";
 
 export { ReviewCancelRefused };
 
@@ -97,7 +97,7 @@ export class MilestoneReviewService {
     }
     // ほかの機能（リリースノートの要約）が同じマイルストーンで手元のエージェントを待っていれば始めない
     const waiting = await this.waits?.find(mid);
-    if (waiting) throw new ReviewRejected("running", waiting);
+    if (waiting) throw new ReviewRejected("running", waiting.message, waiting.run);
     const code = (input.code ?? []).filter((c) => c.status === "ok");
     // マウント・指示に出すのは、材料を取り出したときに読めた参照先だけ
     const readable = refs.filter((r) => r.status === "ok" && r.local && code.some((c) => c.name === r.name));
@@ -109,12 +109,18 @@ export class MilestoneReviewService {
   private busy(mid: string) {
     return ({ run: r, owner: o }: { run: ReviewRun; owner: { state: "local" } | OwnerState }) => {
       if (r.engine === "local") return new ReviewRejected("running", waitingMessage(`${this.name(mid)} のレビュー`, `p3 milestone review ${this.name(mid)}`, r.id), r.id);
+      if (o.state === "dead") return new ReviewRejected("running", `${this.name(mid)} のレビュー（${r.id}）は実行を終えましたが、${o.reason}。原因を除いてから、もう一度実行してください`, r.id);
       const hint =
         o.state === "unknown"
           ? `。実行しているプロセスを確かめられません（${o.reason}）。止まっていると確かめたら p3 milestone review-cancel ${this.name(mid)} ${r.id} --acknowledge-stopped で中断できます`
           : "。終わるのを待つか取り消してください";
       return new ReviewRejected("running", `${this.name(mid)} のレビューは実行中です（${r.id}）${hint}`, r.id);
     };
+  }
+
+  /** 同じマイルストーンの開始（start・prepare）を1つだけ進める */
+  private reserving<T>(mid: string, work: () => Promise<T>): Promise<T> {
+    return this.runner.reserving(mid, work, () => new ReviewRejected("running", `${this.name(mid)} のレビューを始めているところです`));
   }
 
   /** 終わったときに材料を取り出し直し、変わっていれば inputChanged（結果は始めたときの材料に対するもの） */
@@ -125,11 +131,14 @@ export class MilestoneReviewService {
 
   /** 始める（終わるのは wait で待つ）。材料はここで固定する */
   async start(mid: string, actor?: string, engine?: ReviewEngine, opts: { expectedHash?: string } = {}): Promise<ReviewRun> {
+    return this.reserving(mid, () => this.startReserved(mid, actor, engine, opts));
+  }
+
+  private async startReserved(mid: string, actor: string | undefined, engine: ReviewEngine | undefined, opts: { expectedHash?: string }): Promise<ReviewRun> {
     const { refs, input, code, readable, locals, instructions, prompt } = await this.fixInput(mid, opts.expectedHash);
     const { name, reviewer } = await pickReviewer(this.reviewers, engine, this.opts.engine);
     if (!reviewer) throw new ReviewRejected("unavailable", `レビューを頼む先（${name}）がありません`);
-    const run: ReviewRun = {
-      id: newReviewRunId(),
+    const draft: Omit<ReviewRun, "id"> = {
       milestone: mid,
       status: "running",
       engine: name,
@@ -139,7 +148,14 @@ export class MilestoneReviewService {
       inputHash: input.hash,
       log: [],
     };
-    await this.runner.begin(mid, () => this.store.create(input, run), this.busy(mid));
+    let run!: ReviewRun;
+    await this.runner.begin(
+      mid,
+      async () => {
+        run = await this.store.createNew(input, (id) => ({ id, ...draft }));
+      },
+      this.busy(mid),
+    );
     this.runner.launch(
       mid,
       run,
@@ -170,22 +186,31 @@ export class MilestoneReviewService {
    * 指示には、材料を取り出したときに読めた参照先のこのマシンのパスを書く（読むだけ）。モデルは呼ばない
    */
   async prepare(mid: string, actor?: string): Promise<LocalPrepared<ReviewRun>> {
+    return this.reserving(mid, () => this.prepareReserved(mid, actor));
+  }
+
+  private async prepareReserved(mid: string, actor?: string): Promise<LocalPrepared<ReviewRun>> {
     const { input, locals } = await this.fixInput(mid);
-    const run: ReviewRun = { id: newReviewRunId(), milestone: mid, status: "running", engine: "local", startedAt: startedNow(), ...(actor ? { startedBy: actor } : {}), inputHash: input.hash, log: [] };
-    const runDir = this.store.runDir(mid, run.id);
-    const resultFile = join(runDir, LOCAL_REVIEW_RESULT);
-    const next = localNext(`p3 milestone review ${this.name(mid)}`, run.id);
-    const p = reviewPrompt(input, { refPath: (c) => locals[c.name] ?? c.name, resultFile });
-    const instructions = join(runDir, LOCAL_INSTRUCTIONS_FILE);
-    run.log.push({ at: new Date().toISOString(), kind: "info", text: `手元のエージェントの結果を待っています（指示: ${LOCAL_INSTRUCTIONS_FILE}。取り込みは ${next.complete}）` });
+    const draft: Omit<ReviewRun, "id"> = { milestone: mid, status: "running", engine: "local", startedAt: startedNow(), ...(actor ? { startedBy: actor } : {}), inputHash: input.hash, log: [] };
+    let prepared!: { run: ReviewRun; runDir: string; resultFile: string; instructions: string; next: ReturnType<typeof localNext> };
     await this.runner.begin(
       mid,
       async () => {
-        await this.store.create(input, run);
+        // 指示に書くパスと取り込みのコマンドは、番号が決まってから組み立てる
+        const run = await this.store.createNew(input, (id) => {
+          const next = localNext(`p3 milestone review ${this.name(mid)}`, id);
+          return { id, ...draft, log: [{ at: new Date().toISOString(), kind: "info", text: `手元のエージェントの結果を待っています（指示: ${LOCAL_INSTRUCTIONS_FILE}。取り込みは ${next.complete}）` }] };
+        });
+        const runDir = this.store.runDir(mid, run.id);
+        const resultFile = join(runDir, LOCAL_REVIEW_RESULT);
+        const instructions = join(runDir, LOCAL_INSTRUCTIONS_FILE);
+        const p = reviewPrompt(input, { refPath: (c) => locals[c.name] ?? c.name, resultFile });
         await writeFileAtomic(instructions, localInstructionsDoc(`P3 のマイルストーンのレビューの指示（${this.name(mid)}）`, `${p.instructions}\n${localWriteScope(runDir, [LOCAL_REVIEW_RESULT], "run.json・input.json")}`, p.prompt));
+        prepared = { run, runDir, resultFile, instructions, next: localNext(`p3 milestone review ${this.name(mid)}`, run.id) };
       },
       this.busy(mid),
     );
+    const { run, runDir, resultFile, instructions, next } = prepared;
     this.emit(run);
     return { run, runDir, instructions, outputs: [resultFile], next };
   }
@@ -217,11 +242,11 @@ export class MilestoneReviewService {
   }
 
   /** 手元のエージェントの結果を待っている run（同じマイルストーンのほかの機能が始めないように。LocalWaits に足す） */
-  private async waitingLocal(mid: string): Promise<string | undefined> {
+  private async waitingLocal(mid: string): Promise<LocalWaiting | undefined> {
     if (!(await this.store.hasHistory(mid).catch(() => false))) return undefined;
     for (const id of await this.store.runIds(mid)) {
       const r = await this.store.readRun(mid, id).catch(() => undefined);
-      if (r?.status === "running" && r.engine === "local") return waitingMessage(`${this.name(mid)} のレビュー`, `p3 milestone review ${this.name(mid)}`, r.id);
+      if (r?.status === "running" && r.engine === "local") return { run: r.id, message: waitingMessage(`${this.name(mid)} のレビュー`, `p3 milestone review ${this.name(mid)}`, r.id) };
     }
     return undefined;
   }
