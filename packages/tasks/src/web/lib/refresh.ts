@@ -72,8 +72,8 @@ export interface Events {
 }
 
 /**
- * 画面に戻ったら onBack を1回呼ぶ。離れた（タブが隠れた・ウィンドウからフォーカスが外れた）後に、
- * 戻った（タブが見えた・フォーカスが戻った）ときだけ。両方が続けて起きても1回。返り値で購読をやめる。
+ * 画面に戻ったら onBack を1回呼ぶ。離れた（タブが隠れた・ウィンドウからフォーカスが外れた・別のページへ移った）後に、
+ * 戻った（タブが見えた・フォーカスが戻った・「戻る」で bfcache から戻った）ときだけ。続けて起きても1回。返り値で購読をやめる。
  */
 export function onReturn(win: Events, doc: Events & { visibilityState: string }, onBack: () => void): () => void {
   let away = false;
@@ -89,10 +89,14 @@ export function onReturn(win: Events, doc: Events & { visibilityState: string },
   doc.addEventListener("visibilitychange", visibility);
   win.addEventListener("blur", leave);
   win.addEventListener("focus", back);
+  win.addEventListener("pagehide", leave);
+  win.addEventListener("pageshow", back);
   return () => {
     doc.removeEventListener("visibilitychange", visibility);
     win.removeEventListener("blur", leave);
     win.removeEventListener("focus", back);
+    win.removeEventListener("pagehide", leave);
+    win.removeEventListener("pageshow", back);
   };
 }
 

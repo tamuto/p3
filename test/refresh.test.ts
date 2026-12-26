@@ -138,6 +138,25 @@ describe("画面に戻ったとき", () => {
     expect(back).toHaveBeenCalledTimes(2);
   });
 
+  it("別のページへ移って「戻る」で戻ったら1回。表示・フォーカスの知らせと続けて起きても1回。初めに開いたときは呼ばない", () => {
+    const { win, doc, hide, show } = fakeWindow();
+    const back = vi.fn();
+    const off = onReturn(win, doc, back);
+    win.fire("pageshow"); // 初めに開いた
+    expect(back).not.toHaveBeenCalled();
+    win.fire("pagehide");
+    win.fire("pageshow");
+    expect(back).toHaveBeenCalledTimes(1);
+    win.fire("pagehide");
+    hide();
+    show();
+    win.fire("pageshow");
+    win.fire("focus");
+    expect(back).toHaveBeenCalledTimes(2);
+    off();
+    expect(win.count() + doc.count()).toBe(0);
+  });
+
   it("戻るたびの読み直しが重なっても、refresher が1回にまとめる", async () => {
     const { win, doc, hide, show } = fakeWindow();
     const { r, calls, finish } = setup();
