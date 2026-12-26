@@ -27,6 +27,7 @@ class FakeSource {
     this.onmessage?.({ data: typeof e === "string" ? e : JSON.stringify(e) });
   }
 }
+let win = new EventTarget();
 const open = () => FakeSource.all.filter((s) => s.readyState !== 2);
 const event = (request: string): ServerEvent => ({ type: "changed", kind: "request", request });
 
@@ -37,6 +38,8 @@ async function page(scope: Scope = { mode: "single" }) {
   FakeSource.all = [];
   Object.assign(hooks, { refs: [], at: 0, cleanups: [], mounted: false });
   vi.stubGlobal("EventSource", FakeSource);
+  win = new EventTarget();
+  vi.stubGlobal("window", win);
   (await import("../packages/tasks/src/web/lib/scope.ts")).fixScope(scope);
   return import("../packages/tasks/src/web/lib/live.ts");
 }
@@ -74,6 +77,29 @@ describe("変更通知の接続", () => {
     expect(FakeSource.all).toHaveLength(3);
     FakeSource.all[2].send(event("1"));
     expect(a).toHaveBeenCalledTimes(1);
+  });
+
+  it("ページを離れたら閉じ、離れている間は開かず、戻ったら1本だけ開き直して届ける。全部外した後は何もしない", async () => {
+    const { subscribeServerEvents: sub } = await page();
+    const [a, b] = [vi.fn(), vi.fn()];
+    const offA = sub(a);
+    win.dispatchEvent(new Event("pageshow")); // 初めに開いたときの知らせでは増やさない
+    expect(FakeSource.all).toHaveLength(1);
+    win.dispatchEvent(new Event("pagehide"));
+    expect(open()).toHaveLength(0);
+    const offB = sub(b);
+    expect(open()).toHaveLength(0);
+    win.dispatchEvent(new Event("pageshow"));
+    expect(open()).toHaveLength(1);
+    open()[0].send(event("1"));
+    expect([a.mock.calls.length, b.mock.calls.length]).toEqual([1, 1]);
+    offA();
+    offB();
+    win.dispatchEvent(new Event("pagehide"));
+    win.dispatchEvent(new Event("pageshow"));
+    expect(open()).toHaveLength(0);
+    sub(a); // 離れている間に外しても、次の登録では開く
+    expect(open()).toHaveLength(1);
   });
 
   it("読めない知らせを捨て、1つの処理の失敗や、配る間の登録の増減で、ほかへの配信を止めない", async () => {
