@@ -57,7 +57,7 @@ describe("Dockerfile", () => {
       .split("\n")
       .map((l) => l.trim())
       .filter((l) => l && !l.startsWith("#"));
-    for (const p of [".git", "node_modules", "**/node_modules", "dist", "**/dist", "packages/p3/lib", ".p3", ".p3-demo", ".env", ".env.*", "**/auth.json", "**/chatgpt.json", "**/config.yaml", ".claude", ".serena", "test"]) {
+    for (const p of [".git", "node_modules", "**/node_modules", "dist", "**/dist", "packages/p3/lib", ".p3", ".p3-demo", ".env", ".env.*", "**/auth.json", "**/chatgpt.json", "**/config.yaml", ".claude", ".agents", ".serena", "test"]) {
       expect(ignored, p).toContain(p);
     }
     // 配る中身を作るのに要るもの（パッケージのソース・bin・skills・docs・lockfile）は除かない
