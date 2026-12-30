@@ -26,6 +26,7 @@ const block = (part: string) => {
 };
 const MERGE = block("git merge --no-ff").replace(/^git push .*\n/m, "");
 const PUSH = /^git push .*$/m.exec(block("git merge --no-ff"))?.[0] ?? "";
+const TREES = (MERGE.match(/^git rev-parse .*\^\{tree\}.*$/gm) ?? []).join("\n");
 const PUSH_REQ = block("git push -u origin");
 const CHECK = block("p3-flow check");
 const noPush = (text: string) => text.replace(/^git push .*\n/m, "");
@@ -147,6 +148,36 @@ describe("手順の git を実際に動かす", () => {
     const before = state();
     expect(a.sh(RETRY).code).not.toBe(0);
     expect(state()).toEqual(before);
+  }, 60_000);
+
+  /** 手順のマージの後に、手順の2つの git rev-parse を動かす。返すのは要望ブランチと HEAD のツリー ID */
+  const mergedTrees = (c: Copy) => {
+    const merged = c.sh(MERGE);
+    expect(merged.code, merged.text).toBe(0);
+    const r = c.sh(TREES);
+    expect(r.code, r.text).toBe(0);
+    const ids = r.text.trim().split("\n");
+    expect(ids).toEqual([expect.stringMatching(/^[0-9a-f]{40}$/), expect.stringMatching(/^[0-9a-f]{40}$/)]);
+    return ids;
+  };
+
+  it("ほかの要望の割り込みが無いマージは、要望ブランチの先端と HEAD のツリーが一致する", () => {
+    const { a } = setup();
+    work(a);
+    const [req, head] = mergedTrees(a);
+    expect(head).toBe(req);
+    expect(a.git("log", "-1", "--format=%P").split(" ")).toHaveLength(2);
+  }, 60_000);
+
+  it("分岐した後にほかの要望が別のファイルを変えて先に入っていれば、要望ブランチの先端と HEAD のツリーは一致しない", () => {
+    const { a, clone } = setup();
+    work(a);
+    const b = clone("b");
+    b.git("switch", "-q", STAGE);
+    b.commit(`${OTHER}/T001`, "other");
+    b.git("push", "-q");
+    const [req, head] = mergedTrees(a);
+    expect(head).not.toBe(req);
   }, 60_000);
 
   it("マイルストーンの付け替え・手元の集約ブランチだけのコミットは対象外として一覧に出て、何も変えずに止まる", () => {
