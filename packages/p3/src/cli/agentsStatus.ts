@@ -1,14 +1,14 @@
-import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import YAML from "yaml";
 import { ENTRY_VERSION } from "./guide.ts";
 import { AGENT_TARGETS, AGENTS_MARK, agentsSnippet, findSections, KINDS, SKILL_SOURCE, type AgentKind } from "./project.ts";
-import { repoRoot } from "@infodb/p3-shared/node/usage.ts";
+import { git } from "@infodb/p3-shared/node/usage.ts";
+import { findDataDir, placementRoot } from "@infodb/p3-tasks/core/store/locate.ts";
 
 /**
  * 置いた AI 向けの入口（スキルと AGENTS.md の p3 の節。CLAUDE.md に残った以前の節も見る）の診断（whoami と guide が同じものを返す）。
- * 読むだけで、古くても操作を断らず、書き換えもしない。対象は今いる git の作業ツリーのルート（git 管理外は今いる場所）だけで、
+ * 読むだけで、古くても操作を断らず、書き換えもしない。対象は今いる git の作業ツリーのルート（git 管理外は .p3 のあるフォルダ。無ければ今いる場所）だけで、
  * ほかのリポジトリや個人のスキルの場所は見ない。置き先を覚える共有の設定は持たないので、欠けた片方は、節の参照と既にある入口から
  * 足りないかを判断する（選ばなかった先を必須にしない）
  */
@@ -67,14 +67,8 @@ function parseVersion(v: unknown): number | undefined {
   return /^[1-9]\d*$/.test(s) ? Number(s) : undefined;
 }
 
-/** 今いる git の作業ツリーのルート（git 管理外は今いる場所） */
-function worktreeRoot(cwd: string): string {
-  try {
-    return execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || cwd;
-  } catch {
-    return cwd;
-  }
-}
+/** 調べるルート: 今いる git の作業ツリー（追加の作業ツリーはそれ自体）。git 管理外は p3 agents が置く先と同じ（無ければ今いる場所） */
+const worktreeRoot = (cwd: string): string => git(cwd, "rev-parse", "--show-toplevel") ?? placementRoot(cwd) ?? cwd;
 
 type Read = { ok: true; text: string } | { ok: false; missing: true } | { ok: false; missing: false; error: string };
 function read(file: string): Read {
@@ -184,7 +178,7 @@ const CMD = "pnpx @infodb/p3 agents";
 
 export function diagnoseAgents(cwd: string): AgentsDiagnosis {
   const root = worktreeRoot(cwd);
-  const main = repoRoot(cwd);
+  const main = placementRoot(cwd) ?? root;
   const base = { root, ...(main !== root ? { writeRoot: main } : {}), expectedVersion: ENTRY_VERSION };
   try {
     const bundled = lf(readFileSync(SKILL_SOURCE, "utf8"));
@@ -214,6 +208,9 @@ export function diagnoseAgents(cwd: string): AgentsDiagnosis {
     if (has("newer")) advice.push("この CLI より新しい入口があります。古い p3 で動いていないか（pnpx @infodb/p3 で呼んでいるか、guide の cliVersion）を確かめてください。--force で古い入口に戻さない");
     if (has("unknown")) advice.push("形の分からない入口があります。節が複数なら手で1つの節（見出し「## タスク管理（infodb p3）」）に整理し、版の書き方を確かめてください");
     if (has("unreadable")) advice.push("読めない入口があります。ファイルの権限・種類を確かめてください");
+    if (advice.some((a) => a.includes(CMD)) && !findDataDir(cwd)) {
+      advice.push("今いる場所に .p3 が無い（データを外に置いた）ので、p3 agents には --project <名前> を付ける");
+    }
     if (base.writeRoot && entries.some((e) => e.status !== "current")) {
       advice.push(`p3 agents が書くのはメインの作業ツリー（${base.writeRoot}）です。そこで更新・レビュー・コミットしてから、このブランチに取り込んでください`);
     }

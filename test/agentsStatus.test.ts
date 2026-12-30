@@ -194,6 +194,27 @@ describe("置いた AI 向けの入口の診断（whoami・guide の agents）",
     expect(diagnoseAgents(root).ok).toBe(true);
   });
 
+  it("git 管理外では、下位のフォルダからでも p3 agents が置く先（最も近い .p3 の親）を調べる。.p3 が無ければ今いる場所", async () => {
+    const root = tempDir("p3-agents-nogit-");
+    put(root, ".p3/project.yaml", "name: sample\n");
+    const deep = join(root, "src", "deep");
+    mkdirSync(deep, { recursive: true });
+    await placeAgents(root, deep, "claude");
+    const d = diagnoseAgents(deep);
+    expect(d).toMatchObject({ root, ok: true });
+    expect(d.writeRoot).toBeUndefined();
+    const none = tempDir("p3-agents-none-");
+    expect(diagnoseAgents(none)).toMatchObject({ root: none, placed: false });
+  });
+
+  it("p3 agents を案内するとき、今いる場所に .p3 が無ければ --project を付けることも伝える", () => {
+    const outside = repo();
+    expect(diagnoseAgents(outside).advice.join("\n")).toContain("--project <名前>");
+    const inside = repo();
+    put(inside, ".p3/project.yaml", "name: sample\n");
+    expect(diagnoseAgents(inside).advice.join("\n")).not.toContain("--project");
+  });
+
   it("診断は読むだけで、ファイルを変えない", async () => {
     const root = repo();
     put(root, CLAUDE, OLD_SKILL);

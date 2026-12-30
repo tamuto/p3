@@ -2,13 +2,13 @@ import { fileURLToPath } from "node:url";
 import { renderCommand } from "@infodb/p3-tasks/cli/render.ts";
 import { machineSettingsSource, resolveMachineSettings } from "@infodb/p3-tasks/core/machineSettings.ts";
 import { startServer, type RunningServer } from "@infodb/p3-app/server/server.ts";
-import { resolveProject } from "@infodb/p3-tasks/core/store/locate.ts";
+import { checkDataDir, checkProjectReadable, placementRoot, resolveProject } from "@infodb/p3-tasks/core/store/locate.ts";
 import { loadUserConfig } from "@infodb/p3-tasks/core/userConfig.ts";
 import { codexCommand } from "@infodb/p3-tasks/cli/codex.ts";
 import { userConfigCommand } from "@infodb/p3-tasks/features/settings/cli/userConfig.ts";
 import { chatgptCommand } from "@infodb/p3-tasks/cli/chatgpt.ts";
 import { init, isAgentChoice, joinProject, placeAgents, projectCommand } from "./project.ts";
-import { repoRoot, UsageError } from "@infodb/p3-shared/node/usage.ts";
+import { UsageError } from "@infodb/p3-shared/node/usage.ts";
 import { HELP } from "./help.ts";
 import { cliVersion, guide } from "./guide.ts";
 import { setAppVersion } from "@infodb/p3-shared/node/appInfo.ts";
@@ -136,13 +136,22 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  // AI 向けの使い方を置く・最新にする。今いるリポジトリのルートに置くだけで、プロジェクトは決めない（データ・個人設定は変えない）
+  // AI 向けの使い方を置く・最新にする。ほかのコマンドと同じ規則でプロジェクトが決まり、定義を読めるときだけ、
+  // 今いる場所のルート（placementRoot）に置く（データ・個人設定は変えない）
   if (cmd === "agents") {
     const [choice, ...rest] = args;
     const usage = "p3 agents claude|codex|both [--force]（置く先を選ぶ。省けません）";
     if (!isAgentChoice(choice) || rest.length) throw new UsageError(choice === undefined ? `置く先を指定してください: ${usage}` : `置く先は claude / codex / both のどれか: ${[choice, ...rest].join(" ")}（${usage}）`);
     if (o.agents !== undefined) throw new UsageError(`p3 agents に --agents は要りません（${usage}）`);
-    const root = repoRoot(cwd);
+    const resolved = resolveProject({ cwd, dir: o.dir, project: o.project, user: await loadUserConfig() });
+    await checkDataDir(resolved.dataDir, resolved.name);
+    await checkProjectReadable(resolved.dataDir);
+    const root = placementRoot(cwd);
+    if (root === undefined) {
+      throw new UsageError(
+        `置く先を決められません。今いる場所（${cwd}）は、git のリポジトリの中でも .p3/project.yaml のあるフォルダの中でもありません（プロジェクトのデータ: ${resolved.dataDir}）。\n  → AI 向けの使い方を置きたいリポジトリか、.p3 のあるフォルダの中に移って、同じコマンドを実行してください`,
+      );
+    }
     console.log([`AI 向けの使い方（${root}）`, ...(await placeAgents(root, cwd, choice, o.force))].join("\n"));
     return 0;
   }
