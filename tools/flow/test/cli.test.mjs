@@ -376,6 +376,26 @@ describe("p3-flow skill のプロジェクトの確認と置くルート", () =>
   });
 });
 
+describe("フロント担当スキルの手順", () => {
+  const front = readFileSync(new URL("../skills/p3-front/SKILL.md", import.meta.url), "utf8");
+  const flat = front.replace(/\s+/g, " ");
+
+  it("v0 の位置づけと、利用先の p3・p3-flow スキルとコマンドの読み替えを示し、開発元の呼び方や固定の配置先を含まない", () => {
+    expect(front).toMatch(/^---\nname: p3-front\ndescription: .+\n---\n/);
+    for (const s of ["**v0 です。**", "`p3` スキル", "`p3-flow` スキル", "そのプロジェクトでの呼び方", "<P3_COMMAND> guide --json", "- <P3_SKILL> and <P3_FLOW_SKILL>"]) expect(flat).toContain(s);
+    expect(front).not.toMatch(/pnpm|--project p3|\.claude\/|\.agents\/|\.codex\/|tools\/(flow|gitstats)|packages\//);
+  });
+
+  it.each([
+    ["モデルと effort", ["`--model sonnet --effort medium`", "`--model sonnet --effort high`", "`--model opus --effort high`（必要なら `xhigh`）", "Claude Code の最新を指すエイリアス", "`--model opus`（`--effort high` など）に引き上げてよい", "上の目安や差し戻し時の昇格より、指定に従う"]],
+    ["ワーカーの起動と結果の確認", ["claude -p --model <モデル> --effort <水準> --permission-mode auto --output-format json", "`session_id`", "`is_error`", "`permission_denials`", "`safety_stops`", "数値の `0` と空は停止なし", "項目が無い・JSON として読めないときは、「問題なし」とみなさず、要確認"]],
+    ["役割・言語・レビュー・差し戻し", ["`P3_ACTOR` は担当ごとに分ける", "担当と違う `P3_ACTOR` の変更が無い", "簡潔で厳密な英語", "英語の事実だけ", "p3 の記録（`--record`・`--evidence-json`・`block` の理由） | ワーカー | 簡潔で自然な日本語", "コミットメッセージ | コミットする側 | 簡潔で自然な日本語", "相談・最終報告 | フロント | 簡潔で自然な日本語", "## 3. レビューする（公開の前に毎回）", "**自動の差し戻しは2回まで。**", "p3 unblock"]],
+    ["公開と報告", ["### マイルストーンあり", "### マイルストーンなし", "## 7. 人に報告する", "**人が「マージ・push もワーカーに」と明示したときだけ**", "2つのツリーのハッシュが完全に一致", "決まりの検証がすべて合格したことを、フロントがレビューで確かめてある", "不安定なテストの失敗や、解決していない警告が残っていない", "衝突を解決した", "push を断られて、マージをやり直した", "省略しても、`p3-flow check` は省かない"]],
+  ])("%s の手順がある", (_, expected) => {
+    for (const s of expected) expect(flat).toContain(s);
+  });
+});
+
 describe("スキルの手順", () => {
   const skill = readFileSync(SKILL_SOURCE, "utf8");
   const flat = skill.replace(/\s+/g, " ");
