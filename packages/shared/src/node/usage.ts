@@ -28,9 +28,12 @@ export function git(cwd: string, ...args: string[]): string | undefined {
   }
 }
 
-/** リポジトリのルート（git のメインの作業ツリー）。git 管理外ならカレント */
-export function repoRoot(cwd: string): string {
+/** git のメインの作業ツリーのルート（追加の作業ツリーの中からでもメインを返す）。git 管理外なら undefined */
+export function gitRoot(cwd: string): string | undefined {
   const common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
-  if (common?.endsWith("/.git")) return common.slice(0, -"/.git".length);
-  return git(cwd, "rev-parse", "--show-toplevel") ?? cwd;
+  if (common?.endsWith("/.git")) return common.slice(0, -"/.git".length) || "/";
+  return git(cwd, "rev-parse", "--show-toplevel");
 }
+
+/** リポジトリのルート（git のメインの作業ツリー）。git 管理外ならカレント（init・join 用。既にあるプロジェクトに置く先は placementRoot） */
+export const repoRoot = (cwd: string): string => gitRoot(cwd) ?? cwd;

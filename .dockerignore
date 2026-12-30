@@ -4,6 +4,7 @@
 .github
 .serena
 .claude
+.agents
 .vscode
 .devcontainer
 .worktrees

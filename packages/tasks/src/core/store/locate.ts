@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import YAML from "yaml";
+import { gitRoot } from "@infodb/p3-shared/node/usage.ts";
 import type { UserConfig } from "../userConfig.ts";
 
 /** p3 init がデータを置く既定のフォルダ名（リポジトリのルートの直下） */
@@ -70,6 +72,19 @@ export async function checkDataDir(dataDir: string, projectName?: string): Promi
 }
 
 /**
+ * project.yaml を実際に読んで確かめる（checkDataDir は有無だけを見る）。プロジェクトを開かずに書くコマンド（p3 agents）が、
+ * ほかのコマンドなら止まる壊れた・読めない定義のまま先へ進まないように、書く前に呼ぶ
+ */
+export async function checkProjectReadable(dataDir: string): Promise<void> {
+  const yaml = join(dataDir, "project.yaml");
+  try {
+    YAML.parse(await readFile(yaml, "utf8"));
+  } catch (e) {
+    throw new DataDirError(`project.yaml を読めません: ${yaml}（${(e as Error).message.trim()}）`);
+  }
+}
+
+/**
  * 操作するプロジェクトを決める（git と同じく、明示か今いるリポジトリだけで決める。環境変数・参照先・登録の数では決めない）。
  *
  *   1. --dir <フォルダ>          データのフォルダを直接指す
@@ -119,11 +134,24 @@ function listing(user: UserConfig): string {
 export function findDataDir(cwd: string): string | undefined {
   const main = mainWorktree(cwd);
   if (main && existsSync(join(main, DATA_DIR_NAME, "project.yaml"))) return join(main, DATA_DIR_NAME);
+  const root = projectRootAbove(cwd);
+  return root === undefined ? undefined : join(root, DATA_DIR_NAME);
+}
+
+/** 今いる場所から上へ辿って、最も近い .p3/project.yaml のあるフォルダ（.p3 の親） */
+function projectRootAbove(cwd: string): string | undefined {
   for (let dir = resolve(cwd); ; dir = dirname(dir)) {
-    if (existsSync(join(dir, DATA_DIR_NAME, "project.yaml"))) return join(dir, DATA_DIR_NAME);
+    if (existsSync(join(dir, DATA_DIR_NAME, "project.yaml"))) return dir;
     if (dirname(dir) === dir) return undefined;
   }
 }
+
+/**
+ * AI 向けの入口（スキル・AGENTS.md の節）を置くルート。操作するプロジェクトとは別に、今いる場所だけで決める
+ * （データを外に置いたとき、データのフォルダの側に置かない）: git のメインの作業ツリー → git 管理外なら最も近い .p3 の親。
+ * どちらでもなければ undefined（置く先を推測しない）
+ */
+export const placementRoot = (cwd: string): string | undefined => gitRoot(cwd) ?? projectRootAbove(cwd);
 
 /** git のメインの作業ツリー（要望の作業ツリーの中からでもメインを返す） */
 export function mainWorktree(cwd: string): string | undefined {

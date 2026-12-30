@@ -7,6 +7,8 @@ type Handler = (e: ServerEvent) => void;
 /** 知らせを受け取る処理（登録ごとに1つ。同じ関数を2回登録しても別に扱う）と、ページで1本だけの接続 */
 const subscribers = new Set<{ handler: Handler }>();
 let source: EventSource | undefined;
+/** ページを離れている（bfcache に残って、戻るで戻ってくることがある）。この間は接続を開かない */
+let left = false;
 
 function deliver(m: MessageEvent<string>) {
   let e: ServerEvent;
@@ -27,23 +29,47 @@ function deliver(m: MessageEvent<string>) {
   }
 }
 
+/** つなぐ。断られて閉じた接続（自動ではつなぎ直さない）は開き直す */
+function connect() {
+  if (left || (source && source.readyState !== EventSource.CLOSED)) return;
+  source = new EventSource(`${apiBase()}/events`);
+  source.onmessage = deliver;
+}
+function disconnect() {
+  source?.close();
+  source = undefined;
+}
+const onLeave = () => {
+  left = true;
+  disconnect();
+};
+/** 初めに開いたときにも届く（そのときは、つないである）。離れていた間の変更は、画面に戻ったときの読み直し（refresh.ts の onReturn）が取り込む */
+const onShow = () => {
+  left = false;
+  connect();
+};
+
 /**
  * サーバからの変更通知を受け取る。外す関数を返す。
  * 接続はページで1本を分け合う: ブラウザが同じサーバに同時に張れる接続は少なく（HTTP/1.1 でふつう6本）、開いたままの通知が
- * 使い切ると、読み込みも保存も待たされる。最初の登録で開き、最後の1つを外したら閉じる
+ * 使い切ると、読み込みも保存も待たされる。最初の登録で開き、最後の1つを外したら閉じる。
+ * ページを離れるときも閉じる: 閉じないと、bfcache に残ったページの接続が開いたままになり、プロジェクトの切り替え（ページの移動）の
+ * たびに増えて使い切る。戻ってきたら開き直す
  */
 export function subscribeServerEvents(handler: Handler): () => void {
   const s = { handler };
-  subscribers.add(s);
-  // 断られて閉じた接続（自動ではつなぎ直さない）は、次の登録で開き直す
-  if (!source || source.readyState === EventSource.CLOSED) {
-    source = new EventSource(`${apiBase()}/events`);
-    source.onmessage = deliver;
+  if (!subscribers.size) {
+    window.addEventListener("pagehide", onLeave);
+    window.addEventListener("pageshow", onShow);
   }
+  subscribers.add(s);
+  connect();
   return () => {
     if (!subscribers.delete(s) || subscribers.size) return;
-    source?.close();
-    source = undefined;
+    window.removeEventListener("pagehide", onLeave);
+    window.removeEventListener("pageshow", onShow);
+    left = false;
+    disconnect();
   };
 }
 

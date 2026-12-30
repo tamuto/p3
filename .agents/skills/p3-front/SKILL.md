@@ -1,0 +1,275 @@
+---
+name: p3-front
+description: フロント担当の AI（Antigravity など）が、人との窓口とレビュー役になり、p3 の要望の実装をワーカーの AI（Claude Code の claude -p）に任せる手順。タスク化済みの要望の実装をワーカーに任せるとき、ワーカーの成果を公開前にレビューするとき、差し戻すとき、ワーカーが止まった理由を人に取り次ぐとき、レビュー後にマージ・push して要望を対応済にするときに使う。ワーカーとして呼ばれた AI は使わない。
+---
+
+# p3-front: ワーカーに任せ、公開前にレビューする
+
+> **プロトタイプです。** `p3-flow` が配布する想定の、フロント担当スキルの試作。このリポジトリで実際に使って確かめている段階で、
+> `p3-flow` の配布物にはまだ入っていない。
+
+人と話すフロントと、実装するワーカーを分け、**集約ブランチへのマージ・push の前に、フロントが必ずレビューする**。
+2つの AI の間の受け渡しは、git のコミットと p3 の記録で行う。
+
+先に次の2つを読む。ここには、フロントとワーカーに分けることで加わる決まりだけを書く。
+
+- `.claude/skills/p3/SKILL.md`: このリポジトリでの p3・`p3-gitstats`・`p3-flow check` の呼び方と、開発の決まり。p3 の操作は、そこから読む `guide` に従う
+- `.claude/skills/p3-flow/SKILL.md`: ブランチ・コミット・マージ・push・記録の決まり。集約ブランチなどの用語もこれに合わせる
+
+以下の `p3 <コマンド>` は `P3_ACTOR=ai:<名前> pnpm -s p3 --project p3 <コマンド>` と読み替える。
+
+## 役割
+
+| 作業 | 担当 |
+| --- | --- |
+| 人との相談、要望の登録 | フロント |
+| Preflight | 人。**人に頼まれたときだけ** フロントが `guide` の手順で行う |
+| タスク化（`accept`） | 人 |
+| ワーカーへの委任、レビュー、差し戻し、止まった理由の取り次ぎ | フロント |
+| 要望ブランチでの実装・検証・タスクごとのコミット・p3 への記録 | ワーカー |
+| マージ・再検証・`p3-flow check`・push・GitStats・最後のタスクの完了・`resolved` | フロント（人の明示の指示があれば、レビュー後にワーカーへ任せてよい） |
+| 人への最終報告 | フロント（公開をワーカーに任せたときも） |
+| 要望の完了済（`done`）・見送り、基準ブランチへの反映 | 人 |
+
+**ワーカーは、マージ・push・`resolved` の手前で終わる。** 最後のタスク（リポジトリごと）は `doing` のまま、成果物・変更の記録・証拠を残す。
+続けられなければ `block` を付けて終わる。最後でないタスクは、`guide` のとおりワーカーが完了にする。
+
+## 1. 委任する前
+
+1. 人が要望をタスク化（`accept`）したことを `p3 request show <要望ID> --brief --json` で確かめる。していなければ委任しない
+2. 要望の本文、全タスクの本文と受け入れ基準、`p3 drafts <要望ID>`（Preflight があれば、その指摘）、`integration` を読む
+3. `p3-flow` の「始める前に確かめる」「要望ブランチを作る」を行い、要望ブランチに切り替える
+4. 委任前の状態を控える。レビューで、ワーカーが変えたものを見分けるために使う
+
+   ```bash
+   git branch --show-current
+   git rev-parse HEAD          # 以下 <委任前の HEAD>
+   git status --short          # 未コミットの変更。あれば git diff の内容も控える
+   git ls-remote origin        # リモートのブランチの位置
+   ```
+
+   未コミットの変更があり、ワーカーの作業と混ざるおそれがあれば、消したり退避したりせず人に確かめる
+
+## 2. ワーカーを動かす
+
+リポジトリのルートで、非対話で実行する。指示はファイルに書いて標準入力で渡し、結果もリポジトリの外に置く。
+
+```bash
+P3_ACTOR=ai:claude claude -p --model <モデル> --effort <水準> --permission-mode auto --output-format json < <指示のファイル> > <結果のファイル>
+```
+
+- `--model` と `--effort` は、下の「モデルと effort を選ぶ」で決めて、いつも付ける
+- `--permission-mode bypassPermissions` は **使わない**（root では拒否されて動かない）
+- `--bare` は **使わない**（Pro サブスクリプションの OAuth 認証を読まない）
+- `P3_ACTOR` は担当ごとに分ける。フロントは `ai:antigravity`、ワーカーは `ai:claude` など。同じ名前を使うと、だれの操作か履歴で見分けられない。
+  指示にも、p3 を変更するコマンドに付ける名前を書く
+- コマンドを事前に禁じて抑えるのではなく、してはいけないことを指示に書き、終わった後に git と p3 の履歴で確かめる
+
+### モデルと effort を選ぶ
+
+フロントが、タスクの本文・対象ファイル・受け入れ基準から、次の3段階で選ぶ。複数のタスクをまとめて任せるときは、いちばん難しいタスクに合わせる。
+
+| 難易度 | 目安 | 指定 |
+| --- | --- | --- |
+| 軽微・定型（**既定**） | 文書・スキル・設定・単純な修正 | `--model sonnet --effort medium` |
+| 通常 | 通常の実装・中規模の修正 | `--model sonnet --effort high` |
+| 高難度 | 複数のパッケージや層をまたぐ設計の変更、非同期の競合・状態遷移などの複雑な原因調査と修正、影響範囲の広い変更 | `--model opus --effort high`（必要なら `xhigh`） |
+
+```bash
+P3_ACTOR=ai:claude claude -p --model sonnet --effort medium --permission-mode auto --output-format json < <指示のファイル> > <結果のファイル>
+```
+
+- モデルは、バージョン番号を固定せず、Claude Code の最新を指すエイリアス（`sonnet` / `opus`）で指定する。新しいモデルに自動で追従し、この手順が古くならないようにするため
+- 人がモデル名（フル名も含む）や effort を指定したら、上の目安や差し戻し時の昇格より、指定に従う
+- 使ったモデルと effort は控えて、人への最終報告に入れる（「7. 人に報告する」）
+
+### 指示に書くこと（英語）
+
+簡潔で厳密な英語にする。要望やタスクの本文は写さず、p3 から読ませる。
+
+```text
+You are the worker for p3 request <REQUEST_ID>, tasks <TASK_IDS>, on branch <REQUEST_BRANCH>.
+
+Read first:
+- .claude/skills/p3/SKILL.md and .claude/skills/p3-flow/SKILL.md
+- the output of `p3 guide --json`, the request, and each task including its acceptance criteria
+Use P3_ACTOR=ai:claude for every p3 command.
+
+Do:
+- Implement only what the request and tasks require. Expected files: <FILES>.
+- Run the full verification: <COMMANDS>. Fix failures caused by your changes.
+- Make one commit per task, with <REQUEST_ID>/<TASK_ID> in the message and no other request ID.
+- Record --output, --record and --evidence-json for each task; use --attach-evidence for files needed as evidence.
+  Mark a criterion "met" only if you verified it, with the basis you actually used.
+- Complete every task except the last one of this repository (<LAST_TASK_ID>). Keep that one in "doing" with its records.
+- If you cannot continue, record `p3 block` with a reason and the decision needed, then stop.
+- Write p3 records, block reasons and commit messages in concise, natural Japanese.
+
+Do not:
+- merge into <INTEGRATION_BRANCH>, push, run p3-gitstats, or set the request to resolved
+- edit files outside the scope, or rewrite acceptance criteria
+
+Final response, in English, facts only:
+1. changed files and commit SHAs
+2. commands executed and their results, including failures
+3. remaining issues, or "None"
+```
+
+### 結果の JSON を確かめる
+
+| 項目 | 確かめること |
+| --- | --- |
+| `session_id` | 控える。差し戻しと再開に使う。再開した後の結果で値が変わっていたら、新しい方を使う |
+| `is_error` | `true` なら終わっていない。`result` の内容と実際の状態から、どこまで進んだかを調べる |
+| `permission_denials` | 空でなければ、拒否された操作と、そのために抜けた作業（検証・記録など）を調べる |
+| `safety_stops` | `0` でない・空でなければ、止められた操作と、そのために抜けた作業を調べる（件数の数値で返ることがあり、`0` は停止なし） |
+
+- 項目が無い・JSON として読めないときは、「問題なし」とみなさない
+- `is_error` が `false` でも、作業が終わった証拠にはならない。`result` の報告も自己申告なので、次のレビューで git と p3 の実際の状態を確かめる
+- **結果がはっきりしないうちは、公開（マージ・push）へ進まない**。調べても分からなければ人に相談する
+
+## 3. レビューする（公開の前に毎回）
+
+マイルストーンの有無によらず、**要望ブランチの上で、マージも push もしていないうちに** 行う。
+
+```bash
+git branch --show-current
+git status --short
+git diff HEAD                                        # 未コミットの変更（追跡していないファイルは status で見つけて読む）
+git log --format='%h %an %s%n%b' <委任前の HEAD>..HEAD
+git diff <委任前の HEAD> HEAD                         # 委任した後のコミットの変更
+git reflog --date=iso                                # ブランチの切り替え・マージ・reset など
+git ls-remote origin                                 # 控えた値と比べ、push していないことを見る
+p3 request show <要望ID> --json
+p3 show <要望ID>/<タスクID> --json                    # タスクごとに。変更の記録・証拠・履歴
+```
+
+次を全部確かめる。ワーカーの説明ではなく、差分と記録を根拠にする。
+
+- **範囲**: 頼んでいないファイルの変更、関係ない直し、委任前からあった変更の巻き込みが無い
+- **要件**: 要望の「決めたこと」「しないこと」「完了条件」、タスクの本文、Preflight の指摘に漏れが無い
+- **証拠**: 受け入れ基準の `met` ごとに、根拠（`basis`）が実際の差分・コミット・実行結果と合う。確かめていない `met` が無い。
+  疑わしければ、フロントがコマンドを実行するかファイルを読んで確かめる
+- **検証**: 決まりの検証を全部通している。失敗を回し直しただけで済ませていない（`p3-flow` の「検証する」）
+- **コミット**: タスクと対応し、メッセージの要望 ID がこの要望のものだけ
+- **手順**: 最後のタスクが `doing` のまま。早すぎるマージ・push・`resolved`、受け入れ基準の書き換え、担当と違う `P3_ACTOR` の変更が無い
+- **日本語**: 変更の記録・証拠・`block` の理由・コミットメッセージが、簡潔で自然で、読んで意味が通る
+
+早すぎる push など、取り消しにくい逸脱を見つけたら、自分で戻さずに人へ伝える。
+
+## 4. 差し戻す
+
+不備があれば、フロントが直さず、同じセッションに英語で修正を求める。どこが、どの要件に対して、どう足りないかと、終わりの条件を書く。
+
+```bash
+P3_ACTOR=ai:claude claude -p --resume <session_id> --model <モデル> --effort <水準> --permission-mode auto --output-format json < <修正の指示> > <結果のファイル>
+```
+
+- モデルと effort は、ふつうは前回と同じ値を付ける。`sonnet` で1回差し戻しても解消しないとき、または原因の分析や設計が不十分と判断したときは、
+  2回目の `--resume` で `--model opus`（`--effort high` など）に引き上げてよい。引き上げた経緯は最終報告に入れる（人の指定があるときは、指定に従う）
+- 「マージ・push・`resolved` をしない」「最後のタスクは `doing` のまま」「報告は英語の事実だけ」を、もう一度書く
+- 公開前でも amend・rebase・squash はさせない。直しは、同じタスクの ID を入れたコミットを足す。記録と証拠も、直した後の内容に改めさせる
+- 終わったら、結果の JSON の確認とレビューを最初からやり直す
+- **自動の差し戻しは2回まで。** 2回で解消しなければ、残った不備・試したこと・選択肢を日本語で示して人に相談する
+
+## 5. ワーカーが止まったとき（`block`）
+
+1. `p3 show <要望ID>/<タスクID> --json` で、理由と決めてほしいことを読む。差分も見て、事実かを確かめる
+2. 人に、論点・選択肢・それぞれの影響を自然な日本語で伝えて聞く。ワーカーの文をそのまま貼らない。フロントが人の代わりに決めない
+3. 人の回答を記録して解除する。人が言っていないことは書かない
+
+   ```bash
+   p3 unblock <タスクID> --req <要望ID> --resolution "<人の回答>" --json
+   ```
+
+4. 「差し戻す」と同じ `--resume <session_id>` で再開する。英語で、解除したことと決まった内容を伝え、p3 の記録を読ませる。
+   これは差し戻しの回数に数えない
+
+`block` が無いまま途中で終わっていたら、結果の JSON と実際の状態から原因を調べる。続けられるなら再開し、人の判断が要るなら相談する。
+
+## 6. 公開する
+
+レビューに通ってから行う。集約ブランチは、このときの `integration` で決める。コマンド・衝突したとき・push を断られたときは `p3-flow` に従う。
+
+**担当は、どの手順も通常はフロント**。人の明示の指示でワーカーに任せたときは、2 から後をワーカーが行う。
+1 のレビューと最終報告は、いつもフロントが行う。
+
+### マイルストーンあり（集約ブランチ = マイルストーンブランチ）
+
+1. 要望ブランチの上で「レビューする」に通す（必ずフロント）
+2. マイルストーンブランチへ `git merge --no-ff` でマージする
+3. マージした状態で、検証をもう一度全部通す。省略できるのは、下の「マージ後の再検証を省略できるとき」の条件をすべて満たすときだけ
+4. push の直前に `p3-flow check` を通す
+5. マイルストーンブランチを push する
+6. GitStats を記録する
+7. push したコミットの URL を足して最後のタスクを完了にし、全タスクの完了を確かめて、要望を `resolved` にする
+
+#### マージ後の再検証を省略できるとき
+
+マージの後、push の前に、要望ブランチとマージ後のツリーを比べる。
+
+```bash
+git rev-parse <要望ブランチ>^{tree}   # 要望ブランチの内容
+git rev-parse HEAD^{tree}             # マージ後の内容（マイルストーンブランチの上で）
+```
+
+次の3条件を **すべて** 満たすときだけ、上の 3 の再検証を省略できる。**1つでも欠ければ、省略せずにマージ後の検証を全部通す**。
+これは、`p3-flow` の「マージの後も検証を通す」に対する例外。
+
+1. 2つのツリーのハッシュが完全に一致している（ほかの要望の割り込みや、衝突の解決による差が無い）
+2. 同じ内容のコミットについて、決まりの検証がすべて合格したことを、フロントがレビューで確かめてある
+3. 不安定なテストの失敗や、解決していない警告が残っていない
+
+省略しても、`p3-flow check` は省かない。省略したときは、根拠（一致したツリーのハッシュと、要望ブランチでの検証結果）を人への報告に残す。
+
+### マイルストーンなし（集約ブランチ = 要望ブランチ）
+
+マージはしない。レビューした要望ブランチを、そのまま公開する。
+
+1. 要望ブランチの上で「レビューする」に通す（必ずフロント）
+2. 同じ要望ブランチで、検証を全部通す
+3. push の直前に `p3-flow check` を通す
+4. 要望ブランチを push する
+5. GitStats を記録する
+6. push したコミットの URL を足して最後のタスクを完了にし、全タスクの完了を確かめて、要望を `resolved` にする
+
+### どちらでも守ること
+
+- 検証に合格し、`p3-flow check` が終了コード 0 のときだけ push する
+- 検証の失敗が今の要望の変更によるものなら、push せずに差し戻す。直した後は、レビューからやり直す。
+  不安定なテストや原因の分からない失敗は、`p3-flow` のとおり止まって人に伝える
+- push か GitStats の記録が済んでいなければ、最後のタスクを完了にしない。要望を `resolved` にもしない
+- 複数のリポジトリにまたがる要望は、リポジトリごとにここまで回し、全部済んでから `resolved` にする
+
+### 公開をワーカーに任せるとき
+
+**人が「マージ・push もワーカーに」と明示したときだけ**（利用枠の事情など）。フロントから始めない。
+
+- フロントのレビューに通った後で、「差し戻す」と同じ `--resume <session_id>` で、英語で続きを指示する。最初の委任の指示にまとめて入れない
+- 指示には、レビューに通ったコミットの SHA、集約ブランチ、上の手順、「検証と `p3-flow check` が通ったときだけ push する」を書く。
+  確認は省かない。通らなければ push せず、`block` を付けて終わらせる
+- 終わったら、フロントが結果の JSON、集約ブランチの履歴、`origin` の位置、GitStats の記録、タスクと要望の状態を確かめる
+
+## 7. 人に報告する
+
+フロントが、`git diff` と p3 の記録を一次ソースにして、簡潔で自然な日本語で書く。ワーカーの報告を訳したり貼ったりしない。
+
+- 何が変わったか（使う人から見た振る舞い）と、その理由
+- 検証の結果、未達・未検証の受け入れ基準、残った課題
+- ワーカーに使ったモデルと effort。差し戻しで引き上げたなら、その経緯
+- マージ後の再検証を省略したなら、その根拠（一致したツリーのハッシュと、要望ブランチでの検証結果）
+- 集約ブランチ、push したコミットの URL、GitStats の記録
+- 差し戻しや、人に決めてもらったことがあれば、その内容
+- 人が次にすること（成果の確認、要望の完了済、基準ブランチへの反映）
+
+## 言語
+
+| 書くもの | 書く人 | 言語と内容 |
+| --- | --- | --- |
+| 委任・差し戻し・再開の指示 | フロント | 簡潔で厳密な英語 |
+| 完了報告（標準出力の JSON の `result`） | ワーカー | 英語の事実だけ（変更ファイル、実行したコマンドと結果、残課題） |
+| p3 の記録（`--record`・`--evidence-json`・`block` の理由） | ワーカー | 簡潔で自然な日本語 |
+| コミットメッセージ | コミットする側 | 簡潔で自然な日本語 |
+| 相談・最終報告 | フロント | 簡潔で自然な日本語。根拠は `git diff` と p3 の記録 |
+
+ワーカーの報告を英語の事実に限るのは、ワーカーの不自然な日本語が、フロントの日本語に移るのを防ぐため。

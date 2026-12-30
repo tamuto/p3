@@ -156,7 +156,7 @@ describe("p3 init のデータのフォルダ（既定はリポジトリのル�
 });
 
 describe("p3 init --agents（AI 向けの指示とスキル）", () => {
-  const SKILL = fileURLToPath(new URL("../skills/p3/SKILL.md", import.meta.url));
+  const SKILL = fileURLToPath(new URL("../packages/p3/skills/p3/SKILL.md", import.meta.url));
   /** 置く場所（Claude Code・Codex）。中身は同じ原本 */
   const TARGETS = [".claude/skills/p3/SKILL.md", ".agents/skills/p3/SKILL.md"];
   const original = () => readFileSync(SKILL, "utf8");

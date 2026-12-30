@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,13 +10,65 @@ const dirs = [];
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
-const project = () => {
-  const d = mkdtempSync(join(tmpdir(), "p3-flow-"));
+const temp = () => {
+  // git の返すパスと比べるので、実体のパスにする
+  const d = realpathSync(mkdtempSync(join(tmpdir(), "p3-flow-")));
   dirs.push(d);
   return d;
 };
-const run = (/** @type {string[]} */ argv, /** @type {string} */ cwd) => {
+/** p3 のデータのフォルダ（project.yaml だけ） */
+const data = (/** @type {string} */ dir) => {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "project.yaml"), "name: sample\n");
+  return dir;
+};
+/** .p3 のあるフォルダ（git 管理外） */
+const project = () => {
+  const d = temp();
+  data(join(d, ".p3"));
+  return d;
+};
+
+/**
+ * p3 の代わり（通信しない）。whoami の決め方だけをまねる: --dir → --project（名前は known だけ）→ 今いる場所の .p3
+ * （git のメインの作業ツリー → 上へ辿る）。呼ばれた引数と場所を log に1行ずつ残す
+ */
+const fakeP3 = (/** @type {string} */ known = "") => {
+  const dir = join(temp(), "with space");
+  mkdirSync(dir);
+  const file = join(dir, "p3 stub.mjs");
+  const log = join(dir, "log");
+  writeFileSync(
+    file,
+    `import { spawnSync } from "node:child_process";
+import { appendFileSync, existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+const args = process.argv.slice(2);
+const cwd = process.cwd();
+appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, cwd }) + "\\n");
+const value = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+const has = (d) => existsSync(join(d, "project.yaml"));
+const fail = (m) => { console.error(m); process.exit(1); };
+let dataDir;
+if (value("--dir")) dataDir = resolve(cwd, value("--dir"));
+else if (value("--project")) dataDir = value("--project") === "sample" ? ${JSON.stringify(known)} : fail("登録されていません: " + value("--project"));
+else {
+  const common = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" }).stdout.trim();
+  const main = common.endsWith("/.git") ? [dirname(common)] : [];
+  const up = [];
+  for (let d = cwd; ; d = dirname(d)) { up.push(d); if (dirname(d) === d) break; }
+  dataDir = [...main, ...up].map((d) => join(d, ".p3")).find(has) ?? fail(".p3/project.yaml がありません");
+}
+if (!has(dataDir)) fail("project.yaml がありません: " + dataDir);
+console.log(JSON.stringify({ project: "sample", dataDir }));
+`,
+  );
+  const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => /** @type {{ args: string[], cwd: string }} */ (JSON.parse(l))) : []);
+  return { command: `"${process.execPath}" '${file}'`, file, calls };
+};
+const exec = (/** @type {string[]} */ argv, /** @type {string} */ cwd) => {
   const out = vi.spyOn(console, "log").mockImplementation(() => {});
   const err = vi.spyOn(console, "error").mockImplementation(() => {});
   const code = main(argv, { cwd });
@@ -24,6 +77,9 @@ const run = (/** @type {string[]} */ argv, /** @type {string} */ cwd) => {
   err.mockRestore();
   return { code, text };
 };
+
+/** skill には p3 の代わりを渡して動かす */
+const run = (/** @type {string[]} */ argv, /** @type {string} */ cwd) => exec(argv[0] === "skill" ? [...argv, "--p3", fakeP3().command] : argv, cwd);
 
 const source = readFileSync(SKILL_SOURCE, "utf8");
 const read = (/** @type {string} */ d, /** @type {string} */ path) => readFileSync(join(d, path), "utf8");
@@ -147,13 +203,15 @@ describe("p3-flow skill", () => {
     expect(r.text).toContain("エラー  AGENTS.md");
   });
 
-  it.each([[[]], [["skill"]], [["skill", "--force"]], [["skill", "gemini"]], [["skill", "claude", "codex"]], [["merge"]]])(
+  it.each([[[]], [["skill"]], [["skill", "--force"]], [["skill", "gemini"]], [["skill", "claude", "codex"]], [["skill", "claude", "--unknown"]], [["skill", "claude", "--project="]], [["skill", "claude", "--dir", ""]], [["skill", "claude", "--project"]], [["merge"]]])(
     "指定が違う %j は、何も置かずに使い方を出して終了コード 1",
     (argv) => {
       const d = project();
-      const r = run(argv, d);
+      const p3 = fakeP3();
+      const r = exec(argv[0] === "skill" ? ["skill", "--p3", p3.command, ...argv.slice(1)] : argv, d);
       expect(r.code).toBe(1);
-      expect(r.text).toContain("skill claude|codex|both [--force]");
+      expect(p3.calls()).toEqual([]); // 引数を確かめるまで p3 を呼ばない
+      expect(r.text).toContain("skill claude|codex|both [--force] [--project <名前>] [--dir <フォルダ>] [--p3 <コマンド>]");
       for (const p of [".claude", ".agents", "AGENTS.md"]) expect(existsSync(join(d, p))).toBe(false);
     },
   );
@@ -179,6 +237,142 @@ describe("p3-flow skill", () => {
     const r = run(["--help"], project());
     expect(r.code).toBe(0);
     expect(r.text).toContain("skill claude|codex|both [--force]");
+  });
+});
+
+describe("p3-flow skill のプロジェクトの確認と置くルート", () => {
+  /** @param {string} cwd @param {string[]} args */
+  const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  /** フォルダの中身（相対パス → 内容。フォルダも数え、.git は見ない） @param {string} dir */
+  const snapshot = (dir) =>
+    Object.fromEntries(
+      readdirSync(dir, { recursive: true, withFileTypes: true })
+        .map((e) => /** @type {const} */ ([join(e.parentPath, e.name).slice(dir.length + 1), e]))
+        .filter(([path]) => path.split("/")[0] !== ".git")
+        .map(([path, e]) => [path, e.isFile() ? readFileSync(join(dir, path), "utf8") : ""]),
+    );
+  const PLACED = [".claude", ".claude/skills", ".claude/skills/p3-flow", claude.path, "AGENTS.md"];
+  /** メインの作業ツリー・その下位・追加の作業ツリー・その下位 @param {boolean} inside .p3 をリポジトリの中に置くか */
+  const repo = (inside) => {
+    const root = inside ? project() : temp();
+    git(root, "init", "-q", "-b", "main");
+    writeFileSync(join(root, "README.md"), "# app\n");
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", "init");
+    const wt = join(temp(), "wt");
+    git(root, "worktree", "add", "-q", "-b", "feature", wt);
+    for (const d of [root, wt]) mkdirSync(join(d, "src", "deep"), { recursive: true });
+    return { root, wt, cwds: [root, join(root, "src", "deep"), wt, join(wt, "src", "deep")] };
+  };
+  /** 動かした結果: root に足されたもの・root とほかのフォルダの元のファイルが変わらないこと。確かめた後は消す
+   * @param {string} root @param {string[]} others @param {string} cwd @param {string[]} args */
+  const place = (root, others, cwd, args) => {
+    const before = [root, ...others].map(snapshot);
+    const r = exec(["skill", "claude", ...args], cwd);
+    const [now, ...rest] = [root, ...others].map(snapshot);
+    const added = Object.keys(now).filter((f) => !(f in before[0])).sort();
+    for (const f of [".claude", "AGENTS.md"]) rmSync(join(root, f), { recursive: true, force: true });
+    const same = JSON.stringify([snapshot(root), ...rest]) === JSON.stringify(before);
+    return { code: r.code, added, same, shown: r.text.split("\n").slice(0, 3) };
+  };
+  const placedAt = (/** @type {string} */ root) => ({
+    code: 0,
+    added: PLACED,
+    same: true,
+    shown: [`置く先のルート: ${root}`, `作成  ${claude.path}`, "作成  AGENTS.md の節「開発フロー（p3-flow）」"],
+  });
+  /** 止まった結果（--force なし・あり） @param {string[]} watched @param {string} cwd @param {string[]} args */
+  const refuse = (watched, cwd, args) => {
+    const before = watched.map(snapshot);
+    const runs = [[], ["--force"]].map((f) => exec(["skill", "both", ...f, ...args], cwd));
+    return { codes: runs.map((r) => r.code), text: runs.map((r) => r.text).join("\n"), same: JSON.stringify(watched.map(snapshot)) === JSON.stringify(before) };
+  };
+  const refused = (/** @type {string} */ message) => ({ codes: [1, 1], text: expect.stringContaining(message), same: true });
+
+  it("メインに .p3 がある git のリポジトリ: ルート・下位・追加の作業ツリーのどこからでも、メインのルートだけに置く", () => {
+    const { root, wt, cwds } = repo(true);
+    const p3 = fakeP3();
+    for (const cwd of cwds) expect(place(root, [wt], cwd, ["--p3", p3.command]), cwd).toEqual(placedAt(root));
+    expect(p3.calls().map((c) => c.cwd)).toEqual(cwds);
+  });
+
+  it("データが外にある git のリポジトリ: 指定が無ければ何も書かずに終了コード 1、--project・--dir を付ければメインのルートだけに置く", () => {
+    const { root, wt, cwds } = repo(false);
+    const outside = temp();
+    const dir = data(join(outside, "data"));
+    const p3 = fakeP3(dir);
+    for (const cwd of cwds) {
+      expect(refuse([root, wt, outside], cwd, ["--p3", p3.command]), cwd).toEqual(refused(".p3/project.yaml がありません"));
+      for (const args of [["--project", "sample"], ["--dir", dir]]) expect(place(root, [wt, outside], cwd, [...args, "--p3", p3.command]), `${cwd} ${args[0]}`).toEqual(placedAt(root));
+    }
+  });
+
+  it("git 管理外: 今いる場所か祖先の、最も近い .p3 の親だけに置く", () => {
+    const top = project();
+    const near = join(top, "a");
+    data(join(near, ".p3"));
+    const deep = join(near, "b", "c");
+    mkdirSync(deep, { recursive: true });
+    for (const cwd of [near, deep]) {
+      expect(place(near, [], cwd, ["--p3", fakeP3().command]), cwd).toEqual(placedAt(near));
+      expect(readdirSync(top).sort()).toEqual([".p3", "a"]);
+    }
+  });
+
+  it("git 管理外で祖先にも .p3 が無い: 指定なしでも、有効な --project・--dir 付きでも、何も書かずに終了コード 1。プロジェクトが決まっていれば動かす場所を案内する", () => {
+    const empty = temp();
+    const outside = temp();
+    const dir = data(join(outside, "data"));
+    const p3 = fakeP3(dir);
+    expect(refuse([empty, outside], empty, ["--p3", p3.command])).toEqual(refused(".p3/project.yaml がありません"));
+    for (const args of [["--project", "sample"], ["--dir", dir]]) {
+      expect(refuse([empty, outside], empty, [...args, "--p3", p3.command]), args[0]).toEqual(refused("スキルを置きたいリポジトリか、.p3 のあるフォルダの中に移って"));
+    }
+  });
+
+  it("既定では pnpx @infodb/p3 を、今いる場所から whoami --json で呼ぶ", () => {
+    const d = project();
+    const deep = join(d, "src");
+    mkdirSync(deep);
+    const p3 = fakeP3();
+    const bin = temp();
+    writeFileSync(join(bin, "pnpx"), `#!/bin/sh\nexec "${process.execPath}" "${p3.file}" "$@"\n`);
+    chmodSync(join(bin, "pnpx"), 0o755);
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH ?? ""}`);
+    expect(exec(["skill", "claude"], deep).code).toBe(0);
+    expect(p3.calls()).toEqual([{ args: ["@infodb/p3", "whoami", "--json"], cwd: deep }]);
+    expect(read(d, claude.path)).toBe(source);
+  });
+
+  it("--p3 は引用符の中の空白を残してシェルを通さずに起動し、--project・--dir の値はそのまま渡す", () => {
+    const d = project();
+    const p3 = fakeP3(join(d, ".p3"));
+    const odd = "a b;$HOME'\"*";
+    writeFileSync(join(d, "keep"), "");
+    exec(["skill", "claude", "--project", odd, "--p3", `${p3.command} --tag "x  y" pre'q u'post '' $HOME`], d);
+    exec(["skill", "claude", `--dir=${odd}`, "--project=sample", "--p3", p3.command], d);
+    expect(p3.calls().map((c) => c.args)).toEqual([
+      ["--tag", "x  y", "preq upost", "", "$HOME", "whoami", "--json", "--project", odd],
+      ["whoami", "--json", "--project", "sample", "--dir", odd],
+    ]);
+  });
+
+  it("p3 を呼べない・whoami が失敗した・結果が読めないときは、理由を出し、--force でも何も書かずに終了コード 1", () => {
+    const d = project();
+    const node = `"${process.execPath}" -e`;
+    for (const [p3, message] of /** @type {const} */ ([
+      ["p3-flow-no-such-command", "ENOENT"],
+      ["  ", "指定が違います"],
+      ["''", "--p3 のコマンドが空です"],
+      ['"p3', '--p3 の引用符 " が閉じていません'],
+      [`${node} "console.error('壊れた設定です'); process.exit(3)"`, "壊れた設定です"],
+      [`${node} "process.exit(3)"`, "終了コード 3"],
+      [`${node} "console.log('更新があります')"`, "JSON として読めません"],
+      [`${node} "console.log('{}')"`, "dataDir がありません"],
+    ])) {
+      expect(refuse([d], d, ["--p3", p3]), p3).toEqual(refused(message));
+    }
+    expect(refuse([d], d, ["--project", "unknown", "--p3", fakeP3().command])).toEqual(refused("登録されていません: unknown"));
   });
 });
 

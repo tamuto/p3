@@ -3,7 +3,7 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type LaunchOptions, type Locator, type Page } from "playwright-core";
 import { expect, inject } from "vitest";
 import { makeUiEnv, startServe, type Serve, type UiEnv } from "./env.ts";
 
@@ -49,7 +49,7 @@ export interface Scenario {
 
 export async function openScenario(
   name: string,
-  opts: { viewport?: { width: number; height: number }; prepare?: (env: UiEnv) => Promise<void>; serveArgs?: string[] } = {},
+  opts: { viewport?: { width: number; height: number }; prepare?: (env: UiEnv) => Promise<void>; serveArgs?: string[]; launch?: LaunchOptions } = {},
 ): Promise<Scenario> {
   const env = await makeUiEnv();
   let serve: Serve | undefined;
@@ -60,7 +60,7 @@ export async function openScenario(
     serve = await startServe(env, { args: opts.serveArgs });
     // ブラウザは親の環境で起こす（一時の HOME をブラウザの探索に使わない）。日本語のフォントがあれば Noto Sans CJK JP で描く
     const fontconfig = inject("fontconfig");
-    browser = await chromium.launch(fontconfig ? { env: { ...process.env, FONTCONFIG_FILE: fontconfig } } : {});
+    browser = await chromium.launch({ ...opts.launch, ...(fontconfig ? { env: { ...process.env, FONTCONFIG_FILE: fontconfig } } : {}) });
     const context = await browser.newContext({ baseURL: serve.url, viewport: opts.viewport ?? { width: 1280, height: 900 }, colorScheme: "light", locale: "ja-JP" });
     context.setDefaultTimeout(UI_TIMEOUT);
     context.setDefaultNavigationTimeout(UI_TIMEOUT);
