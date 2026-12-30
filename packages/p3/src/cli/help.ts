@@ -13,6 +13,8 @@ export const HELP = `p3（infodb p3）— 要望ごとにフォルダを分け�
                                --instructions 観点 --yes
                                --agents claude|codex|both  AI 向けの使い方（AGENTS.md の節と、選んだ先のスキル）を置く先（省くと both）
   agents claude|codex|both [--force]  AI 向けの使い方を、今いるリポジトリに後から置く・最新にする（選んだ先だけ。データ・個人設定は変えない）
+                               置く先はリポジトリのルート（追加の作業ツリーからでもメインの作業ツリー。git 管理外なら .p3 のあるフォルダ）
+                               データを外に置いたなら、リポジトリの中で --project 名前（か --dir フォルダ）を付ける
                                違うものは上書きせず知らせる。--force で選んだ先のスキルと p3 の節だけを同梱の版にする（ほかの文は残す）
   guide                        AI エージェント向けの作業の手順（この CLI に同梱した版）を出す。プロジェクトを決めず、何も変えない
                                --json で schemaVersion・cliVersion（実行中の版）・entryVersion（入口の決まりの版）・guide（手順の全文）

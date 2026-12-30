@@ -201,11 +201,15 @@ try {
     p3(["init", "--yes", "--agents", "codex", "--project", "codex-only", "--dir", join(work, "data-codex")], { cwd: other });
     check(existsSync(join(other, ".agents", "skills", "p3", "SKILL.md")), "--agents codex で .agents/skills/p3/SKILL.md が置かれていません");
     check(!existsSync(join(other, ".claude")), "--agents codex なのに .claude まで置かれています");
-    p3(["agents", "claude"], { cwd: other });
+    // データはリポジトリの外なので、プロジェクトを明示する
+    const at = ["--project", "codex-only"];
+    p3([...at, "agents", "claude"], { cwd: other });
     const claude = join(other, ".claude", "skills", "p3", "SKILL.md");
     check(existsSync(claude) && readFileSync(claude, "utf8") === original, "p3 agents claude で .claude/skills/p3/SKILL.md が置かれていません");
     writeFileSync(claude, "# 古い版\n");
-    p3(["agents", "claude", "--force"], { cwd: other });
+    p3([...at, "agents", "claude"], { cwd: other });
+    check(readFileSync(claude, "utf8") === "# 古い版\n", "p3 agents claude が --force なしで違うスキルを上書きしました");
+    p3([...at, "agents", "claude", "--force"], { cwd: other });
     check(readFileSync(claude, "utf8") === original, "p3 agents claude --force で最新になっていません");
   });
 
