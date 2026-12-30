@@ -10,7 +10,7 @@ import { tempDir } from "./helpers.ts";
 import { init } from "../packages/p3/src/cli/project.ts";
 
 describe("AI 向けの使い方の置く先（init --agents claude|codex|both・p3 agents）", () => {
-  const SKILL = fileURLToPath(new URL("../skills/p3/SKILL.md", import.meta.url));
+  const SKILL = fileURLToPath(new URL("../packages/p3/skills/p3/SKILL.md", import.meta.url));
   const CLAUDE = ".claude/skills/p3/SKILL.md";
   const CODEX = ".agents/skills/p3/SKILL.md";
   const original = () => readFileSync(SKILL, "utf8");

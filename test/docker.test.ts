@@ -61,6 +61,6 @@ describe("Dockerfile", () => {
       expect(ignored, p).toContain(p);
     }
     // 配る中身を作るのに要るもの（パッケージのソース・bin・skills・docs・lockfile）は除かない
-    for (const p of ["packages", "src", "bin", "skills", "docs", "pnpm-lock.yaml", "pnpm-workspace.yaml"]) expect(ignored).not.toContain(p);
+    for (const p of ["packages", "src", "bin", "skills", "packages/p3/skills", "packages/p3/skills/p3/SKILL.md", "docs", "pnpm-lock.yaml", "pnpm-workspace.yaml"]) expect(ignored).not.toContain(p);
   });
 });
