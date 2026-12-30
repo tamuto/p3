@@ -4,25 +4,46 @@ AI 駆動開発の開発フローの **リファレンス実装** です。AI �
 
 **p3 が要ります。** 要望・マイルストーン・観測を p3 から取るので、p3 を使っていないプロジェクトでは使えません。
 
-中身は AI 向けのスキル（手順）と、push の前の確認のコマンド（`p3-flow check`）です。マージや push をするコマンドはありません。v0 なので、手順は次の版で変わることがあります。
+中身は AI 向けのスキル（手順の `p3-flow` と、役割を分けるときのフロント担当の `p3-front`）と、push の前の確認のコマンド（`p3-flow check`）です。マージや push をするコマンドはありません。v0 なので、手順は次の版で変わることがあります。
 
 ## 置く
 
 プロジェクトのリポジトリの中で、使う AI を指定して動かします。
 
 ```bash
-pnpx @infodb/p3-flow skill claude   # claude / codex / both
+pnpx @infodb/p3-flow skill claude   # claude / agents / both
 ```
 
-| 指定 | スキルを置く場所 |
+| 指定 | スキルを置くフォルダ |
 | --- | --- |
-| `claude` | `.claude/skills/p3-flow/SKILL.md` |
-| `codex` | `.agents/skills/p3-flow/SKILL.md` |
+| `claude` | `.claude/skills/`（Claude Code） |
+| `agents` | `.agents/skills/`（Codex・Antigravity など） |
 | `both` | 上の両方 |
+
+### 1つの AI がすべて行うとき・役割を分けるとき
+
+`--front` を付けなければ、`p3-flow/SKILL.md` だけを置きます。人との窓口とレビューをする AI（フロント）と、実装する AI（ワーカー。Claude Code の `claude -p`）を分けるときは、`--front` にフロントが読む先を指定します。
+
+```bash
+pnpx @infodb/p3-flow skill claude --front agents   # ワーカーは Claude Code、フロントは .agents/skills を読む AI
+```
+
+| 指定 | `p3-flow/SKILL.md` | `p3-front/SKILL.md` |
+| --- | --- | --- |
+| `skill claude` | `.claude/skills/` | 置かない |
+| `skill agents` | `.agents/skills/` | 置かない |
+| `skill both` | 両方 | 置かない |
+| `skill claude --front agents` | 両方 | `.agents/skills/` |
+| `skill claude --front claude` | `.claude/skills/` | `.claude/skills/` |
+| `skill claude --front both` | 両方 | 両方 |
+
+`p3-flow` は、最初の指定と `--front` の両方の先に置きます。`p3-front` は `--front` の先だけに置きます。フロント担当もワーカーも `p3` のスキルを読むので、それぞれが読む先に `p3 agents` で置いておきます。
+
+以前の版の指定 `codex` は、`agents` に変わりました（`codex` は使えません）。置く場所（`.agents/skills/`）は同じなので、ファイルは移さなくてかまいません。p3 本体の `p3 agents` の指定は `claude` / `codex` / `both` のままです。
 
 置くのは、リポジトリのルートです。下のフォルダや追加の作業ツリー（`git worktree`）から動かしても、メインの作業ツリーのルートに置きます。git を使っていないフォルダでは、`.p3` のあるフォルダに置きます。
 
-どの指定でも、`AGENTS.md` に節「開発フロー（p3-flow）」を置きます。置いたファイルはコミットします。Node 24 以上が要ります。
+どの指定でも、`AGENTS.md` に節「開発フロー（p3-flow）」を置き、置いてあるスキルのパスを並べます。置いたファイルはコミットします。Node 24 以上が要ります。
 
 **できたと分かる目安**: 「置く先のルート」に自分のリポジトリが出て、置いたファイルが並ぶ。
 
@@ -40,10 +61,11 @@ pnpx @infodb/p3-flow skill claude --project myapp
 
 プロジェクトが決まらない・p3 を呼べない・リポジトリや `.p3` のあるフォルダの外で動かしたときは、何も書かずに終了コード 1 で止まります。出た案内に従って直してください。
 
-新しい版にするときは、直した内容が無くなってよいかを確かめてから:
+すでにあって内容が違うスキルと節は上書きせず、「保護」と表示します。後から `--front` や置く先を足したときも、節は保護されます。新しい版や新しい節にするときは、手で直した内容が無くなってよいかを確かめてから、同じ指定に `--force` を足します（節の外の文は残ります）。
 
 ```bash
 pnpx @infodb/p3-flow skill claude --force
+pnpx @infodb/p3-flow skill claude --front agents --force   # フロント担当も置いているとき
 ```
 
 push の前に通す検証など、プロジェクトの決まりは、節の外の別の見出しに書きます。

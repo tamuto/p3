@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { main, sectionText, SKILL_SOURCE, TARGETS } from "../src/cli.mjs";
+import { FRONT_SOURCE, main, sectionText, SKILL_SOURCE, TARGETS } from "../src/cli.mjs";
 
 /** @type {string[]} */
 const dirs = [];
@@ -82,18 +82,28 @@ const exec = (/** @type {string[]} */ argv, /** @type {string} */ cwd) => {
 const run = (/** @type {string[]} */ argv, /** @type {string} */ cwd) => exec(argv[0] === "skill" ? [...argv, "--p3", fakeP3().command] : argv, cwd);
 
 const source = readFileSync(SKILL_SOURCE, "utf8");
+const frontSource = readFileSync(FRONT_SOURCE, "utf8");
 const read = (/** @type {string} */ d, /** @type {string} */ path) => readFileSync(join(d, path), "utf8");
-const { claude, codex } = TARGETS;
+const { claude, agents } = TARGETS;
+/** フォルダの中身（相対パス → 内容。フォルダも数え、.git は見ない） */
+const snapshot = (/** @type {string} */ dir) =>
+  Object.fromEntries(
+    readdirSync(dir, { recursive: true, withFileTypes: true })
+      .map((e) => /** @type {const} */ ([join(e.parentPath, e.name).slice(dir.length + 1), e]))
+      .filter(([path]) => path.split("/")[0] !== ".git")
+      .map(([path, e]) => [path, e.isFile() ? readFileSync(join(dir, path), "utf8") : ""]),
+  );
 
 describe("p3-flow skill", () => {
-  it.each(/** @type {const} */ ([["claude", ["claude"]], ["codex", ["codex"]], ["both", ["claude", "codex"]]]))(
-    "%s: 選んだ先だけに原本を置き、AGENTS.md の節はその先を指す。CLAUDE.md は作らない",
+  it.each(/** @type {const} */ ([["claude", ["claude"]], ["agents", ["agents"]], ["both", ["claude", "agents"]]]))(
+    "%s: 選んだ先だけに p3-flow の原本を置き、p3-front は置かず、AGENTS.md の節はその先を指す。CLAUDE.md は作らない",
     (choice, kinds) => {
       const d = project();
       expect(run(["skill", choice, "--force"], d).code).toBe(0);
-      for (const k of /** @type {const} */ (["claude", "codex"])) {
+      for (const k of /** @type {const} */ (["claude", "agents"])) {
         if (/** @type {readonly string[]} */ (kinds).includes(k)) expect(read(d, TARGETS[k].path)).toBe(source);
         else expect(existsSync(join(d, TARGETS[k].path))).toBe(false);
+        expect(existsSync(join(d, TARGETS[k].front))).toBe(false);
       }
       expect(read(d, "AGENTS.md")).toBe(sectionText(kinds));
       expect(existsSync(join(d, "CLAUDE.md"))).toBe(false);
@@ -139,10 +149,10 @@ describe("p3-flow skill", () => {
     const d = project();
     run(["skill", "claude"], d);
     writeFileSync(join(d, claude.path), "手で直した");
-    expect(run(["skill", "codex"], d).text).toContain("保護  AGENTS.md");
-    run(["skill", "codex", "--force"], d);
+    expect(run(["skill", "agents"], d).text).toContain("保護  AGENTS.md");
+    run(["skill", "agents", "--force"], d);
     expect(read(d, claude.path)).toBe("手で直した");
-    expect(read(d, "AGENTS.md")).toBe(sectionText(["claude", "codex"]));
+    expect(read(d, "AGENTS.md")).toBe(sectionText(["claude", "agents"]));
   });
 
   it.each([
@@ -191,8 +201,8 @@ describe("p3-flow skill", () => {
     const r = run(["skill", "both"], d);
     expect(r.code).toBe(2);
     expect(r.text).toContain(`エラー  ${claude.path}`);
-    expect(read(d, codex.path)).toBe(source);
-    expect(read(d, "AGENTS.md")).toBe(sectionText(["codex"]));
+    expect(read(d, agents.path)).toBe(source);
+    expect(read(d, "AGENTS.md")).toBe(sectionText(["agents"]));
   });
 
   it("AGENTS.md を読めなければ終了コード 2", () => {
@@ -203,7 +213,7 @@ describe("p3-flow skill", () => {
     expect(r.text).toContain("エラー  AGENTS.md");
   });
 
-  it.each([[[]], [["skill"]], [["skill", "--force"]], [["skill", "gemini"]], [["skill", "claude", "codex"]], [["skill", "claude", "--unknown"]], [["skill", "claude", "--project="]], [["skill", "claude", "--dir", ""]], [["skill", "claude", "--project"]], [["merge"]]])(
+  it.each([[[]], [["skill"]], [["skill", "--force"]], [["skill", "gemini"]], [["skill", "claude", "agents"]], [["skill", "codex"]], [["skill", "codex", "--force"]], [["skill", "claude", "--front"]], [["skill", "claude", "--front", "--force"]], [["skill", "claude", "--front="]], [["skill", "claude", "--front", " "]], [["skill", "claude", "--front", "codex", "--force"]], [["skill", "claude", "--front", "gemini"]], [["skill", "claude", "--unknown"]], [["skill", "claude", "--project="]], [["skill", "claude", "--dir", ""]], [["skill", "claude", "--project"]], [["merge"]]])(
     "指定が違う %j は、何も置かずに使い方を出して終了コード 1",
     (argv) => {
       const d = project();
@@ -211,7 +221,7 @@ describe("p3-flow skill", () => {
       const r = exec(argv[0] === "skill" ? ["skill", "--p3", p3.command, ...argv.slice(1)] : argv, d);
       expect(r.code).toBe(1);
       expect(p3.calls()).toEqual([]); // 引数を確かめるまで p3 を呼ばない
-      expect(r.text).toContain("skill claude|codex|both [--force] [--project <名前>] [--dir <フォルダ>] [--p3 <コマンド>]");
+      expect(r.text).toContain("skill claude|agents|both [--front <claude|agents|both>] [--force] [--project <名前>] [--dir <フォルダ>] [--p3 <コマンド>]");
       for (const p of [".claude", ".agents", "AGENTS.md"]) expect(existsSync(join(d, p))).toBe(false);
     },
   );
@@ -236,21 +246,118 @@ describe("p3-flow skill", () => {
   it("--help は使い方を出して終了コード 0", () => {
     const r = run(["--help"], project());
     expect(r.code).toBe(0);
-    expect(r.text).toContain("skill claude|codex|both [--force]");
+    expect(r.text).toContain("skill claude|agents|both [--front <claude|agents|both>] [--force]");
+  });
+});
+
+describe("p3-flow skill --front", () => {
+  const KINDS = /** @type {const} */ (["claude", "agents"]);
+  const OF = /** @type {const} */ ({ claude: ["claude"], agents: ["agents"], both: ["claude", "agents"] });
+  const CHOICE = /** @type {const} */ (["claude", "agents", "both"]);
+
+  it.each(CHOICE.flatMap((choice) => CHOICE.map((front) => /** @type {const} */ ([choice, front]))))(
+    "%s --front %s: p3-flow は両方の指定の先に、p3-front は --front の先だけに原本を置き、各パスを1回だけ表示する",
+    (choice, front) => {
+      const d = project();
+      const r = run(["skill", choice, "--front", front], d);
+      expect(r.code).toBe(0);
+      const flows = KINDS.filter((k) => [...OF[choice], ...OF[front]].includes(k));
+      const fronts = KINDS.filter((k) => /** @type {readonly string[]} */ (OF[front]).includes(k));
+      for (const k of KINDS) {
+        const has = (/** @type {readonly string[]} */ list, /** @type {string} */ path, /** @type {string} */ text) => {
+          expect(existsSync(join(d, path)), path).toBe(list.includes(k));
+          if (list.includes(k)) expect(read(d, path)).toBe(text);
+          expect(r.text.split("\n").filter((l) => l.includes(path)), path).toEqual(list.includes(k) ? [`作成  ${path}`] : []);
+        };
+        has(flows, TARGETS[k].path, source);
+        has(fronts, TARGETS[k].front, frontSource);
+      }
+      expect(read(d, "AGENTS.md")).toBe(sectionText(flows, fronts));
+    },
+  );
+
+  it("節は、p3-flow とフロント担当のパスを分けて示す", () => {
+    expect(sectionText(["claude", "agents"], ["agents"])).toBe(
+      "## 開発フロー（p3-flow）\n\n- ブランチ・コミット・マージ・push は p3-flow のスキルに従う（AI が集約ブランチへ push してよい。基準ブランチは更新しない）\n- スキル: `.claude/skills/p3-flow/SKILL.md`・`.agents/skills/p3-flow/SKILL.md`\n- フロント担当のスキル（人との窓口とレビュー役。ワーカーは使わない）: `.agents/skills/p3-front/SKILL.md`\n",
+    );
+  });
+
+  it("p3-front も、同じなら同一、違えば保護し、再実行の案内に --front を残し、--force で同梱の版にする", () => {
+    const d = project();
+    const args = ["skill", "claude", "--front", "agents"];
+    run(args, d);
+    const same = run(args, d);
+    expect(same.code).toBe(0);
+    expect(same.text).toContain(`同一  ${agents.front}`);
+    expect(same.text).not.toMatch(/作成|更新|保護/);
+    writeFileSync(join(d, agents.front), "手で直した");
+    const kept = run(args, d);
+    expect(kept.code).toBe(0);
+    expect(kept.text).toContain(`保護  ${agents.front}: 1 行目から違います`);
+    expect(kept.text).toContain("p3-flow skill claude --front agents --force");
+    expect(read(d, agents.front)).toBe("手で直した");
+    // --front を付けなければ、--force でも p3-front は変えない
+    run(["skill", "both", "--force"], d);
+    expect(read(d, agents.front)).toBe("手で直した");
+    expect(run([...args, "--force"], d).text).toContain(`更新  ${agents.front}`);
+    expect(read(d, agents.front)).toBe(frontSource);
+  });
+
+  it("節は前に置いたスキルも載せる。違えば保護し、--force でも節の外とコードの例は変えない", () => {
+    const d = project();
+    run(["skill", "claude", "--front", "claude"], d);
+    const code = "```md\n## 開発フロー（p3-flow）\n\n例\n```\n";
+    const before = `# 前\n\n${code}\n`;
+    const after = `## 検証\n\n${code}pnpm check\n`;
+    const old = `${before}${sectionText(["claude"], ["claude"])}\n${after}`;
+    writeFileSync(join(d, "AGENTS.md"), old);
+    const kept = run(["skill", "agents"], d);
+    expect(kept.text).toContain("保護  AGENTS.md");
+    expect(read(d, "AGENTS.md")).toBe(old);
+    expect(run(["skill", "agents", "--force"], d).code).toBe(0);
+    expect(read(d, "AGENTS.md")).toBe(`${before}${sectionText(["claude", "agents"], ["claude"])}\n${after}`);
+    // 消したスキルは載せない
+    rmSync(join(d, claude.front));
+    run(["skill", "agents", "--force"], d);
+    expect(read(d, "AGENTS.md")).toBe(`${before}${sectionText(["claude", "agents"])}\n${after}`);
+  });
+
+  it.each([[["codex"]], [["claude", "--front", "codex"]], [["claude", "--front", ""]], [["claude", "--front"]]])("%j は、置いたファイルがあっても --force で変えず、終了コード 1", (args) => {
+    const d = project();
+    run(["skill", "both", "--front", "both"], d);
+    for (const path of [claude.path, agents.front, "AGENTS.md"]) writeFileSync(join(d, path), "手で直した");
+    const before = snapshot(d);
+    const p3 = fakeP3();
+    const r = exec(["skill", "--force", "--p3", p3.command, ...args], d);
+    expect(r.code).toBe(1);
+    expect(r.text).toContain("使い方: p3-flow skill claude|agents|both");
+    expect(p3.calls()).toEqual([]);
+    expect(snapshot(d)).toEqual(before);
+  });
+
+  it("p3-front を置けなければ、対象のパスを出して終了コード 2。ほかは置き、節に載せない", () => {
+    for (const block of /** @type {const} */ (["file", "directory"])) {
+      const d = project();
+      // 親がファイルなのでフォルダを作れない・置く先がフォルダなので読めない
+      if (block === "file") {
+        mkdirSync(join(d, ".agents", "skills"), { recursive: true });
+        writeFileSync(join(d, ".agents", "skills", "p3-front"), "");
+      } else mkdirSync(join(d, agents.front), { recursive: true });
+      for (const force of [[], ["--force"]]) {
+        const r = run(["skill", "claude", "--front", "both", ...force], d);
+        expect(r.code, block).toBe(2);
+        expect(r.text).toContain(`エラー  ${agents.front}: `);
+        expect(read(d, agents.path)).toBe(source);
+        expect(read(d, claude.front)).toBe(frontSource);
+        expect(read(d, "AGENTS.md")).toBe(sectionText(["claude", "agents"], ["claude"]));
+      }
+    }
   });
 });
 
 describe("p3-flow skill のプロジェクトの確認と置くルート", () => {
   /** @param {string} cwd @param {string[]} args */
   const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  /** フォルダの中身（相対パス → 内容。フォルダも数え、.git は見ない） @param {string} dir */
-  const snapshot = (dir) =>
-    Object.fromEntries(
-      readdirSync(dir, { recursive: true, withFileTypes: true })
-        .map((e) => /** @type {const} */ ([join(e.parentPath, e.name).slice(dir.length + 1), e]))
-        .filter(([path]) => path.split("/")[0] !== ".git")
-        .map(([path, e]) => [path, e.isFile() ? readFileSync(join(dir, path), "utf8") : ""]),
-    );
   const PLACED = [".claude", ".claude/skills", ".claude/skills/p3-flow", claude.path, "AGENTS.md"];
   /** メインの作業ツリー・その下位・追加の作業ツリー・その下位 @param {boolean} inside .p3 をリポジトリの中に置くか */
   const repo = (inside) => {
@@ -373,6 +480,26 @@ describe("p3-flow skill のプロジェクトの確認と置くルート", () =>
       expect(refuse([d], d, ["--p3", p3]), p3).toEqual(refused(message));
     }
     expect(refuse([d], d, ["--project", "unknown", "--p3", fakeP3().command])).toEqual(refused("登録されていません: unknown"));
+  });
+});
+
+describe("フロント担当スキルの手順", () => {
+  const front = frontSource;
+  const flat = front.replace(/\s+/g, " ");
+
+  it("v0 の位置づけと、利用先の p3・p3-flow スキルとコマンドの読み替えを示し、開発元の呼び方や固定の配置先を含まない", () => {
+    expect(front).toMatch(/^---\nname: p3-front\ndescription: .+\n---\n/);
+    for (const s of ["**v0 です。**", "`p3` スキル", "`p3-flow` スキル", "そのプロジェクトでの呼び方", "<P3_COMMAND> guide --json", "- <P3_SKILL> and <P3_FLOW_SKILL>"]) expect(flat).toContain(s);
+    expect(front).not.toMatch(/pnpm|--project p3|\.claude\/|\.agents\/|\.codex\/|tools\/(flow|gitstats)|packages\//);
+  });
+
+  it.each([
+    ["モデルと effort", ["`--model sonnet --effort medium`", "`--model sonnet --effort high`", "`--model opus --effort high`（必要なら `xhigh`）", "Claude Code の最新を指すエイリアス", "`--model opus`（`--effort high` など）に引き上げてよい", "上の目安や差し戻し時の昇格より、指定に従う"]],
+    ["ワーカーの起動と結果の確認", ["claude -p --model <モデル> --effort <水準> --permission-mode auto --output-format json", "`session_id`", "`is_error`", "`permission_denials`", "`safety_stops`", "数値の `0` と空は停止なし", "項目が無い・JSON として読めないときは、「問題なし」とみなさず、要確認"]],
+    ["役割・言語・レビュー・差し戻し", ["`P3_ACTOR` は担当ごとに分ける", "担当と違う `P3_ACTOR` の変更が無い", "簡潔で厳密な英語", "英語の事実だけ", "p3 の記録（`--record`・`--evidence-json`・`block` の理由） | ワーカー | 簡潔で自然な日本語", "コミットメッセージ | コミットする側 | 簡潔で自然な日本語", "相談・最終報告 | フロント | 簡潔で自然な日本語", "## 3. レビューする（公開の前に毎回）", "**自動の差し戻しは2回まで。**", "p3 unblock"]],
+    ["公開と報告", ["### マイルストーンあり", "### マイルストーンなし", "## 7. 人に報告する", "**人が「マージ・push もワーカーに」と明示したときだけ**", "2つのツリーのハッシュが完全に一致", "決まりの検証がすべて合格したことを、フロントがレビューで確かめてある", "不安定なテストの失敗や、解決していない警告が残っていない", "衝突を解決した", "push を断られて、マージをやり直した", "省略しても、`p3-flow check` は省かない"]],
+  ])("%s の手順がある", (_, expected) => {
+    for (const s of expected) expect(flat).toContain(s);
   });
 });
 
