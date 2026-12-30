@@ -61,16 +61,10 @@ export const AGENTS_SNIPPET = agentsSnippet(KINDS);
 
 /**
  * 同梱のスキルの原本。置くのはプロジェクトの中だけ（個人のスキルの場所に置くと、p3 を使わないプロジェクトでも読まれる）。
- * 原本（skills/p3/SKILL.md）は、この CLI のファイルから上へ探す: 配布物では同梱した <パッケージ>/skills、開発のリポジトリでは
- * ルートの skills（packages/p3/src/cli から 4 つ上）。原本は1つだけで、配布物を作るときに写す（scripts/build-cli.mjs）
+ * 原本は packages/p3/skills/p3/SKILL.md の1つだけで、配布物を作るときに写す（scripts/build-cli.mjs）。開発（src/cli）でも配布物（lib/cli）でも、
+ * この CLI のファイルから見て同じ相対の位置にある
  */
-export const SKILL_SOURCE = (() => {
-  for (const up of ["../../", "../../../../"]) {
-    const p = fileURLToPath(new URL(`${up}skills/p3/SKILL.md`, import.meta.url));
-    if (existsSync(p)) return p;
-  }
-  return fileURLToPath(new URL("../../skills/p3/SKILL.md", import.meta.url));
-})();
+export const SKILL_SOURCE = fileURLToPath(new URL("../../skills/p3/SKILL.md", import.meta.url));
 
 /** 2つの文の最初に違う行（1 から） */
 function firstDiffLine(a: string, b: string): number {

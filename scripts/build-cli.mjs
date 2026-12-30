@@ -7,8 +7,8 @@
 //      パッケージを足すときは BUNDLED に足す（同梱の一覧はここだけ。tarball の中身の確認は scripts/verify-pack.mjs と test/pack.test.ts）
 //   2. tsc で packages/p3/lib に 1:1 で出す（相対の import の .ts は .js に書き換わる）。.ts 以外の資材（描画のイメージ・Mock の画面・起動の補助・
 //      guide.md）は同じ場所に写す。入口の lib/cli は src/cli と同じ深さなので、import.meta.url からの相対の参照
-//      （../../package.json・../../dist/web・skills）はそのまま効く。tasks の資材はそのファイルと同じフォルダだけを参照する
-//   3. 公開する中身を dist/package に組み立てる: packages/p3 の bin・lib・dist/web と、リポジトリのルートの skills・docs・README.md・LICENSE。
+//      （../../package.json・../../dist/web・../../skills）はそのまま効く。tasks の資材はそのファイルと同じフォルダだけを参照する
+//   3. 公開する中身を dist/package に組み立てる: packages/p3 の bin・lib・skills・dist/web と、リポジトリのルートの docs・README.md・LICENSE。
 //      manifest は packages/p3/package.json から開発だけの項目（private・devDependencies の workspace の参照・scripts）を外したもの
 //      （npm pack ./dist/package・npm publish ./dist/package で出す。packages/p3 は private なので、組み立てずに直接は公開できない。docs/publishing.md）
 // --out <フォルダ> を付けると、1〜3 の出力（build-src・lib・package）を全部その下に作り、リポジトリの中には書かない（test/pack.test.ts が一時のフォルダで使う）
@@ -107,6 +107,6 @@ const manifest = JSON.parse(readFileSync(join(entry, "package.json"), "utf8"));
 const { private: _private, devDependencies: _dev, scripts: _scripts, ...published } = manifest;
 writeFileSync(join(pack, "package.json"), `${JSON.stringify(published, null, 2)}\n`);
 cpSync(out, join(pack, "lib"), { recursive: true });
-for (const p of ["bin", ...(web ? ["dist/web"] : [])]) cpSync(join(entry, p), join(pack, p), { recursive: true });
-for (const p of ["skills", "docs", "README.md", "LICENSE"]) cpSync(join(root, p), join(pack, p), { recursive: true, filter: (src) => src !== join(root, "docs", "old") });
+for (const p of ["bin", "skills", ...(web ? ["dist/web"] : [])]) cpSync(join(entry, p), join(pack, p), { recursive: true });
+for (const p of ["docs", "README.md", "LICENSE"]) cpSync(join(root, p), join(pack, p), { recursive: true, filter: (src) => src !== join(root, "docs", "old") });
 console.log(`${shown(pack)}/: 公開する中身を組み立てました（${published.name}@${published.version}${web ? "" : "。画面のビルドなし"}。npm pack ${area ? pack : "./dist/package"}）`);
