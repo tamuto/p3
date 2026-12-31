@@ -7,7 +7,7 @@ import { CodexWorkspaceEngine } from "../packages/tasks/src/core/preflight/codex
 import { GenerationRejected, parseSummary, ReleaseGenerator, SUMMARY_INPUT_LIMIT, summaryInput, type Summarizer } from "../packages/tasks/src/features/releaseNotes/core/generate.ts";
 import { releaseMaterial, saveReleaseNote, startGeneration } from "../packages/tasks/src/features/releaseNotes/core/service.ts";
 import type { ReleaseGeneration } from "../packages/tasks/src/shared/types.ts";
-import { makeRepo, newRequest, newTask, openTestProject, tempDir } from "./helpers.ts";
+import { connectedAccount, makeRepo, newRequest, newTask, openTestProject, tempDir } from "./helpers.ts";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-summarizer.mjs", import.meta.url));
 
@@ -116,6 +116,28 @@ describe("要約の生成（偽の app-server）", () => {
     const g = await generate(ctx);
     expect(g.status).toBe("completed");
     expect(g.warnings.map((w) => w.code)).toEqual(["suspicious_content", "suspicious_content"]);
+  });
+});
+
+describe("要約の生成のログとエラー（ChatGPT プラン）", () => {
+  it.each(["someone.long@example.com", "a@b.co", undefined])("開始ログは固定の文で、ジョブの log と error に接続中のメール（%s）を残さない", async (email) => {
+    for (const fail of [false, true]) {
+      const echoed = `診断の前 ${email ?? "なし"} 中 ${email ?? "なし"} 後`;
+      const codex = new CodexWorkspaceEngine({
+        account: await connectedAccount(email),
+        pathMap: [],
+        ensureImage: false,
+        command: () => ["env", "FAKE_LOG=/dev/null", `FAKE_ECHO=${echoed}`, ...(fail ? ["FAKE_ECHO_FAIL=1"] : []), process.execPath, FAKE],
+      });
+      const { ctx } = await setup(codex);
+      const g = await generate(ctx);
+      expect(g.status).toBe(fail ? "failed" : "completed");
+      expect(g.log.map((l) => l.text)).toContain("ChatGPT プランで動かします");
+      const masked = email ? "診断の前 [伏せました] 中 [伏せました] 後" : echoed;
+      expect(g.log.map((l) => l.text)).toContain(masked);
+      if (fail) expect(g.error).toContain(masked);
+      if (email) expect(JSON.stringify([g.log, g.error])).not.toContain(email);
+    }
   });
 });
 

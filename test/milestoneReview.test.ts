@@ -16,7 +16,7 @@ import { newReviewRunId } from "../packages/tasks/src/features/milestoneReview/c
 import type { Summarizer } from "../packages/tasks/src/features/releaseNotes/core/generate.ts";
 import { apiRoutes } from "../packages/tasks/src/server/api/routes.ts";
 import type { ReviewRun } from "../packages/tasks/src/features/milestoneReview/shared/milestoneReview.ts";
-import { git, gitInit, makeRepo, newRequest, newTask, openTestProject, tempDir } from "./helpers.ts";
+import { connectedAccount, git, gitInit, makeRepo, newRequest, newTask, openTestProject, tempDir } from "./helpers.ts";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-reviewer.mjs", import.meta.url));
 const BIN = fileURLToPath(new URL("./p3.mjs", import.meta.url));
@@ -208,6 +208,27 @@ describe("実行（偽の app-server）", () => {
     expect(d.result).toBeUndefined();
     expect(received()).toContain('"turn/interrupt"');
     expect(ctx.milestoneReview.running()).toBe(0);
+  });
+
+  it("ChatGPT プランの成功・失敗の run.json の log と error に、接続中のメールを残さない", async () => {
+    const email = "a@b.co";
+    for (const fail of [false, true]) {
+      const reviewer = new CodexWorkspaceEngine({
+        account: await connectedAccount(email),
+        pathMap: [],
+        ensureImage: false,
+        command: () => ["env", "FAKE_LOG=/dev/null", `FAKE_ECHO=診断の前 ${email} 中 ${email} 後`, ...(fail ? ["FAKE_ECHO_FAIL=1"] : []), process.execPath, FAKE],
+      });
+      const { ctx } = await setup(reviewer);
+      const r = await ctx.milestoneReview.start("v1");
+      expect((await ctx.milestoneReview.wait("v1", r.id)).run.status).toBe(fail ? "failed" : "completed");
+      const saved = JSON.parse(readFileSync(join(ctx.ws.milestoneReviews.runDir("v1", r.id), "run.json"), "utf8"));
+      const texts = saved.log.map((l: { text: string }) => l.text);
+      expect(texts).toContain("ChatGPT プランで動かします");
+      expect(texts).toContain("診断の前 [伏せました] 中 [伏せました] 後");
+      if (fail) expect(saved.error).toContain("診断の前 [伏せました] 中 [伏せました] 後");
+      expect(JSON.stringify([saved.log, saved.error])).not.toContain(email);
+    }
   });
 
   it("時間切れは timeout で失敗にする", async () => {

@@ -12,7 +12,7 @@ import {
 } from "@infodb/codex-workspace";
 import { APP_NAME, chatgptAccount, ChatGptAuthError, CODEX_TOKEN_MIN_VALID_MS, type ChatGptAccount } from "../chatgpt.ts";
 import type { MachineSettings } from "../machineSettings.ts";
-import { redact } from "../redact.ts";
+import { redact, REDACTED } from "../redact.ts";
 import { ensureCodexImage } from "./codexImage.ts";
 import { CONTAINER_LABEL, containerName, DOCKER_LIMITS, DockerAbortError, removeContainer, removeLog, withContainerName } from "./docker.ts";
 import { renderManuscripts, type Renderer } from "./uiRender.ts";
@@ -69,6 +69,9 @@ export function codexConfig({ codex }: MachineSettings): CodexWorkspaceConfig {
 }
 
 type Log = Parameters<PreflightEngine["run"]>[1];
+
+/** 実行ログに残す Codex の応答の文の上限 */
+const MESSAGE_LOG_CHARS = 2000;
 
 /** 状態をためるときの鍵（設定が変われば確かめ直す） */
 const settingsKey = (c: CodexWorkspaceConfig) =>
@@ -303,7 +306,8 @@ export class CodexWorkspaceEngine implements PreflightEngine {
 
   /**
    * 頼む前の準備: 始めるときの設定に決め（途中で個人設定が変わっても、ほかの頼みごとには影響しない）、認証を選び、
-   * ChatGPT プランならトークンを取る。渡したトークンそのものも、ログとエラーに残さない
+   * ChatGPT プランならトークンを取る。渡したトークンそのものと接続中のアカウントのメールは、ログとエラーに残さない
+   * （ログは共有の記録になる）
    */
   private async authorized<T>(
     label: string,
@@ -319,6 +323,14 @@ export class CodexWorkspaceEngine implements PreflightEngine {
     const auth = await this.auth(cfg);
     if (auth.mode === "none") throw new CodexUnavailableError(auth.reason);
     if (auth.mode === "legacy") legacyAuth(cfg);
+    const email = auth.mode === "chatgpt" ? auth.email : undefined;
+    let secret: string | undefined;
+    // メールは長さによらず伏せる（redact の secrets は短い値を無視する）。ほかの置き換えで一部が残らないよう先に行う
+    const mask = (text: string) => redact(email ? text.split(email).join(REDACTED) : text, [secret]);
+    const masked = (e: unknown) => {
+      if (e instanceof Error) e.message = mask(e.message);
+      return e;
+    };
     // ChatGPT プラン: 1ターン（最長 30 分）より長く使えるトークンにしてから始める（実行の途中では更新しない）
     let env: Record<string, string> | undefined;
     if (auth.mode === "chatgpt") {
@@ -326,17 +338,17 @@ export class CodexWorkspaceEngine implements PreflightEngine {
         env = { [ACCESS_TOKEN_ENV]: await this.account.accessToken(CODEX_TOKEN_MIN_VALID_MS) };
       } catch (e) {
         if (e instanceof ChatGptAuthError) this.checked = undefined;
-        throw e;
+        throw masked(e);
       }
-      log({ kind: "info", text: `ChatGPT プラン（${auth.email ?? "サインイン済み"}）で動かします` });
+      log({ kind: "info", text: "ChatGPT プランで動かします" });
     }
-    const secret = env?.[ACCESS_TOKEN_ENV];
-    const safe: Log = (e) => log({ ...e, text: redact(e.text, [secret]) });
+    secret = env?.[ACCESS_TOKEN_ENV];
+    // Codex の応答の文は、伏せた後で切り詰める（先に切ると、切れ目の値が一部だけ残る）
+    const safe: Log = (e) => log({ ...e, text: e.kind === "message" ? mask(e.text).slice(0, MESSAGE_LOG_CHARS) : mask(e.text) });
     try {
       return await fn({ cfg, auth, env, log: safe });
     } catch (e) {
-      if (e instanceof Error) e.message = redact(e.message, [secret]);
-      throw e;
+      throw masked(e);
     }
   }
 
@@ -620,7 +632,7 @@ function logEvent(e: WorkspaceEvent, log: Log) {
   } else if (e.type === "fileChange") {
     for (const c of item.changes ?? []) log({ kind: "info", text: `✎ ${String(c.path).replace(/^\/workspace\//, "")}` });
   } else if (e.type === "agentMessage" && item.text) {
-    log({ kind: "message", text: String(item.text).slice(0, 2000) });
+    log({ kind: "message", text: String(item.text) });
   }
 }
 

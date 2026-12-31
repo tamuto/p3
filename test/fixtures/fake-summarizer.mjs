@@ -4,6 +4,7 @@
 //                 usage（使用量の上限で失敗）/ path（ローカルのパスを含む要約）
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { echo } from "./fake-echo.mjs";
 
 const { FAKE_LOG: log, FAKE_SCENARIO: scenario = "ok" } = process.env;
 const send = (m) => process.stdout.write(`${JSON.stringify(m)}\n`);
@@ -11,6 +12,7 @@ const notify = (method, params) => send({ jsonrpc: "2.0", method, params });
 let pending;
 
 function runTurn(id, text) {
+  if (echo(notify, id)) return;
   if (scenario === "slow") {
     pending = id;
     return;
