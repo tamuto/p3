@@ -9,12 +9,14 @@
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { echo } from "./fake-echo.mjs";
 
 const { FAKE_DATA: data, FAKE_LOG: log, FAKE_SCENARIO: scenario } = process.env;
 const send = (m) => process.stdout.write(`${JSON.stringify(m)}\n`);
 const notify = (method, params) => send({ jsonrpc: "2.0", method, params });
 
 function runTurn(id, text) {
+  if (echo(notify, id)) return;
   if (scenario === "unauthorized") {
     // 本物の Codex のように、キーの一部を見せるエラーを返す（トークンそのものも混ぜて、伏せられるか確かめる）
     const t = process.env.ACCESS_TOKEN ?? "";

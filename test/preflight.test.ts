@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { mkdir } from "node:fs/promises";
 import { DEFAULT_IMAGE, dockerCommand } from "@infodb/codex-workspace";
 import { OPENAI_ENDPOINTS } from "@infodb/chatgpt-plan";
-import { chatgptAccount } from "../packages/tasks/src/core/chatgpt.ts";
+import { chatgptAccount, ChatGptAuthError } from "../packages/tasks/src/core/chatgpt.ts";
 import { redact } from "../packages/tasks/src/core/redact.ts";
 import { CodexWorkspaceEngine, codexConfig, withMounts } from "../packages/tasks/src/core/preflight/codexEngine.ts";
 import { resolveMachineSettings } from "../packages/tasks/src/core/machineSettings.ts";
@@ -417,7 +417,7 @@ describe("CodexWorkspaceEngine（偽の app-server）", () => {
 describe("CodexWorkspaceEngine の認証（Sign in with ChatGPT）", () => {
   const PLAN = ["openid", "offline_access", "chatgpt.tokens.use.direct"];
   /** 接続を書いた ChatGptAccount（refresh は fetch で決める） */
-  async function account(opts: { scopes?: string[]; expiresInMs?: number; tokens?: boolean; refresh?: () => Response } = {}) {
+  async function account(opts: { email?: string | null; scopes?: string[]; expiresInMs?: number; tokens?: boolean; refresh?: () => Response } = {}) {
     const file = join(tempDir(), "chatgpt.json");
     if (opts.tokens !== false) {
       await writeConnection(
@@ -425,7 +425,7 @@ describe("CodexWorkspaceEngine の認証（Sign in with ChatGPT）", () => {
         {
           hostId: "urn:uuid:h",
           clientId: "oaiapp_1",
-          account: { sub: "u", email: "a@example.com" },
+          account: { sub: "u", email: opts.email === null ? undefined : (opts.email ?? "a@example.com") },
           tokens: {
             accessToken: "at-secret",
             refreshToken: "rt-secret",
@@ -486,8 +486,9 @@ describe("CodexWorkspaceEngine の認証（Sign in with ChatGPT）", () => {
     const sent = readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(sent.find((m) => "accessToken" in m)).toEqual({ clientInfo: { name: "infodb_p3", title: "infodb p3", version: expect.any(String) }, accessToken: "at-secret" });
     expect(sent.some((m) => m.method === "account/rateLimits/read")).toBe(false);
-    expect(run.log.map((l) => l.text)).toEqual(expect.arrayContaining([expect.stringContaining("ChatGPT プラン（a@example.com）"), expect.stringContaining("取得できません")]));
+    expect(run.log.map((l) => l.text)).toEqual(expect.arrayContaining(["ChatGPT プランで動かします", expect.stringContaining("取得できません")]));
     expect(JSON.stringify(run)).not.toContain("at-secret"); // run の記録にトークンを残さない
+    expect(JSON.stringify(run)).not.toContain("a@example.com"); // 接続中のメールも残さない
   });
 
   it("Codex のエラーがトークンの一部や全部を含んでも、ログとエラーには残さない", async () => {
@@ -511,6 +512,64 @@ describe("CodexWorkspaceEngine の認証（Sign in with ChatGPT）", () => {
       expect(text).not.toContain("at-secre"); // 先頭 8 文字
       expect(text).not.toMatch(/\*\*\*ret/); // 末尾 3 文字
     }
+  });
+
+  /** ChatGPT プランで偽の app-server に Preflight を頼み、終わった run と保存された run.json を返す */
+  async function preflightWith(acc: Awaited<ReturnType<typeof account>>, env: string[] = []) {
+    const repo = await makeRepo();
+    const codex = new CodexWorkspaceEngine({
+      account: acc,
+      pathMap: [],
+      ensureImage: false,
+      command: () => ["env", `FAKE_REPO=${repo.root}`, `FAKE_DATA=${repo.dataDir}`, "FAKE_LOG=/dev/null", ...env, process.execPath, FAKE_CODEX],
+    });
+    const ctx = await openTestProject(repo.dataDir, { codex });
+    const req = await newRequest(ctx, { title: "x", status: "draft" });
+    const { id } = await ctx.preflight.start(req.id);
+    const run = (await ctx.preflight.wait(req.id, id))!;
+    const saved = JSON.parse(readFileSync(join(ctx.ws.preflight.runDir(req.id, id), "run.json"), "utf8"));
+    return { codex, run, saved, texts: (saved.log as { text: string }[]).map((l) => l.text) };
+  }
+
+  it("メールの分からない接続でも、開始ログは同じ文にする", async () => {
+    const { run, texts } = await preflightWith(await account({ email: null }));
+    expect(run.status).toBe("completed");
+    expect(texts).toContain("ChatGPT プランで動かします");
+  });
+
+  it.each(["someone.long@example.com", "a@b.co"])("成功・失敗のイベントとエラーに混ざった接続中のメール（%s）とトークンを、run.json に残さない", async (email) => {
+    for (const fail of [false, true]) {
+      const { run, saved, texts } = await preflightWith(await account({ email }), [`FAKE_ECHO=前 ${email} 中 ${email} token=at-secret 後`, ...(fail ? ["FAKE_ECHO_FAIL=1"] : [])]);
+      expect(run.status).toBe(fail ? "failed" : "completed");
+      const masked = "前 [伏せました] 中 [伏せました] token=[伏せました] 後";
+      expect(texts).toEqual(expect.arrayContaining(["ChatGPT プランで動かします", masked, `$ ${masked}  (exit 1)`]));
+      if (fail) expect(saved.error).toContain(masked);
+      for (const s of [email, "at-secret"]) expect(JSON.stringify([saved.log, saved.error])).not.toContain(s);
+    }
+  });
+
+  it("長い応答は伏せてから切り詰め、切れ目にメールの一部を残さない", async () => {
+    const head = "x".repeat(1995);
+    const { texts } = await preflightWith(await account({ email: "someone.long@example.com" }), [`FAKE_ECHO=${head}someone.long@example.com`]);
+    expect(texts).toContain(`${head}[伏せました]`.slice(0, 2000));
+  });
+
+  it("トークンを取れないときのエラーでも接続中のメールを伏せ、認証エラーの分類は変えない", async () => {
+    const acc = await account({
+      email: "a@b.co",
+      expiresInMs: -1000,
+      refresh: () => {
+        throw new Error("proxy が a@b.co を断りました（a@b.co, Authorization: Bearer abc.def）");
+      },
+    });
+    const masked = "proxy が [伏せました] を断りました（[伏せました], Authorization: Bearer [伏せました]）";
+    const { codex, run, saved } = await preflightWith(acc);
+    expect(run.status).toBe("failed");
+    expect(saved.error).toContain(masked);
+    expect(JSON.stringify([saved.log, saved.error])).not.toContain("a@b.co");
+    const e = await codex.ask({ instructions: "i", prompt: "p", label: "要約" }, () => undefined, new AbortController().signal).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ChatGptAuthError);
+    expect(e).toMatchObject({ code: "network", message: expect.stringContaining(masked) });
   });
 
   it("期限切れで更新できなければ失敗させ、Mock に落とさない", async () => {

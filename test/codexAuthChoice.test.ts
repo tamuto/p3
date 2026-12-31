@@ -52,7 +52,8 @@ describe("Codex の認証の確かめ", () => {
     for (const auth of [{ authVolume: "無い" }, BOTH]) {
       const calls = fakeDocker();
       const s = await setup(true, auth);
-      expect(await s.engine.status()).toMatchObject({ ok: true, auth: "chatgpt", detail: expect.stringContaining("ChatGPT プラン") });
+      // 手元の状態の表示には、接続中のアカウントを出す（伏せるのは実行のログとエラーだけ）
+      expect(await s.engine.status()).toMatchObject({ ok: true, auth: "chatgpt", account: "a@example.com", detail: expect.stringContaining("ChatGPT プラン（a@example.com）") });
       expect(calls().filter((c) => c.startsWith("volume"))).toEqual([]);
       await s.ask();
       expect(s.launched).toEqual(["chatgpt"]);

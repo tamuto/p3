@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { made } from "./tempDirs.ts";
 import type { Connection } from "@infodb/chatgpt-plan";
+import { chatgptAccount, type ChatGptAccount } from "../packages/tasks/src/core/chatgpt.ts";
 import { type ProjectConfig, type Request, type Task } from "../packages/tasks/src/shared/types.ts";
 import type { P3Context } from "../packages/tasks/src/core/context.ts";
 import type { PreflightEngine } from "../packages/tasks/src/core/preflight/engine.ts";
@@ -111,4 +112,13 @@ export function newTask(ctx: P3Context, requestId: string, t: Partial<Task> & { 
 export async function writeConnection(file: string, c: Connection): Promise<void> {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   await writeFile(file, `${JSON.stringify(c, null, 2)}\n`, { mode: 0o600 });
+}
+
+/** ChatGPT プランを使える接続（トークンは偽物で期限内）。email を省くと、メールの分からない接続 */
+export async function connectedAccount(email?: string): Promise<ChatGptAccount> {
+  const file = join(tempDir(), "chatgpt.json");
+  const scopes = ["openid", "offline_access", "chatgpt.tokens.use.direct"];
+  const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
+  await writeConnection(file, { hostId: "h", clientId: "c", account: { sub: "u", email }, tokens: { accessToken: "at-secret", expiresAt, scopes, savedAt: "" } });
+  return chatgptAccount(file);
 }
