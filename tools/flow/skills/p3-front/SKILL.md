@@ -1,6 +1,6 @@
 ---
 name: p3-front
-description: フロント担当の AI が、人との窓口とレビュー役になり、p3 の要望の実装をワーカーの AI（Claude Code の claude -p）に任せる手順。タスク化済みの要望の実装をワーカーに任せるとき、ワーカーの成果を公開前にレビューするとき、差し戻すとき、ワーカーが止まった理由を人に取り次ぐとき、レビュー後にマージ・push して要望を対応済にするときに使う。ワーカーとして呼ばれた AI は使わない。
+description: フロント担当の AI が、人との窓口とレビュー役になり、p3 の要望の実装をワーカーの AI（Claude Code の claude -p か Codex CLI の codex exec）に任せる手順。タスク化済みの要望の実装をワーカーに任せるとき、ワーカーの成果を公開前にレビューするとき、差し戻すとき、ワーカーが止まった理由を人に取り次ぐとき、レビュー後にマージ・push して要望を対応済にするときに使う。ワーカーとして呼ばれた AI は使わない。
 ---
 
 # p3-front: ワーカーに任せ、公開前にレビューする
@@ -54,7 +54,29 @@ p3 を変更するコマンドには `P3_ACTOR=ai:<名前>` を付ける。
 
 ## 2. ワーカーを動かす
 
-リポジトリのルートで、非対話で実行する。指示はファイルに書いて標準入力で渡し、結果もリポジトリの外に置く。
+### ワーカーを選ぶ
+
+ワーカーは Claude Code（`claude`）か Codex CLI（`codex`）。次の順で決める。
+
+1. 人が明示で指定したワーカー
+2. 指定が無ければ、プロジェクトの `AGENTS.md` の「ワーカー」の行（`claude` か `codex`）
+3. どちらも無ければ `claude`
+
+| ワーカー | 起動するもの | p3 の担当の名前（`<WORKER_ACTOR>`） |
+| --- | --- | --- |
+| `claude` | `claude -p` | `ai:claude` |
+| `codex` | `codex exec` | `ai:codex` |
+
+差し戻し・再開・公開の委任は、委任したのと同じワーカーで行う（`session_id` と `thread_id` は、ほかのワーカーでは使えない）。
+
+### どちらのワーカーでも
+
+- リポジトリのルートで、非対話で実行する。指示はファイルに書いて標準入力で渡し、指示と結果のファイルはリポジトリの外に置く
+- `P3_ACTOR` は担当ごとに分ける。フロントは `ai:antigravity`、ワーカーは `ai:claude` や `ai:codex` など。同じ名前を使うと、だれの操作か履歴で見分けられない。
+  指示にも、p3 を変更するコマンドに付ける名前を書く
+- コマンドを事前に禁じて抑えるのではなく、してはいけないことを指示に書き、終わった後に git と p3 の履歴で確かめる
+
+### Claude Code で動かす（`claude`）
 
 ```bash
 P3_ACTOR=ai:claude claude -p --model <モデル> --effort <水準> --permission-mode auto --output-format json < <指示のファイル> > <結果のファイル>
@@ -63,11 +85,8 @@ P3_ACTOR=ai:claude claude -p --model <モデル> --effort <水準> --permission-
 - `--model` と `--effort` は、下の「モデルと effort を選ぶ」で決めて、いつも付ける
 - `--permission-mode bypassPermissions` は **使わない**（root では拒否されて動かない）
 - `--bare` は **使わない**（サブスクリプションの OAuth 認証を読まない）
-- `P3_ACTOR` は担当ごとに分ける。フロントは `ai:antigravity`、ワーカーは `ai:claude` など。同じ名前を使うと、だれの操作か履歴で見分けられない。
-  指示にも、p3 を変更するコマンドに付ける名前を書く
-- コマンドを事前に禁じて抑えるのではなく、してはいけないことを指示に書き、終わった後に git と p3 の履歴で確かめる
 
-### モデルと effort を選ぶ
+#### モデルと effort を選ぶ（Claude Code）
 
 フロントが、タスクの本文・対象ファイル・受け入れ基準から、次の3段階で選ぶ。複数のタスクをまとめて任せるときは、いちばん難しいタスクに合わせる。
 
@@ -85,10 +104,67 @@ P3_ACTOR=ai:claude claude -p --model sonnet --effort medium --permission-mode au
 - 人がモデル名（フル名も含む）や effort を指定したら、上の目安や差し戻し時の昇格より、指定に従う
 - 使ったモデルと effort は控えて、人への最終報告に入れる（「7. 人に報告する」）
 
+#### 結果の JSON を確かめる
+
+| 項目 | 確かめること |
+| --- | --- |
+| `session_id` | 控える。差し戻しと再開に使う。再開した後の結果で値が変わっていたら、新しい方を使う |
+| `is_error` | `true` なら終わっていない。`result` の内容と実際の状態から、どこまで進んだかを調べる |
+| `permission_denials` | 空でなければ、拒否された操作と、そのために抜けた作業（検証・記録など）を調べる |
+| `safety_stops` | 件数の数値で返ることがあり、数値の `0` と空は停止なし。それ以外は、止められた操作と、そのために抜けた作業を調べる |
+
+- 項目が無い・JSON として読めないときは、「問題なし」とみなさず、要確認として扱う
+- `is_error` が `false` でも、作業が終わった証拠にはならない。`result` の報告も自己申告なので、次のレビューで git と p3 の実際の状態を確かめる
+- **結果がはっきりしないうちは、公開（マージ・push）へ進まない**。調べても分からなければ人に相談する
+
+### Codex CLI で動かす（`codex`）
+
+```bash
+P3_ACTOR=ai:codex codex -a never exec --sandbox workspace-write [--add-dir <dataDir>] --json -c model_reasoning_effort=<水準> -o <最終応答のファイル> - < <指示のファイル> > <イベントJSONLのファイル>
+```
+
+- `[ ]` の指定は、当てはまるときだけ付ける（`[ ]` は書かない）
+- オプションを置く位置は、例のとおりにする（Codex CLI 0.180.0 の引数の解析に合わせてある）。使う版の `codex --help`・`codex exec --help`・`codex exec resume --help` と照らし合わせる
+- `-a never` で承認を聞かずに進め、`--sandbox workspace-write` で書き込める範囲を絞る
+- p3 のデータのフォルダ（`p3 whoami --json` の `dataDir`）がリポジトリの外にあるときは、初回も再開も **毎回** `--add-dir <dataDir>` を付ける
+- `--sandbox danger-full-access` は、外部で隔離済みのコンテナなどで、OS のサンドボックスが使えない・外部コマンドが通らないときに限り、`workspace-write` の代わりに指定する。**通常のホストでは使わない**
+- 指示は `-` で標準入力から読ませる。最終応答（`-o`）とイベント（標準出力の JSONL）は別のファイルにし、実行ごとに新しい名前にする（前の結果と読み違えないため）
+- `workspace-write` では、版や設定によって `.git` への書き込みと外部への通信が止められ、コミットや push ができないことがある。
+  できなかったときは、権限を自分で広げず、要確認として人に伝える
+
+#### モデルと effort を選ぶ（Codex CLI）
+
+Codex CLI には、最新のモデルを指す固定のエイリアスが無い。`-m` は省略して、CLI か `config.toml` の既定のモデルを使い、
+難易度に応じて `model_reasoning_effort` を選ぶ。難易度の目安とまとめて任せるときの合わせ方は、Claude Code の表と同じ。
+
+| 難易度 | 指定 |
+| --- | --- |
+| 軽微・定型（**既定**） | `-c model_reasoning_effort=medium` |
+| 通常 | `-c model_reasoning_effort=high` |
+| 高難度 | `-c model_reasoning_effort=high` か `-c model_reasoning_effort=xhigh` |
+
+- 人が `-m <モデル>` や effort を指定したら、上の目安や差し戻し時の昇格より、いつも指定に従う。指定されたモデルは `-c` と並べて `-m <モデル>` で付け、再開でも付ける
+- 使ったモデルと effort は控えて、人への最終報告に入れる。`-m` を省いたときのモデルは「CLI の既定」とし、推測で名前を書かない
+
+#### 結果の JSONL を確かめる
+
+| 項目 | 確かめること |
+| --- | --- |
+| 終了コード | `0` |
+| `thread.started` | `thread_id` を控える。差し戻しと再開に使う |
+| `turn.completed` | イベントの末尾にある |
+| `turn.failed`・`error` | どちらのイベントも無い |
+| 最終応答 | `-o` のファイルか、最後の `agent_message` で読める |
+
+- 終了コードが `0` でない・項目が欠けている・JSONL が壊れている・失敗のイベントがあるときは、「問題なし」とみなさず要確認とし、どこまで進んだかを調べる
+- すべてそろっていても、作業が終わった証拠にはならない。最終応答も自己申告なので、次のレビューで git と p3 の実際の状態を確かめる
+- **結果がはっきりしないうちは、公開（マージ・push）へ進まない**。調べても分からなければ人に相談する
+
 ### 指示に書くこと（英語）
 
 簡潔で厳密な英語にする。要望やタスクの本文は写さず、p3 から読ませる。`<...>` は、このプロジェクトの値に置き換える。
-`<P3_COMMAND>` は p3 の呼び方、`<P3_SKILL>`・`<P3_FLOW_SKILL>` はワーカーが読むスキルのファイルのパス。
+`<P3_COMMAND>` は p3 の呼び方、`<P3_SKILL>`・`<P3_FLOW_SKILL>` はワーカーが読むスキルのファイルのパス、
+`<WORKER_ACTOR>` は選んだワーカーの担当の名前（`ai:claude` か `ai:codex`）。
 
 ```text
 You are the worker for p3 request <REQUEST_ID>, tasks <TASK_IDS>, on branch <REQUEST_BRANCH>.
@@ -96,7 +172,7 @@ You are the worker for p3 request <REQUEST_ID>, tasks <TASK_IDS>, on branch <REQ
 Read first:
 - <P3_SKILL> and <P3_FLOW_SKILL>
 - the output of `<P3_COMMAND> guide --json`, the request, and each task including its acceptance criteria
-Run p3 as `<P3_COMMAND>`, and use P3_ACTOR=ai:claude for every p3 command.
+Run p3 as `<P3_COMMAND>`, and use P3_ACTOR=<WORKER_ACTOR> for every p3 command.
 
 Do:
 - Implement only what the request and tasks require. Expected files: <FILES>.
@@ -117,19 +193,6 @@ Final response, in English, facts only:
 2. commands executed and their results, including failures
 3. remaining issues, or "None"
 ```
-
-### 結果の JSON を確かめる
-
-| 項目 | 確かめること |
-| --- | --- |
-| `session_id` | 控える。差し戻しと再開に使う。再開した後の結果で値が変わっていたら、新しい方を使う |
-| `is_error` | `true` なら終わっていない。`result` の内容と実際の状態から、どこまで進んだかを調べる |
-| `permission_denials` | 空でなければ、拒否された操作と、そのために抜けた作業（検証・記録など）を調べる |
-| `safety_stops` | 件数の数値で返ることがあり、数値の `0` と空は停止なし。それ以外は、止められた操作と、そのために抜けた作業を調べる |
-
-- 項目が無い・JSON として読めないときは、「問題なし」とみなさず、要確認として扱う
-- `is_error` が `false` でも、作業が終わった証拠にはならない。`result` の報告も自己申告なので、次のレビューで git と p3 の実際の状態を確かめる
-- **結果がはっきりしないうちは、公開（マージ・push）へ進まない**。調べても分からなければ人に相談する
 
 ## 3. レビューする（公開の前に毎回）
 
@@ -162,17 +225,23 @@ p3 show <要望ID>/<タスクID> --json                    # タスクごとに�
 
 ## 4. 差し戻す
 
-不備があれば、フロントが直さず、同じセッションに英語で修正を求める。どこが、どの要件に対して、どう足りないかと、終わりの条件を書く。
+不備があれば、フロントが直さず、同じワーカーの同じセッションに英語で修正を求める。どこが、どの要件に対して、どう足りないかと、終わりの条件を書く。
 
 ```bash
+# claude
 P3_ACTOR=ai:claude claude -p --resume <session_id> --model <モデル> --effort <水準> --permission-mode auto --output-format json < <修正の指示> > <結果のファイル>
+# codex
+P3_ACTOR=ai:codex codex -a never exec --sandbox workspace-write [--add-dir <dataDir>] resume <thread_id> --json -c model_reasoning_effort=<水準> -o <最終応答のファイル> - < <修正の指示> > <イベントJSONLのファイル>
 ```
 
-- モデルと effort は、ふつうは前回と同じ値を付ける。`sonnet` で1回差し戻しても解消しないとき、または原因の分析や設計が不十分と判断したときは、
-  2回目の `--resume` で `--model opus`（`--effort high` など）に引き上げてよい。引き上げた経緯は最終報告に入れる（人の指定があるときは、指定に従う）
+- Codex は、承認（`-a never`）・`--sandbox`・`--add-dir`・`model_reasoning_effort` が引き継がれるとみなさず、毎回指定する。`--sandbox` は初回と同じ値にする
+- モデルと effort は、ふつうは前回と同じ値を付ける。引き上げた経緯は最終報告に入れる（人の指定があるときは、指定に従う）
+  - Claude Code: `sonnet` で1回差し戻しても解消しないとき、または原因の分析や設計が不十分と判断したときは、
+    2回目の `--resume` で `--model opus`（`--effort high` など）に引き上げてよい
+  - Codex CLI: 1回差し戻しても解消しないときは、2回目の `resume` で `model_reasoning_effort` を `high` か `xhigh` に引き上げてよい
 - 「マージ・push・`resolved` をしない」「最後のタスクは `doing` のまま」「報告は英語の事実だけ」を、もう一度書く
 - 公開前でも amend・rebase・squash はさせない。直しは、同じタスクの ID を入れたコミットを足す。記録と証拠も、直した後の内容に改めさせる
-- 終わったら、結果の JSON の確認とレビューを最初からやり直す
+- 終わったら、結果（Claude Code は JSON、Codex CLI は JSONL）の確認とレビューを最初からやり直す
 - **自動の差し戻しは2回まで。** 2回で解消しなければ、残った不備・試したこと・選択肢を日本語で示して人に相談する
 
 ## 5. ワーカーが止まったとき（`block`）
@@ -185,10 +254,10 @@ P3_ACTOR=ai:claude claude -p --resume <session_id> --model <モデル> --effort 
    p3 unblock <タスクID> --req <要望ID> --resolution "<人の回答>" --json
    ```
 
-4. 「差し戻す」と同じ `--resume <session_id>` で再開する。英語で、解除したことと決まった内容を伝え、p3 の記録を読ませる。
-   これは差し戻しの回数に数えない
+4. 「差し戻す」と同じコマンド（`claude` は `--resume <session_id>`、`codex` は `resume <thread_id>`。担当の名前と権限の指定も同じ）で再開する。
+   英語で、解除したことと決まった内容を伝え、p3 の記録を読ませる。これは差し戻しの回数に数えない
 
-`block` が無いまま途中で終わっていたら、結果の JSON と実際の状態から原因を調べる。続けられるなら再開し、人の判断が要るなら相談する。
+`block` が無いまま途中で終わっていたら、結果の出力と実際の状態から原因を調べる。続けられるなら再開し、人の判断が要るなら相談する。
 
 ## 6. 公開する
 
@@ -254,10 +323,10 @@ git rev-parse HEAD^{tree}             # マージ後の内容（マイルスト�
 
 **人が「マージ・push もワーカーに」と明示したときだけ**（利用枠の事情など）。フロントから始めない。
 
-- フロントのレビューに通った後で、「差し戻す」と同じ `--resume <session_id>` で、英語で続きを指示する。最初の委任の指示にまとめて入れない
+- フロントのレビューに通った後で、「差し戻す」と同じコマンド（同じワーカー・担当の名前・権限の指定）で再開し、英語で続きを指示する。最初の委任の指示にまとめて入れない
 - 指示には、レビューに通ったコミットの SHA、集約ブランチ、上の手順、「検証と `p3-flow check` が通ったときだけ push する」を書く。
   確認は省かない。通らなければ push せず、`block` を付けて終わらせる
-- 終わったら、フロントが結果の JSON、集約ブランチの履歴、`origin` の位置、GitStats の記録、タスクと要望の状態を確かめる
+- 終わったら、フロントが結果の出力（JSON か JSONL）、集約ブランチの履歴、`origin` の位置、GitStats の記録、タスクと要望の状態を確かめる
 
 ## 7. 人に報告する
 
@@ -265,7 +334,7 @@ git rev-parse HEAD^{tree}             # マージ後の内容（マイルスト�
 
 - 何が変わったか（使う人から見た振る舞い）と、その理由
 - 検証の結果、未達・未検証の受け入れ基準、残った課題
-- ワーカーに使ったモデルと effort。差し戻しで引き上げたなら、その経緯
+- 使ったワーカー（`claude` / `codex`）と、そのモデルと effort。差し戻しで引き上げたなら、その経緯
 - マージ後の再検証を省略したなら、その根拠（一致したツリーのハッシュと、要望ブランチでの検証結果）
 - 集約ブランチ、push したコミットの URL、GitStats の記録
 - 差し戻しや、人に決めてもらったことがあれば、その内容
@@ -276,7 +345,7 @@ git rev-parse HEAD^{tree}             # マージ後の内容（マイルスト�
 | 書くもの | 書く人 | 言語と内容 |
 | --- | --- | --- |
 | 委任・差し戻し・再開の指示 | フロント | 簡潔で厳密な英語 |
-| 完了報告（標準出力の JSON の `result`） | ワーカー | 英語の事実だけ（変更ファイル、実行したコマンドと結果、残課題） |
+| 完了報告（`claude` は結果の JSON の `result`、`codex` は最終応答） | ワーカー | 英語の事実だけ（変更ファイル、実行したコマンドと結果、残課題） |
 | p3 の記録（`--record`・`--evidence-json`・`block` の理由） | ワーカー | 簡潔で自然な日本語 |
 | コミットメッセージ | コミットする側 | 簡潔で自然な日本語 |
 | 相談・最終報告 | フロント | 簡潔で自然な日本語。根拠は `git diff` と p3 の記録 |

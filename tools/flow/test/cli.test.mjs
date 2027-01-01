@@ -490,13 +490,36 @@ describe("フロント担当スキルの手順", () => {
   it("v0 の位置づけと、利用先の p3・p3-flow スキルとコマンドの読み替えを示し、開発元の呼び方や固定の配置先を含まない", () => {
     expect(front).toMatch(/^---\nname: p3-front\ndescription: .+\n---\n/);
     for (const s of ["**v0 です。**", "`p3` スキル", "`p3-flow` スキル", "そのプロジェクトでの呼び方", "<P3_COMMAND> guide --json", "- <P3_SKILL> and <P3_FLOW_SKILL>"]) expect(flat).toContain(s);
-    expect(front).not.toMatch(/pnpm|--project p3|\.claude\/|\.agents\/|\.codex\/|tools\/(flow|gitstats)|packages\//);
+    expect(front).not.toMatch(/pnpm|--project p3|\.claude\/|\.agents\/|\.codex\/|tools\/(flow|gitstats)|packages\/|\/workspaces\/|\/mnt\/|\/root\/|node [\w./-]+\.mjs/);
+  });
+
+  it("ワーカーは、人の指定 → AGENTS.md のワーカー行 → 既定の claude の順で選び、指示の担当の名前を置き換える", () => {
+    const order = ["1. 人が明示で指定したワーカー", "2. 指定が無ければ、プロジェクトの `AGENTS.md` の「ワーカー」の行", "3. どちらも無ければ `claude`"].map((s) => flat.indexOf(s));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(flat).toContain("use P3_ACTOR=<WORKER_ACTOR> for every p3 command.");
+    expect(front).not.toContain("use P3_ACTOR=ai:claude");
+  });
+
+  it("Codex の初回と再開の例は、担当の名前・承認・サンドボックス・追加の書き込み先・effort・標準入力・出力の指定をこの順で持つ", () => {
+    const commands = front.split("\n").filter((l) => l.startsWith("P3_ACTOR=ai:codex "));
+    const head = "P3_ACTOR=ai:codex codex -a never exec --sandbox workspace-write [--add-dir <dataDir>]";
+    const tail = "--json -c model_reasoning_effort=<水準> -o <最終応答のファイル> -";
+    expect(commands).toEqual([
+      `${head} ${tail} < <指示のファイル> > <イベントJSONLのファイル>`,
+      `${head} resume <thread_id> ${tail} < <修正の指示> > <イベントJSONLのファイル>`,
+    ]);
+    // Codex の例で、モデルは固定しない
+    for (const c of commands) expect(c).not.toMatch(/ -m |--model/);
   });
 
   it.each([
     ["モデルと effort", ["`--model sonnet --effort medium`", "`--model sonnet --effort high`", "`--model opus --effort high`（必要なら `xhigh`）", "Claude Code の最新を指すエイリアス", "`--model opus`（`--effort high` など）に引き上げてよい", "上の目安や差し戻し時の昇格より、指定に従う"]],
     ["ワーカーの起動と結果の確認", ["claude -p --model <モデル> --effort <水準> --permission-mode auto --output-format json", "`session_id`", "`is_error`", "`permission_denials`", "`safety_stops`", "数値の `0` と空は停止なし", "項目が無い・JSON として読めないときは、「問題なし」とみなさず、要確認"]],
     ["役割・言語・レビュー・差し戻し", ["`P3_ACTOR` は担当ごとに分ける", "担当と違う `P3_ACTOR` の変更が無い", "簡潔で厳密な英語", "英語の事実だけ", "p3 の記録（`--record`・`--evidence-json`・`block` の理由） | ワーカー | 簡潔で自然な日本語", "コミットメッセージ | コミットする側 | 簡潔で自然な日本語", "相談・最終報告 | フロント | 簡潔で自然な日本語", "## 3. レビューする（公開の前に毎回）", "**自動の差し戻しは2回まで。**", "p3 unblock"]],
+    ["Codex の設定", ["`--add-dir <dataDir>` を付ける", "外部で隔離済みのコンテナ", "**通常のホストでは使わない**", "`-m` は省略して", "`-c model_reasoning_effort=medium`", "`-c model_reasoning_effort=high`", "`-c model_reasoning_effort=xhigh`", "2回目の `resume` で `model_reasoning_effort` を `high` か `xhigh` に引き上げてよい", "人が `-m <モデル>` や effort を指定したら", "権限を自分で広げず"]],
+    ["Codex の結果の確認", ["| 終了コード | `0` |", "`thread.started`", "`thread_id` を控える", "`turn.completed`", "`turn.failed`・`error`", "`-o` のファイルか、最後の `agent_message`", "JSONL が壊れている", "要確認", "**結果がはっきりしないうちは、公開（マージ・push）へ進まない**"]],
+    ["ワーカーごとの再開", ["claude -p --resume <session_id>", "委任したのと同じワーカーで行う", "`claude` は `--resume <session_id>`、`codex` は `resume <thread_id>`。担当の名前と権限の指定も同じ", "「差し戻す」と同じコマンド（同じワーカー・担当の名前・権限の指定）で再開し", "使ったワーカー（`claude` / `codex`）と、そのモデルと effort"]],
     ["公開と報告", ["### マイルストーンあり", "### マイルストーンなし", "## 7. 人に報告する", "**人が「マージ・push もワーカーに」と明示したときだけ**", "2つのツリーのハッシュが完全に一致", "決まりの検証がすべて合格したことを、フロントがレビューで確かめてある", "不安定なテストの失敗や、解決していない警告が残っていない", "衝突を解決した", "push を断られて、マージをやり直した", "省略しても、`p3-flow check` は省かない"]],
   ])("%s の手順がある", (_, expected) => {
     for (const s of expected) expect(flat).toContain(s);
