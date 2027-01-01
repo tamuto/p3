@@ -213,7 +213,7 @@ describe("p3-flow skill", () => {
     expect(r.text).toContain("エラー  AGENTS.md");
   });
 
-  it.each([[[]], [["skill"]], [["skill", "--force"]], [["skill", "gemini"]], [["skill", "claude", "agents"]], [["skill", "codex"]], [["skill", "codex", "--force"]], [["skill", "claude", "--front"]], [["skill", "claude", "--front", "--force"]], [["skill", "claude", "--front="]], [["skill", "claude", "--front", " "]], [["skill", "claude", "--front", "codex", "--force"]], [["skill", "claude", "--front", "gemini"]], [["skill", "claude", "--unknown"]], [["skill", "claude", "--project="]], [["skill", "claude", "--dir", ""]], [["skill", "claude", "--project"]], [["merge"]]])(
+  it.each([[[]], [["skill"]], [["skill", "--force"]], [["skill", "gemini"]], [["skill", "claude", "agents"]], [["skill", "codex"]], [["skill", "codex", "--force"]], [["skill", "claude", "--front"]], [["skill", "claude", "--front", "--force"]], [["skill", "claude", "--front="]], [["skill", "claude", "--front", " "]], [["skill", "claude", "--front", "codex", "--force"]], [["skill", "claude", "--front", "gemini"]], [["skill", "claude", "--unknown"]], [["skill", "claude", "--project="]], [["skill", "claude", "--dir", ""]], [["skill", "claude", "--project"]], [["skill", "claude", "--worker", "claude"]], [["skill", "claude", "--worker", "codex", "--force"]], [["skill", "claude", "--front", "claude", "--worker"]], [["skill", "claude", "--front", "claude", "--worker", "--force"]], [["skill", "claude", "--front", "claude", "--worker="]], [["skill", "claude", "--front", "claude", "--worker", "", "--force"]], [["skill", "claude", "--front", "claude", "--worker", " ", "--force"]], [["skill", "claude", "--front", "claude", "--worker", "gemini", "--force"]], [["skill", "claude", "--front", "claude", "--worker", "Codex"]], [["merge"]]])(
     "指定が違う %j は、何も置かずに使い方を出して終了コード 1",
     (argv) => {
       const d = project();
@@ -221,7 +221,7 @@ describe("p3-flow skill", () => {
       const r = exec(argv[0] === "skill" ? ["skill", "--p3", p3.command, ...argv.slice(1)] : argv, d);
       expect(r.code).toBe(1);
       expect(p3.calls()).toEqual([]); // 引数を確かめるまで p3 を呼ばない
-      expect(r.text).toContain("skill claude|agents|both [--front <claude|agents|both>] [--force] [--project <名前>] [--dir <フォルダ>] [--p3 <コマンド>]");
+      expect(r.text).toContain("skill claude|agents|both [--front <claude|agents|both>] [--worker <claude|codex>] [--force] [--project <名前>] [--dir <フォルダ>] [--p3 <コマンド>]");
       for (const p of [".claude", ".agents", "AGENTS.md"]) expect(existsSync(join(d, p))).toBe(false);
     },
   );
@@ -246,7 +246,7 @@ describe("p3-flow skill", () => {
   it("--help は使い方を出して終了コード 0", () => {
     const r = run(["--help"], project());
     expect(r.code).toBe(0);
-    expect(r.text).toContain("skill claude|agents|both [--front <claude|agents|both>] [--force]");
+    expect(r.text).toContain("skill claude|agents|both [--front <claude|agents|both>] [--worker <claude|codex>] [--force]");
   });
 });
 
@@ -278,7 +278,7 @@ describe("p3-flow skill --front", () => {
 
   it("節は、p3-flow とフロント担当のパスを分けて示す", () => {
     expect(sectionText(["claude", "agents"], ["agents"])).toBe(
-      "## 開発フロー（p3-flow）\n\n- ブランチ・コミット・マージ・push は p3-flow のスキルに従う（AI が集約ブランチへ push してよい。基準ブランチは更新しない）\n- スキル: `.claude/skills/p3-flow/SKILL.md`・`.agents/skills/p3-flow/SKILL.md`\n- フロント担当のスキル（人との窓口とレビュー役。ワーカーは使わない）: `.agents/skills/p3-front/SKILL.md`\n",
+      "## 開発フロー（p3-flow）\n\n- ブランチ・コミット・マージ・push は p3-flow のスキルに従う（AI が集約ブランチへ push してよい。基準ブランチは更新しない）\n- スキル: `.claude/skills/p3-flow/SKILL.md`・`.agents/skills/p3-flow/SKILL.md`\n- フロント担当のスキル（人との窓口とレビュー役。ワーカーは使わない）: `.agents/skills/p3-front/SKILL.md`\n- ワーカー: `claude`（Claude Code）\n",
     );
   });
 
@@ -322,7 +322,7 @@ describe("p3-flow skill --front", () => {
     expect(read(d, "AGENTS.md")).toBe(`${before}${sectionText(["claude", "agents"])}\n${after}`);
   });
 
-  it.each([[["codex"]], [["claude", "--front", "codex"]], [["claude", "--front", ""]], [["claude", "--front"]]])("%j は、置いたファイルがあっても --force で変えず、終了コード 1", (args) => {
+  it.each([[["codex"]], [["claude", "--front", "codex"]], [["claude", "--front", ""]], [["claude", "--front"]], [["claude", "--worker", "claude"]], [["claude", "--worker", "codex"]], [["claude", "--front", "claude", "--worker"]], [["claude", "--front", "claude", "--worker", ""]], [["claude", "--front", "claude", "--worker", " "]], [["claude", "--front", "claude", "--worker", "gemini"]]])("%j は、置いたファイルがあっても --force で変えず、終了コード 1", (args) => {
     const d = project();
     run(["skill", "both", "--front", "both"], d);
     for (const path of [claude.path, agents.front, "AGENTS.md"]) writeFileSync(join(d, path), "手で直した");
@@ -350,6 +350,109 @@ describe("p3-flow skill --front", () => {
         expect(read(d, agents.path)).toBe(source);
         expect(read(d, claude.front)).toBe(frontSource);
         expect(read(d, "AGENTS.md")).toBe(sectionText(["claude", "agents"], ["claude"]));
+      }
+    }
+  });
+});
+
+describe("p3-flow skill --worker", () => {
+  const CLAUDE = "- ワーカー: `claude`（Claude Code）";
+  const CODEX = "- ワーカー: `codex`（Codex CLI）";
+  const workerLines = (/** @type {string} */ text) => text.split("\n").filter((l) => l.startsWith("- ワーカー:"));
+
+  it("節のワーカーの行は、フロント担当のスキルがあるときだけ、その次の行に出る", () => {
+    const front = "- フロント担当のスキル（人との窓口とレビュー役。ワーカーは使わない）: `.claude/skills/p3-front/SKILL.md`";
+    for (const [worker, line] of /** @type {const} */ ([["claude", CLAUDE], ["codex", CODEX]])) {
+      expect(sectionText(["claude"], ["claude"], worker).endsWith(`\n${front}\n${line}\n`)).toBe(true);
+      expect(sectionText(["claude"], [], worker)).toBe(sectionText(["claude"]));
+      expect(workerLines(sectionText(["claude"], [], worker))).toEqual([]);
+    }
+  });
+
+  it.each(/** @type {const} */ (["claude", "agents", "both"]))("--front %s: --worker を省くと claude で、ワーカーを変えても置く先とファイルは同じ", (front) => {
+    const [omitted, claudeWorker, codexWorker] = [[], ["--worker", "claude"], ["--worker", "codex"]].map((args) => {
+      const d = project();
+      expect(run(["skill", "agents", "--front", front, ...args], d).code).toBe(0);
+      const { "AGENTS.md": section, ...files } = snapshot(d);
+      return { section, files };
+    });
+    expect(claudeWorker).toEqual(omitted);
+    expect(codexWorker.files).toEqual(omitted.files);
+    expect(workerLines(omitted.section)).toEqual([CLAUDE]);
+    expect(workerLines(codexWorker.section)).toEqual([CODEX]);
+    expect(codexWorker.section).toBe(omitted.section.replace(CLAUDE, CODEX));
+  });
+
+  it("p3-front が1つも置けなければ、ワーカーの行を出さない", () => {
+    const d = project();
+    mkdirSync(join(d, ".claude", "skills"), { recursive: true });
+    writeFileSync(join(d, ".claude", "skills", "p3-front"), "");
+    expect(run(["skill", "claude", "--front", "claude", "--worker", "codex"], d).code).toBe(2);
+    expect(read(d, "AGENTS.md")).toBe(sectionText(["claude"]));
+    expect(workerLines(read(d, "AGENTS.md"))).toEqual([]);
+  });
+
+  it("--front が無くても置いてある p3-front があれば claude の行になり、codex の節は守り、--force で節の外と p3-front を残して直す", () => {
+    const d = project();
+    const args = ["skill", "agents", "--front", "claude", "--worker", "codex"];
+    run(args, d);
+    const same = run(args, d);
+    expect(same.text).not.toMatch(/作成|更新|保護/);
+    writeFileSync(join(d, claude.front), "手で直した");
+    const edited = `# 前\n\n${sectionText(["claude", "agents"], ["claude"], "codex")}\n## 検証\n\npnpm check\n`;
+    writeFileSync(join(d, "AGENTS.md"), edited);
+    const kept = run(["skill", "agents"], d);
+    expect(kept.code).toBe(0);
+    expect(kept.text).toContain("保護  AGENTS.md");
+    expect(read(d, "AGENTS.md")).toBe(edited);
+    expect(run(["skill", "agents", "--force"], d).code).toBe(0);
+    expect(read(d, "AGENTS.md")).toBe(edited.replace(CODEX, CLAUDE));
+    expect(read(d, claude.front)).toBe("手で直した");
+  });
+
+  it("節がまだ無く、置いてある p3-front があれば、claude の行を足す", () => {
+    const d = project();
+    run(["skill", "claude", "--front", "claude", "--worker", "codex"], d);
+    rmSync(join(d, "AGENTS.md"));
+    run(["skill", "claude"], d);
+    expect(read(d, "AGENTS.md")).toBe(sectionText(["claude"], ["claude"], "claude"));
+  });
+
+  it("ワーカーの行が無い以前の節は守り、--force で行を足す", () => {
+    const d = project();
+    const args = ["skill", "claude", "--front", "claude", "--worker", "codex"];
+    run(args, d);
+    const old = sectionText(["claude"], ["claude"], "codex").replace(`${CODEX}\n`, "");
+    writeFileSync(join(d, "AGENTS.md"), old);
+    expect(run(args, d).text).toContain("保護  AGENTS.md");
+    expect(read(d, "AGENTS.md")).toBe(old);
+    run([...args, "--force"], d);
+    expect(read(d, "AGENTS.md")).toBe(sectionText(["claude"], ["claude"], "codex"));
+  });
+
+  it.each(/** @type {const} */ (["ファイル", "節"]))("%s を保護したときの案内は、指定した --front と --worker を残し、省いた --worker を補わない", (target) => {
+    for (const [args, hint] of /** @type {const} */ ([
+      [["--front", "claude", "--worker", "codex"], "p3-flow skill claude --front claude --worker codex --force"],
+      [["--front", "claude", "--worker", "claude"], "p3-flow skill claude --front claude --worker claude --force"],
+      [["--front", "claude"], "p3-flow skill claude --front claude --force"],
+      [[], "p3-flow skill claude --force"],
+    ])) {
+      const d = project();
+      run(["skill", "claude", "--front", "claude"], d);
+      if (target === "ファイル") writeFileSync(join(d, claude.path), "手で直した");
+      // どのワーカーの節とも違う文にする
+      else writeFileSync(join(d, "AGENTS.md"), `${sectionText(["claude"], ["claude"])}手で足した行\n`);
+      const r = run(["skill", "claude", ...args], d);
+      expect(r.code).toBe(0);
+      expect(r.text).toContain(`同梱の版にするには: ${hint}（`);
+    }
+  });
+
+  it("--help と README に、構文・併用例・制約・既定値・節の行・Preflight・外部データの説明がある", () => {
+    const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+    for (const text of [run(["--help"], project()).text, readme]) {
+      for (const s of ["[--front <claude|agents|both>] [--worker <claude|codex>] [--force]", "skill agents --front claude --worker codex", "--front と一緒のときだけ", "省", "ワーカー: `codex`（Codex CLI）", "Preflight", "同じ系統のモデル", "--add-dir <dataDir>"]) {
+        expect(text.replaceAll("`--front`", "--front").replaceAll("`--worker`", "--worker")).toContain(s);
       }
     }
   });
