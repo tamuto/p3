@@ -6,6 +6,7 @@
 //                 qregression（品質の低下をコミットで裏付ける）/ qbadregression（コミット無しで品質の低下）/ qmissing（品質の判定が欠ける）
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { echo } from "./fake-echo.mjs";
 
 const { FAKE_LOG: log, FAKE_SCENARIO: scenario = "ok" } = process.env;
 const send = (m) => process.stdout.write(`${JSON.stringify(m)}\n`);
@@ -58,6 +59,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       break;
     case "turn/start":
       reply({ turn: { id: "u1" } });
+      if (echo(notify, "u1")) break;
       if (scenario === "slow" || scenario === "late") pending = { id: "u1", text: m.params.input[0].text };
       else if (scenario === "usage") notify("turn/completed", { turn: { id: "u1", status: "failed", error: { codexErrorInfo: "usageLimitExceeded" } } });
       else complete("u1", m.params.input[0].text);
