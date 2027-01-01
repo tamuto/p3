@@ -22,7 +22,13 @@ pnpx @infodb/p3-flow skill claude   # claude / agents / both
 
 ### 1つの AI がすべて行うとき・役割を分けるとき
 
-`--front` を付けなければ、`p3-flow/SKILL.md` だけを置きます。人との窓口とレビューをする AI（フロント）と、実装する AI（ワーカー。Claude Code の `claude -p`）を分けるときは、`--front` にフロントが読む先を指定します。
+`--front` を付けなければ、`p3-flow/SKILL.md` だけを置きます。人との窓口とレビューをする AI（フロント）と、実装する AI（ワーカー。Claude Code の `claude -p` か Codex CLI の `codex exec`）を分けるときは、`--front` にフロントが読む先を指定します。ワーカーは `--worker` で選びます（次の「ワーカーを選ぶ」）。
+
+構文:
+
+```text
+p3-flow skill claude|agents|both [--front <claude|agents|both>] [--worker <claude|codex>] [--force] [--project <名前>] [--dir <フォルダ>] [--p3 <コマンド>]
+```
 
 ```bash
 pnpx @infodb/p3-flow skill claude --front agents   # ワーカーは Claude Code、フロントは .agents/skills を読む AI
@@ -38,6 +44,32 @@ pnpx @infodb/p3-flow skill claude --front agents   # ワーカーは Claude Code
 | `skill claude --front both` | 両方 | 両方 |
 
 `p3-flow` は、最初の指定と `--front` の両方の先に置きます。`p3-front` は `--front` の先だけに置きます。フロント担当もワーカーも `p3` のスキルを読むので、それぞれが読む先に `p3 agents` で置いておきます。
+
+#### ワーカーを選ぶ
+
+```bash
+pnpx @infodb/p3-flow skill agents --front claude --worker codex   # フロントは .claude/skills を読む AI、ワーカーは Codex CLI
+```
+
+| 指定 | ワーカー | `AGENTS.md` の節に出る行 |
+| --- | --- | --- |
+| `--worker claude`（`--front` を付けて省いたときも） | Claude Code | ``- ワーカー: `claude`（Claude Code）`` |
+| `--worker codex` | Codex CLI | ``- ワーカー: `codex`（Codex CLI）`` |
+
+- `--worker` は `--front` と一緒のときだけ指定できます。`--front` が無い・値が無い・`claude` と `codex` 以外のときは、何も書かずに終了コード 1 で止まります
+- 置く先と置くファイルは、ワーカーを変えても同じです。`p3-front/SKILL.md` の1つに、両方のワーカーの手順があります
+- 節のワーカーの行は、`p3-front/SKILL.md` が置いてあるときだけ出ます。節の行より、人が AI に明示した指定が優先されます
+- `--front` を付けずに動かしても、置いてある `p3-front` があれば、ワーカーは `claude` とみなします。`codex` の節は保護されますが、表示された案内のとおり `--force` を足すと `claude` に変わります
+- `codex` にすると、Preflight（Codex が評価する）と同じ系統のモデルが実装することになります。評価の見落としが実装でも見落とされやすいので、レビューで確かめてください
+- p3 のデータをリポジトリの外に置いたときは、Codex のワーカーの起動と再開に `--add-dir <dataDir>`（`p3 whoami` の `dataDir`）が要ります。フロントは `p3-front` の手順に従って付けます
+
+`codex` の節を同梱の版にするときは、`--front` と `--worker codex` を付けたまま `--force` を足します。
+
+```bash
+pnpx @infodb/p3-flow skill agents --front claude --worker codex --force
+```
+
+以前の版の `p3-front/SKILL.md` と、ワーカーの行が無い節は、それぞれ保護されます。以前の版の `p3-front/SKILL.md` には Codex CLI の手順が無いので、`codex` を使うときは上の指定で両方を新しくします。
 
 以前の版の指定 `codex` は、`agents` に変わりました（`codex` は使えません）。置く場所（`.agents/skills/`）は同じなので、ファイルは移さなくてかまいません。p3 本体の `p3 agents` の指定は `claude` / `codex` / `both` のままです。
 
@@ -66,6 +98,7 @@ pnpx @infodb/p3-flow skill claude --project myapp
 ```bash
 pnpx @infodb/p3-flow skill claude --force
 pnpx @infodb/p3-flow skill claude --front agents --force   # フロント担当も置いているとき
+pnpx @infodb/p3-flow skill claude --front agents --worker codex --force   # ワーカーが Codex CLI のとき
 ```
 
 push の前に通す検証など、プロジェクトの決まりは、節の外の別の見出しに書きます。

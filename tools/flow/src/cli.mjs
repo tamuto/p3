@@ -21,6 +21,9 @@ export const TARGETS = {
 /** 置く先の指定（skill の位置引数と --front の値） */
 export const CHOICES = /** @type {const} */ ({ claude: ["claude"], agents: ["agents"], both: ["claude", "agents"] });
 /** @typedef {keyof typeof CHOICES} Choice */
+/** 役割を分けるときのワーカー（--worker の値 → 節に出す名前） */
+export const WORKERS = { claude: "Claude Code", codex: "Codex CLI" };
+/** @typedef {keyof typeof WORKERS} Worker */
 
 /** p3 の呼び方の既定（--p3 で変える） */
 export const DEFAULT_P3 = "pnpx @infodb/p3";
@@ -32,18 +35,22 @@ export const SECTION_TITLE = "開発フロー（p3-flow）";
  * AGENTS.md の節。手順の本文はスキルにあるので、ここには足さない
  * @param {readonly Kind[]} kinds p3-flow のスキルがある先
  * @param {readonly Kind[]} [fronts] p3-front のスキルがある先
+ * @param {Worker} [worker] p3-front のスキルがあるときに出すワーカー
  */
-export function sectionText(kinds, fronts = []) {
+export function sectionText(kinds, fronts = [], worker = "claude") {
   const list = (/** @type {string[]} */ paths) => paths.map((p) => `\`${p}\``).join("・");
   const lines = ["- ブランチ・コミット・マージ・push は p3-flow のスキルに従う（AI が集約ブランチへ push してよい。基準ブランチは更新しない）"];
   if (kinds.length) lines.push(`- スキル: ${list(kinds.map((k) => TARGETS[k].path))}`);
-  if (fronts.length) lines.push(`- フロント担当のスキル（人との窓口とレビュー役。ワーカーは使わない）: ${list(fronts.map((k) => TARGETS[k].front))}`);
+  if (fronts.length) {
+    lines.push(`- フロント担当のスキル（人との窓口とレビュー役。ワーカーは使わない）: ${list(fronts.map((k) => TARGETS[k].front))}`);
+    lines.push(`- ワーカー: \`${worker}\`（${WORKERS[worker]}）`);
+  }
   return `## ${SECTION_TITLE}\n\n${lines.join("\n")}\n`;
 }
 
 const USAGE = `p3-flow — 要望の成果をマイルストーンのブランチに集め、行数の変化を p3 の観測に記録する開発フローのリファレンス実装（v0。p3 が要る。README.md）
 
-使い方: p3-flow skill claude|agents|both [--front <claude|agents|both>] [--force] [--project <名前>] [--dir <フォルダ>] [--p3 <コマンド>]
+使い方: p3-flow skill claude|agents|both [--front <claude|agents|both>] [--worker <claude|codex>] [--force] [--project <名前>] [--dir <フォルダ>] [--p3 <コマンド>]
         p3-flow check <集約ブランチ> <基準ブランチ> <要望ID> <データフォルダ>
 
   skill       AI 向けのスキルと AGENTS.md の節「${SECTION_TITLE}」を、プロジェクトのルートに置く。置く先は省けない
@@ -57,6 +64,12 @@ const USAGE = `p3-flow — 要望の成果をマイルストーンのブラン�
               ルートが無いときは、何も書かずに終了コード 1（置けなかったファイルがあれば 2）
   --front <claude|agents|both>  役割を分けるとき（人との窓口とレビュー役のフロントと、実装するワーカー）の、フロントが読む先
               p3-front/SKILL.md をこの先に置き、p3-flow/SKILL.md は位置引数と --front の両方の先に置く
+  --worker <claude|codex>  ワーカーの AI（claude = ${WORKERS.claude}、codex = ${WORKERS.codex}）。--front と一緒のときだけ指定でき、省くと claude
+              例: p3-flow skill agents --front claude --worker codex
+              置く先と置くファイルは変わらない。p3-front/SKILL.md があるときは、節に「ワーカー: \`codex\`（${WORKERS.codex}）」の形の行を出す
+              --front を付けずに、置いてある p3-front を見つけたときも claude。codex のままにするには --front と --worker codex を付ける
+              codex にすると、Preflight（Codex が評価する）と同じ系統のモデルが実装することになる
+              p3 のデータがリポジトリの外にあるとき、Codex のワーカーには --add-dir <dataDir> を付ける（手順は p3-front）
   --force     違っているスキルと節を、同梱の版にする（付けなければ上書きしない。節の外の文は残す）
   --project <名前>・--dir <フォルダ>  p3 にそのまま渡す（データをリポジトリの外に置いたプロジェクト）。リポジトリの中で動かす
   --p3 <コマンド>  p3 の呼び方（既定: ${DEFAULT_P3}）。空白を含む部分は ' か " で囲む。シェルは通さない
@@ -127,10 +140,11 @@ function findSections(lines) {
  * @param {string} file
  * @param {readonly Kind[]} kinds
  * @param {readonly Kind[]} fronts
+ * @param {Worker} worker
  * @param {boolean} force
  * @returns {Omit<Placed, "path">}
  */
-function placeSection(file, kinds, fronts, force) {
+function placeSection(file, kinds, fronts, worker, force) {
   try {
     let text = "";
     try {
@@ -138,7 +152,7 @@ function placeSection(file, kinds, fronts, force) {
     } catch (e) {
       if (/** @type {NodeJS.ErrnoException} */ (e).code !== "ENOENT") throw e;
     }
-    const snippet = sectionText(kinds, fronts);
+    const snippet = sectionText(kinds, fronts, worker);
     const lines = text.split("\n");
     const sections = findSections(lines);
     if (!sections.length && !text.includes(SECTION_TITLE)) {
@@ -180,9 +194,10 @@ const isFile = (file) => {
  * @param {Choice} choice
  * @param {boolean} [force]
  * @param {Choice} [front]
+ * @param {Worker} [worker] 節に出すワーカー（置く先とファイルは変わらない）
  * @returns {Placed[]}
  */
-export function place(root, choice, force = false, front) {
+export function place(root, choice, force = false, front, worker = "claude") {
   const all = /** @type {Kind[]} */ (Object.keys(TARGETS));
   const fronts = /** @type {readonly Kind[]} */ (front ? CHOICES[front] : []);
   const wanted = new Set(/** @type {Kind[]} */ ([...CHOICES[choice], ...fronts]));
@@ -196,7 +211,7 @@ export function place(root, choice, force = false, front) {
   // 節が指すのは、実際にあるファイルだけ（前に置いたものも載せ、今回置けなかったものは載せない）
   const refs = all.filter((k) => isFile(join(root, TARGETS[k].path)));
   const frontRefs = all.filter((k) => isFile(join(root, TARGETS[k].front)));
-  if (refs.length || frontRefs.length) results.push({ path: "AGENTS.md", ...placeSection(join(root, "AGENTS.md"), refs, frontRefs, force) });
+  if (refs.length || frontRefs.length) results.push({ path: "AGENTS.md", ...placeSection(join(root, "AGENTS.md"), refs, frontRefs, worker, force) });
   return results;
 }
 
@@ -285,16 +300,19 @@ function parseSkill(args) {
     const { values, positionals } = parseArgs({
       args,
       allowPositionals: true,
-      options: { front: { type: "string" }, force: { type: "boolean" }, project: { type: "string" }, dir: { type: "string" }, p3: { type: "string" } },
+      options: { front: { type: "string" }, worker: { type: "string" }, force: { type: "boolean" }, project: { type: "string" }, dir: { type: "string" }, p3: { type: "string" } },
     });
     const [choice, ...extra] = positionals;
     if (!choice || extra.length || !Object.hasOwn(CHOICES, choice)) return undefined;
     if (values.front !== undefined && !Object.hasOwn(CHOICES, values.front)) return undefined;
+    // ワーカーは、役割を分けるときだけ指定できる
+    if (values.worker !== undefined && (values.front === undefined || !Object.hasOwn(WORKERS, values.worker))) return undefined;
     // 空の値は、指定が無いものとして今いる場所で決めずに断る
     if ([values.project, values.dir, values.p3].some((v) => v !== undefined && !v.trim())) return undefined;
     const target = /** @type {const} */ (["project", "dir"]).flatMap((k) => (values[k] === undefined ? [] : [`--${k}`, values[k]]));
     const front = /** @type {Choice | undefined} */ (values.front);
-    return { choice: /** @type {Choice} */ (choice), front, force: values.force ?? false, target, p3: values.p3 ?? DEFAULT_P3 };
+    const worker = /** @type {Worker | undefined} */ (values.worker);
+    return { choice: /** @type {Choice} */ (choice), front, worker, force: values.force ?? false, target, p3: values.p3 ?? DEFAULT_P3 };
   } catch {
     return undefined;
   }
@@ -304,7 +322,7 @@ function parseSkill(args) {
  * @param {NonNullable<ReturnType<typeof parseSkill>>} o
  * @param {string} cwd
  */
-function runSkill({ choice, front, force, target, p3 }, cwd) {
+function runSkill({ choice, front, worker, force, target, p3 }, cwd) {
   let root;
   try {
     checkProject(p3, target, cwd);
@@ -318,14 +336,16 @@ function runSkill({ choice, front, force, target, p3 }, cwd) {
     return 1;
   }
   console.log(`置く先のルート: ${root}`);
-  const results = place(root, choice, force, front);
+  const results = place(root, choice, force, front, worker);
   for (const r of results) {
     const what = r.path === "AGENTS.md" ? `${r.path} の節「${SECTION_TITLE}」` : r.path;
     const line = `${LABELS[r.result]}  ${what}${r.reason ? `: ${r.reason}` : ""}`;
     if (r.result === "error") console.error(line);
     else console.log(line);
   }
-  if (results.some((r) => r.result === "protected")) console.log(`保護したものは変えていません。同梱の版にするには: p3-flow skill ${choice}${front ? ` --front ${front}` : ""} --force（ほかの指定は今回と同じ）`);
+  // 案内には、指定されたものだけを残す（省いた --worker は補わない）
+  const roles = `${front ? ` --front ${front}` : ""}${worker ? ` --worker ${worker}` : ""}`;
+  if (results.some((r) => r.result === "protected")) console.log(`保護したものは変えていません。同梱の版にするには: p3-flow skill ${choice}${roles} --force（ほかの指定は今回と同じ）`);
   return results.some((r) => r.result === "error") ? 2 : 0;
 }
 
